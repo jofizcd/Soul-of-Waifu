@@ -612,7 +612,7 @@ fn platform_foreground_title() -> Option<String> {
             return None;
         }
         let raw = String::from_utf8_lossy(&info.stdout);
-        let name = raw.split_once('=').map(|(_, v)| v).unwrap_or(raw.as_str());
+        let name = raw.split_once('=').map(|(_, v)| v).unwrap_or(raw.as_ref());
         let name = name.trim().trim_matches('"').trim();
         return if name.is_empty() { None } else { Some(name.to_string()) };
     }
