@@ -1,0 +1,30 @@
+{
+    "name": "Soul of Waifu",
+    "short_name": "SoW",
+    "description": "Web companion for the Soul of Waifu desktop app — chat with your character from any device on your network.",
+    "start_url": "/",
+    "display": "standalone",
+    "orientation": "any",
+    "background_color": "#0C0C10",
+    "theme_color": "#0C0C10",
+    "icons": [
+        {
+            "src": "/static/icon-512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "any"
+        },
+        {
+            "src": "/static/icon-192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "any"
+        },
+        {
+            "src": "/static/icon-512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "maskable"
+        }
+    ]
+}

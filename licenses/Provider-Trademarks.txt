@@ -1,0 +1,11 @@
+THIRD-PARTY NAMES AND LOGOS — NOTICE
+
+Soul of Waifu displays names and logos of third-party AI providers (for example OpenAI,
+Anthropic, Google, DeepSeek, Mistral, Qwen, Grok, OpenRouter, Player2, Z.AI) to identify the
+services that users may configure. These names and logos are trademarks or registered
+trademarks of their respective owners.
+
+Their use in the Soul of Waifu interface is for identification and interoperability only and
+does not imply endorsement, sponsorship, partnership, or affiliation. Soul of Waifu does not
+grant any right to use those trademarks. If you redistribute a modified build, replace or
+remove the logos unless you have your own permission from the trademark owner.

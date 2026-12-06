@@ -1,0 +1,122 @@
+{
+  "Type": "SoWLive Expression",
+  "FadeInTime": 0.5,
+  "FadeOutTime": 0.5,
+  "Parameters": [
+    {
+      "Id": "SowBrowLForm",
+      "Value": -1,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowBrowRForm",
+      "Value": -1,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowEyeLOpen",
+      "Value": 0.528,
+      "Blend": "Multiply"
+    },
+    {
+      "Id": "SowEyeROpen",
+      "Value": 0.528,
+      "Blend": "Multiply"
+    },
+    {
+      "Id": "SowMouthForm",
+      "Value": -1.073,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowBreath",
+      "Value": 0.5,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowAngleX",
+      "Value": 17.876,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowAngleY",
+      "Value": 13.523,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowCheek",
+      "Value": -0.285,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowEyeLSmile",
+      "Value": 0,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowEyeRSmile",
+      "Value": 0,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowEyeBallX",
+      "Value": 0.026,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowEyeBallY",
+      "Value": -0.026,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowBrowLY",
+      "Value": -1,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowBrowRY",
+      "Value": -1,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowBrowLX",
+      "Value": -1,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowBrowRX",
+      "Value": 1,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowBrowLAngle",
+      "Value": -1,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowBrowRAngle",
+      "Value": -1,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowBodyAngleX",
+      "Value": -6.891,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowBodyAngleY",
+      "Value": 1.503,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowBodyAngleZ",
+      "Value": -0.674,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowShoulderY",
+      "Value": 0.295,
+      "Blend": "Add"
+    }
+  ]
+}

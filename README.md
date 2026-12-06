@@ -1,352 +1,378 @@
 <p align="center">
-  <img src="https://i.ibb.co/bj7fbNVC/Soul-of-Waifu-Banner-2.png" alt="Soul of Waifu Banner" border="0">
-</p>
-<h3 align="center">🌌 ONE SOUL - MULTIPLE DIMENSIONS 🌌</h3>
-
-<p align="center">
-  <b>Your character is no longer locked in a text chat - they live wherever you are.</b><br>
-  <i>Welcome to the world where your AI characters chats, remembers, adventures in tabletop RPGs, and lives directly on your desktop with one continuous, evolving identity.</i><br>
+  <b>English</b> &nbsp;|&nbsp; <a href="README_RU.md">Русский</a>
 </p>
 
----
+<p align="center">
+  <img src="https://files.catbox.moe/3aoywt.png" alt="Soul of Waifu — Soul Solstice" />
+</p>
 
-<div align="center">
-    <img src="https://count.getloli.com/get/@Soul-of-Waifu?theme=rule34" /><br>
-</div>
+<h3 align="center">☀️ A HOME FOR EVERY SOUL ☀️</h3>
+
 <p align="center">
-  <img alt="Downloads" src="https://img.shields.io/github/downloads/jofizcd/Soul-of-Waifu/total?style=for-the-badge&logo=github&label=Downloads">
-  <img alt="Stars" src="https://img.shields.io/github/stars/jofizcd/Soul-of-Waifu?style=for-the-badge&logo=github">
-  <img alt="Discord" src="https://img.shields.io/discord/925841922264801311?style=for-the-badge&logo=discord&label=Community&color=5865F2">
-  <img alt="Release" src="https://img.shields.io/github/v/release/jofizcd/Soul-of-Waifu?style=for-the-badge&logo=github&color=6e40c9">
+  <b>☀️ Soul of Waifu 3.0.0 — Soul Solstice ☀️</b><br />
+  One home for all your characters. Give them a voice, a presence, and a place in your stories — from private conversations and group rooms to tabletop adventures, animated avatars, and desktop companionship.
 </p>
+
 <p align="center">
-  <img alt="Forks" src="https://img.shields.io/github/forks/jofizcd/Soul-of-Waifu?style=for-the-badge&logo=github">
-  <img alt="License" src="https://img.shields.io/github/license/jofizcd/Soul-of-Waifu?style=for-the-badge">
-  <img alt="Issues" src="https://img.shields.io/github/issues/jofizcd/Soul-of-Waifu?style=for-the-badge&logo=github">
+  <a href="https://github.com/jofizcd/Soul-of-Waifu/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/jofizcd/Soul-of-Waifu?style=for-the-badge&logo=github&color=6e40c9" /></a>
+  <img alt="Downloads" src="https://img.shields.io/github/downloads/jofizcd/Soul-of-Waifu/total?style=for-the-badge&logo=github&label=Downloads" />
+  <img alt="Stars" src="https://img.shields.io/github/stars/jofizcd/Soul-of-Waifu?style=for-the-badge&logo=github" />
+  <img alt="Community" src="https://img.shields.io/discord/925841922264801311?style=for-the-badge&logo=discord&label=Community&color=5865F2" />
 </p>
+
 <p align="center">
-  📚 <a href="https://jofizcd.github.io/soul-of-waifu-site/"><b>Documentation</b></a> &nbsp;•&nbsp;
-  🗨️ <a href="https://discord.com/invite/6vFtQGVfxM"><b>Discord</b></a> &nbsp;•&nbsp;
-  🌐 <a href="https://jofizcd.github.io/soul-of-waifu-site/"><b>Website</b></a>
+  <img alt="Platforms" src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS-supported-243b60?style=flat-square" />
+  <img alt="License" src="https://img.shields.io/badge/License-SoW--SAL%201.0%20(Custom%20EULA)-526987?style=flat-square" />
 </p>
+
+<p align="center">
+  <a href="https://github.com/jofizcd/Soul-of-Waifu/releases/latest"><b>Download</b></a> &nbsp;·&nbsp;
+  <a href="https://jofizcd.github.io/soul-of-waifu-site/"><b>Website</b></a> &nbsp;·&nbsp;
+  <a href="https://jofizcd.github.io/soul-of-waifu-site/docs/"><b>Documentation</b></a> &nbsp;·&nbsp;
+  <a href="https://discord.com/invite/6vFtQGVfxM"><b>Discord</b></a> &nbsp;·&nbsp;
+  <a href="https://t.me/waytojofistar"><b>Telegram</b></a> &nbsp;·&nbsp;
+  <a href="https://www.reddit.com/r/SoulOfWaifuAI"><b>Reddit</b></a>
+</p>
+
 <p align="center">
   <a href="https://github.com/jofizcd/Soul-of-Waifu/releases/latest">
-    <img src="https://img.shields.io/badge/ENTER A NEW REALITY-2EA043?style=for-the-badge&logo=windows&logoColor=white" alt="Download Latest">
+    <img alt="Download the latest release" src="https://img.shields.io/badge/GET%20SOUL%20OF%20WAIFU-Download%20the%20latest%20release-2f6fbd?style=for-the-badge&logo=github&logoColor=white" />
   </a>
 </p>
 
----
-
 <p align="center">
-  <img style="width:95%; border-radius: 12px; box-shadow: 0 8px 30px rgba(0,0,0,0.6);" alt="Soul of Waifu v2.4.7 Interface" src="assets/readme/preview.gif">
+  <sub><b>18+ · Not an open-source project.</b> Please read the <a href="docs/EULA.txt">EULA (SoW-SAL 1.0)</a> before using Soul of Waifu.</sub>
 </p>
 
 ---
 
-## 🌟 What is Soul of Waifu?
+## A home for every soul
 
-**Soul of Waifu (SoW)** is a free, open-source desktop app where AI characters can remember, evolve, and exist across multiple dimensions of interaction simultaneously. The core idea: a character you create once exists across multiple interconnected modes at the same time - text and voice conversation, a full tabletop RPG engine, a desktop agent with real OS and tool access, and a persistent memory architecture that builds genuine continuity across all your sessions.
+Soul of Waifu is a desktop application for AI roleplay, character creation, and ongoing interaction.
 
-Create or import a character once, and seamlessly interact with them across interconnected dimensions:
-1. **Interactive Text & Voice Chat** with customizable UI, Live2D/VRM avatars, and real-time voice calls.
-2. **Soul Memory Architecture** featuring long-term emotional evolution, a personal diary, and self-healing memory logs.
-3. **Soul Stage RPG Engine** running a full tabletop text-RPG driven by a dedicated AI Game Master, complete with dice rolls and hidden story arcs.
-4. **Soul Companion** - an autonomous agent living on your screen, powered by neurohormonal simulation. Out of the box it can see your screen, control your mouse and keyboard, browse the web on its own, run code, and organize your files - no extra setup needed. Want more? Write your own Python plugins or connect any external MCP server to give it entirely new abilities. Every risky action is gated behind an on-screen approval system, so nothing runs without your say-so.
+Create a character from scratch or import an existing card. Shape their personality, background, and world. Give them a voice and an appearance. Then decide how you want to spend time together: talk in a private chat, start a voice call, invite other characters into the conversation, play through a tabletop RPG campaign, or bring an animated avatar onto your desktop.
 
-Everything runs **100% locally on your PC by default** - your chats with characters can live entirely offline, with no subscriptions and no filters. Cloud AI providers (OpenAI, Claude, Gemini, and others) are available as an optional plug-in for low-spec hardware or heavier reasoning, and browser/web tools naturally reach the internet when a task calls for it - but the core experience never requires an account or sends your data anywhere you haven't asked it to.
+Your characters are not tied to a single chat window. Soul of Waifu brings different ways of interacting together in one application, so you can return to familiar characters and continue their stories in different settings.
 
----
+### One story can move between every part of the application
 
-## 🆕 What's New Since Soul Trinity (v2.4.0)
+Imagine creating a cartographer who is searching for a missing star.
 
-Soul of Waifu has been moving fast since the original Soul Trinity (v2.4.0) release. The highlights:
+You meet in a private chat and promise to watch the sunrise together at an old observatory. Soul Memory can preserve that promise as part of your shared history. Later, you invite a lighthouse keeper into Soul Lounge, where the characters can discuss the route together. In Soul Stage, the same characters become a party in an adventure led by an AI Game Master. After the session, your cartographer can return to your desktop as a Soul Companion.
 
-- **Soul Companion is now a full autonomous OS agent.** It can move your mouse, click and type into any window, browse the web on its own through a real headless browser, run sandboxed Python/PowerShell scripts, organize your files, and chain multi-step tasks together - all gated behind a Human-in-the-Loop approval banner with a 25-second fail-safe countdown, so nothing risky ever runs without your say-so.
-- **Soul Stage grew into a genuine tabletop RPG simulator.** Deterministic dice rolls and skill checks, hidden Story Arcs your party has to actually uncover, a live Campaign Board with pressure clocks, structural relationship tracking that never forgets a grudge or a bond, and Scene Folders to organize whole campaigns.
-- **Tool calling isn't companion-exclusive anymore.** Web search, clipboard access, and app control now work in regular 1-on-1 text and voice chats too.
-- **Discord Gateway got smarter.** Full computer vision for images/GIFs, plus per-member awareness so it never mixes up who said what in a server.
-> The full, detailed changelog for every version lives on the [Releases page](https://github.com/jofizcd/Soul-of-Waifu/releases).
+The setting changes, but the characters remain part of the same creative world.
 
 ---
 
-## 🚀 Key Modules & Capabilities
+## Explore Soul of Waifu
 
-### 1. One Soul, Multiple Dimensions
+Every major part of Soul of Waifu has its own purpose. Start with character creation, then use as many of the other tools as your stories need.
 
-Every character you build is a single continuous identity that steps through several connected modes - the same personality and memories follow them everywhere.
+### 1. Workshop — your creative hub
 
-| Mode | Description |
-|---|---|
-| 🧠 **Soul Memory** | An independent digital brain for every character - tracking mood, relationships, and lived history far beyond basic keyword fact-searching. |
-| 💬 **Text & Voice Chat** | Full-duplex conversation with Live2D & VRM avatars, a customizable state variable HUD, lorebooks, and real-time voice calls. |
-| 🎲 **Soul Stage** | A full tabletop RPG under a virtual Game Master - dice rolls, generating options for your answers, WorldState tracking, inventory, and dynamic NPCs with its own memory. |
-| 🖥️ **Soul Companion** | An autonomous desktop agent powered by neurohormones - reads your screen, controls your mouse/keyboard, browses the web on its own, runs code, and organizes your files, extensible with custom plugins and MCP servers. |
+Workshop is the central hub of Soul of Waifu. It brings the application's editors, studios, and creative tools together in one place, so you can move between them without treating each feature as a separate application.
 
----
+From Workshop, you can open the Character Editor, RP AI Studio, SoW Live Studio, and other parts of the creative environment.
 
-### 🧠 Soul Memory — Long-Term Cognitive Architecture
+![Workshop hub with the creative tools and editors](docs/assets/readme/workshop-hub.png)
 
-<p align="center">
-  <img style="width:90%; border-radius: 8px;" alt="Soul Memory System" src="https://i.ibb.co/zH4fqtmC/sc-screenshots-soul-memory.png">
-</p>
+### 2. Character Editor — create your characters and worlds
 
-Standard vector-RAG approaches search old chat logs for keyword matches. **Soul Memory** functions as an autonomous background agent that continuously rewrites four isolated cognitive files in real time:
+Build a character around the details that make them recognizable: personality, background, scenario, first message, example dialogue, and the role you want to play in the story.
 
-- **Psychology Layer**: Tracks current mood, internal tension, hidden motives, and character development.
-- **Relationship Profile**: Remembers user habits, preferences, shared promises, and trust progression.
-- **Episodic Topic Archive**: Categorized knowledge base indexing locations, events, and key facts, matched against your queries using local semantic embeddings - with strong bilingual accuracy.
-- **Personal Diary**: First-person reflective entries written by the character after meaningful conversations.
+You can also prepare a lorebook — a reference for the setting, its people, places, history, and rules — so the AI has additional world information when it becomes relevant.
 
-> [!TIP]
-> **Cognitive Mechanics:**
-> - **Emotional Decay:** Grudges and negative mood spikes naturally cool down over time if not revisited.
-> - **Memory Self-Healing:** The system detects logical contradictions between new responses and past facts, automatically overwriting outdated information and logging corrections.
-> - **Duplicate Detection:** Near-identical memories are automatically merged so the archive stays clean over long-term use.
-> - **Crash-Safe Writes:** Memory updates save atomically, so an unexpected error mid-session can no longer cost you your character's memories.
+Already have a character? Import compatible **TavernCard V2/V3** cards from PNG or JSON and continue editing them in Soul of Waifu.
 
-Choose between **Full Sync** (maximum depth), **Soul Link** (balanced), **Mind Spark** (lightweight), or **Reflection Flow** (diary only) to fit your VRAM/RAM constraints.
+- Write and refine character profiles, greetings, and dialogue examples.
+- Define your own persona and role in the story.
+- Create lorebooks for world details and recurring information.
+- Import and export compatible TavernCard V2/V3 PNG and JSON cards.
+- Use character variables and other roleplay data to support custom scenarios.
 
----
+![Character Editor with a character profile open](docs/assets/readme/character-editor.jpg)
 
-### 🎲 Soul Stage — Tabletop RPG & Game Master Engine
+### 3. RP AI Studio — turn an idea into a starting point
 
-<p align="center">
-  <img style="width:90%; border-radius: 8px;" alt="Soul Stage RPG Mode" src="https://i.ibb.co/Ld2VcVFS/sc-screenshots-soul-stage.png">
-</p>
+Sometimes you know the kind of character or world you want, but do not know where to begin. RP AI Studio helps turn a short description into a structured draft that you can review and develop.
 
-Soul Stage transitions your chat into a structured tabletop roleplaying campaign managed by a virtual Game Master. The GM is a separate AI layer running independently of your character: it maintains the world state, directs events, and enforces structure for group roleplay sessions.
+Use it to draft a character, prepare a lorebook, or create a scene for Soul Stage. The generated result is a starting point, not a finished creative decision: you can revise it and continue working in the appropriate editor.
 
-- **WorldState Engine:** Rigorous state tracking for in-game time of day, weather, active location, and key facts.
-- **Dice Rolls & Skill Checks:** Deterministic mechanics resolve actions, instead of leaving outcomes to the AI's whim.
-- **Story Arcs:** Hidden plot twists and investigations stay concealed from NPCs and the party until concrete clues are uncovered during play.
-- **Campaign Board:** A live objective tracker with "Pressure Clocks" - guard alert levels, trust meters, ritual countdowns - that shift dynamically with your choices.
-- **Turn Control Bar:** Switch between Say, Do, Think, and Director input modes, pick the next speaker manually, or send Private Whispers only one party member can see.
-- **Structural Relationship Tracker:** Trust levels and social roles are serialized and fed into every turn, so companions and NPCs never "forget" their dynamic with you, even dozens of turns later. Roles and titles can mutate mid-story and behavior updates immediately.
-- **Interactive Party & NPCs:** Main party members sync memories via Soul Memory, while dynamic temporary NPCs spawn (with their own persistent memory) for specific encounters.
-- **Inventory & Status HUD:** Track equipment, health, energy, stress, conditions (poisoned, exhausted, inspired), and gold in real time.
-- **Scene Folders:** Organize your scenario library into campaigns, genres, or settings.
-- **Atmospheric Automation:** Scene backgrounds and ambient audio loops switch automatically as the story moves to new locations.
-- **Event Cards:** Random encounter cards keep campaigns unpredictable.
+- Generate drafts from a short natural-language brief.
+- Create character concepts, lorebooks, and RPG scenes.
+- Review and refine the generated content before using it.
+- Continue editing the result in the relevant part of Soul of Waifu.
 
----
+![A generated draft open for review in RP AI Studio](docs/assets/readme/rp-ai-studio.png)
 
-### 🖥️ Soul Companion — Autonomous Desktop Agent
+### 4. Chat & Voice — talk, listen, and shape the conversation
 
-<p align="center">
-  <img style="width:90%; border-radius: 8px;" alt="Soul Companion Desktop Overlay" src="https://i.ibb.co/ZzgN6LDw/sc-screenshots-soul-companion.jpg">
-</p>
+The personal chat is where a story can unfold one message at a time. Talk to a character, explore different responses, return to an earlier point, or branch the conversation to see where another choice might lead.
 
-Soul Companion turns your character into an autonomous inhabitant of your Windows desktop - and, as of the latest release, a genuine computer-use agent. Existing as a transparent overlay, the companion stays with you while you work, game, or browse. Its behavior is driven by a neurohormone system (dopamine, cortisol, oxytocin, fatigue) rather than simple reactive prompting: it has moods that shift over time based on activity levels, time of day, and your interaction patterns, gets tired after long sessions, gets bored during extended inactivity, and initiates conversation on its own when something notable happens on your screen.
+When you want something closer to a conversation, start a voice call. You can listen to the character's responses and interrupt them to say something else, rather than waiting for the current exchange to finish.
 
-**Computer Use & OS Control:**
+For roleplay, the chat also provides tools that help you shape the scene:
 
-| Tool | What it does |
-|---|---|
-| 🖱️ **GUI Action Tool** | Moves the cursor, clicks (single/double/right-click), scrolls, dispatches keyboard shortcuts, and types text natively into any active window (Discord, Notepad, VS Code, browsers, etc.) |
-| 🌐 **Browser Agent** | Autonomously navigates URLs, extracts clean article text, clicks buttons, fills out forms, and downloads files through a real headless browser (Playwright) |
-| 🐍 **Code Execution** | Writes and runs sandboxed Python/PowerShell scripts on the fly for calculations, data parsing, or batch tasks, with strict timeouts |
-| 📁 **File Organizer** | Inspects your desktop and folders, auto-sorts loose files into categories, and runs fast filename search |
-| 🧭 **Task Planner** | Converts a complex spoken goal into a sequential, multi-step tool chain and executes it end-to-end |
-| ❤️‍🩹 **System Vitals Watchdog** | Proactively warns you about low battery, GPU overheating, or finished downloads |
-| 🔎 Screen Reader | Sees your screen and comments on, analyzes, or assists with what's visible |
-| 📋 Clipboard Reader | Reads and processes copied text on request |
-| 🔍 Web Search | Looks up information in real time |
-| 🎵 Music Control | Manages audio playback |
-| 🔌 Custom MCP Server | Connect any external MCP server for expanded integrations |
+- Switch between alternative generated responses.
+- Continue a story from an earlier message in a separate branch.
+- Use Author's Notes to guide the current scene.
+- Add background audio to establish an atmosphere.
+- Create custom variables and values for things such as trust, supplies, clues, or other scenario-specific state.
+- Connect ComfyUI or Automatic1111 to generate illustrations for messages.
 
-**Safety by design:** every potentially risky action - moving files, running code, controlling your mouse or keyboard - is intercepted by an on-screen approval banner with a 25-second fail-safe countdown. Nothing executes without your explicit confirmation, and the app automatically restores focus to your active window afterward so no keystrokes get lost.
+![A private roleplay conversation in Soul of Waifu](docs/assets/readme/personal-chat.png)
 
----
+![The SoW System voice conversation view](docs/assets/readme/voice-conversation.jpg)
 
-### 📊 Custom State Variables & Adaptive HUD
+### 5. Soul Memory — let important moments matter later
 
-<p align="center">
-  <img style="width:90%; border-radius: 8px;" alt="Custom State Variables HUD" src="https://i.ibb.co/rKVFcMY1/sc-screenshots-hud.png">
-</p>
+A conversation can be more meaningful when a character can refer back to it. Soul Memory helps preserve important events, promises, and relationship context so they can influence later interactions.
 
-Build no-code Dating Sims, RPG stat systems, or Tamagotchi mechanics directly inside character cards without writing code. 
-- **Adaptive HUD Bar:** Displays animated progress bars (`int`), YES/NO badges (`bool`), item lists (`list`), or text labels (`str`) at the top of the chat.
-- **Resilient AI Interceptor:** Backend interceptor parses state updates robustly, making updates immune to LLM JSON syntax typos.
-- **11 Built-In Presets:** Ready-to-use templates for Romance, RPG, Survival, Interrogation, Horror, and Visual Novels.
+A character might remember an agreement made several days earlier, bring up an important moment from a previous adventure, or reflect on how your relationship has changed. Significant encounters can also become entries in a personal diary written from the character's point of view.
 
----
+Soul Memory is designed to support continuity across conversations, rather than making every new chat feel like a complete reset.
 
-## 🌐 Ecosystem & Extended Integrations
+- Preserve important events and shared agreements.
+- Bring relevant context from earlier conversations into new ones.
+- Support character and relationship development over time.
+- Keep significant moments as first-person diary entries.
 
-### 📱 Local Web Client (Mobile / Tablet Access)
+![The Soul Memory overview](docs/assets/readme/soul-memory.jpg)
 
-<p align="center">
-  <img style="width:90%; border-radius: 8px;" alt="Web Client Interface" src="https://i.ibb.co/G3cgzpFq/sc-screenshots-web-server.png">
-</p>
+### 6. Soul Lounge — bring 2–5 characters into one room
 
-Run Soul of Waifu on your main PC and connect from your phone or tablet over home Wi-Fi via `http://<your-pc-ip>:8000`. Features real-time bidirectional WebSocket syncing, custom chat backgrounds, avatar rendering, and voice input routed directly through your PC's local Faster Whisper model.
+Not every story needs to be a conversation between two people. Soul Lounge lets you bring **two to five AI characters** into a shared room and take part in a group conversation.
 
----
+Address one character directly, ask the whole group a question, or let the characters talk to one another. You can also send a private whisper to a specific participant without turning it into a public message.
 
-### 🤖 Discord Gateway
+Each character can have their own voice. As the conversation develops, relationships between the participants can change too.
 
-<p align="center">
-  <img style="width:90%; border-radius: 8px;" alt="Discord Gateway" src="https://i.ibb.co/xtRJ4y83/sc-screenshot-discord.png">
-</p>
+- Talk with several characters in one shared room.
+- Address one participant or the entire group.
+- Let characters hold conversations with one another.
+- Send private whispers.
+- Configure a distinct voice for each character.
+- Let relationships between room members develop through interaction.
 
-Connect your Soul of Waifu characters directly to Discord bots. Chat with your characters inside server channels or private messages, preserving their full personality, system prompt settings, and long-term memories.
-- **Multi-User Server Awareness:** Distinguishes between individual server members and keeps a distinct conversation context per speaker.
-- **Computer Vision:** Sees, inspects, and reacts to images and GIFs sent in direct messages or server channels.
 
----
+### 7. Soul Stage — play tabletop RPGs with an AI Game Master
 
-### 🎨 AI Image Generation
+Soul Stage turns your characters and settings into tabletop roleplaying adventures. Start with a prepared scenario or build your own world, then play alone or bring together a party of your characters.
 
-<p align="center">
-  <img style="width:90%; border-radius: 8px;" alt="Image Generation in Chat" src="https://i.ibb.co/sv4DqPQ0/sc-screenshot-image-gen.png">
-</p>
+The AI Game Master describes the world, responds to your actions, manages the flow of the adventure, and performs checks according to the selected play style. You can use dice and rules or choose a more freeform narrative approach.
 
-Generate illustrations directly within chat messages via context menu actions.
-- **Local Engines:** Automatic1111 WebUI, ComfyUI API.
-- **Cloud Engines:** NovelAI Diffusion, DALL-E 3, FLUX.
-- Automatically builds contextual visual prompts based on the character's appearance, current pose, emotional state, and scene environment.
+A campaign can include much more than a sequence of scenes:
 
----
+- Quests and story objectives.
+- Maps and locations to explore.
+- Factions and relationships between groups.
+- Character abilities and inventory.
+- Dice-based checks or narrative play.
+- Campaign checkpoints that let you return to an earlier state.
 
-## 🛠️ Deep Tech & Fine-Tuning
+Soul Stage is designed to give your stories structure while leaving room for unexpected decisions.
 
-<details>
-<summary><b>🎙️ Voice, Speech-to-Text & Avatars</b></summary>
+![A Soul Stage campaign after the first player action](docs/assets/readme/soul-stage.jpg)
 
-- **6 Text-to-Speech Engines:**
-  - **Qwen3 TTS (Local):** Ultra-low latency, voice cloning from a 3-second audio sample, prompt-based voice design, 9 built-in speakers, 1.7B and 0.6B models.
-  - **XTTSv2 & Kokoro 82M (Local):** High-fidelity voice synthesis and zero-shot voice cloning.
-  - **Silero TTS (Local):** Fast Russian voice engine.
-  - **EdgeTTS & ElevenLabs (Cloud):** High-quality cloud neural voices.
-- **RVC Support:** Integrated Voice Conversion parameter tuning (pitch shift, index rate, protection).
-- **Sentence-by-Sentence Streaming:** Audio playback starts on the first generated sentence, eliminating response lag.
-- **Full-Duplex Calls (SoW System):** Silero VAD (Voice Activity Detection) + Faster Whisper transcription with seamless user-interruption support.
-- **Avatars & 28 Emotion Classifier:** Live2D (with motion animation links), VRM 3D models, GIFs, and static images. Automatic 28-state emotional sentiment analysis with LipSync audio matching.
+### 8. SoW Live Studio — create animated character avatars
 
-</details>
+SoW Live Studio gives your characters an animated visual presence. Start with a PNG illustration, separate image layers, or artwork from Photoshop, then assemble it into a 2.5D portrait.
 
-<details>
-<summary><b>🎛️ Advanced Text Sampling (Loop Prevention)</b></summary>
+Inside the studio, you can work with facial expressions and movement, including the eyes, hair, and accessories. Build poses and animations to give the avatar more life during conversations and desktop interaction.
 
-- **Dynamic Temperature:** Dynamically shifts temperature based on confidence to balance creativity and logic.
-- **DRY Sampler (Don't Repeat Yourself):** Prevents multi-word phrase loops without degrading grammatical quality.
-- **XTC (Exclude Top Candidates):** Filters out overused AI clichés and repetitive vocabulary.
-- **Min-P:** Trims low-probability tokens relative to the top candidate for coherent output.
+You can also use a supported 3D avatar in **VRM** format or choose an image set representing different emotions.
 
-</details>
+- Create 2.5D avatars from PNG artwork and separate layers.
+- Import layered Photoshop artwork.
+- Configure facial expressions and eye movement.
+- Animate hair, accessories, poses, and other model parts.
+- Create and adjust animations for your avatar.
+- Use supported VRM models or emotion image sets.
 
-<details>
-<summary><b>📖 Updated Lorebooks Engine</b></summary>
+![Face rigging in SoW Live Studio](docs/assets/readme/sow-live-studio.png)
 
-- **Multi-Binding:** Link multiple lorebooks to a single character simultaneously.
-- **Semantic Situation Matching:** Local vector search matches lore entries based on situational context rather than strict keywords.
-- **Scene Tension Accumulator:** Dynamically builds story energy to trigger random events.
-- **Chain Dependencies:** Create multi-stage questlines with delayed entry unlocks.
-- **Injection Modes:** Choose between *Passive (Background Knowledge)* and *Active (System Directive)* injection.
+### 9. Soul Companion — keep a character on your desktop
 
-</details>
+Soul Companion brings an avatar out of the chat and onto your desktop. The character can stay above other windows, react to the cursor, speak, and display subtitles.
 
-<details>
-<summary><b>💻 Local & Cloud LLM Backends</b></summary>
+You decide how active the companion should be. Configure how often it may start a conversation, add reminders, or create scenarios for recurring actions. With your permission, supported tools can let it interact with selected parts of your desktop environment.
 
-- **Reasoning Model Support:** Dedicated Thinking Token Budget setting and automatic `<think>` block parsing for reasoning models like DeepSeek.
-- **Models Hub:** Integrated Hugging Face repository search, GGUF downloader with progress bar and instant cancel, and automated Llama.cpp binary updater.
-- **Local Acceleration:** Llama.cpp HTTP server supporting **CUDA (NVIDIA)**, **HIP (AMD)**, **SYCL (Intel)**, and **Vulkan**.
-- **Performance Options:** Flash Attention, MLock, KV-Cache quantization (`q8_0`, `q4_0`), Thinking Mode, and CPU MoE layer offloading.
-- **10 Cloud Providers Supported:** OpenRouter, OpenAI, Anthropic Claude, DeepSeek, Grok (xAI), Google Gemini, Qwen, Mistral AI, Z.AI, Player2 and custom OpenAI-compatible endpoints.
+Depending on the permissions and configuration you choose, a companion can perform actions such as viewing a selected screen area, opening an application, or controlling music playback.
 
-</details>
+- Keep an avatar in an always-on-top desktop overlay.
+- React to cursor interaction.
+- Speak and display subtitles.
+- Configure proactive conversation frequency.
+- Set reminders and recurring scenarios.
+- Allow supported desktop actions through user-controlled permissions.
+
+![A Soul Companion avatar on the desktop beside another app](docs/assets/readme/soul-companion.png)
 
 ---
 
-## 📥 Installation
+## More ways to use your characters
 
-No Python knowledge, Node.js, or command-line experience required.
+### Soul Hub — discover characters and creative materials
 
-```
-1. Download the latest release archive (currently Soul-of-Waifu-v2.4.7.rar) from Releases.
-2. Extract it with 7-Zip or WinRAR to a path without spaces or Cyrillic characters (e.g. C:\AI\Soul-Of-Waifu\).
-3. Run installer.bat (Do NOT run as Administrator).
-4. Launch via start.bat.
-```
+Soul Hub helps you find ready-made characters and materials for your stories. It provides a place to discover content created for use with Soul of Waifu, alongside supported external character and lorebook resources.
 
-> [!WARNING]
-> **Do not run `installer.bat` as Administrator!** Windows changes the working directory for Administrator processes to `C:\Windows\System32`, causing installation path errors. Use a standard double-click.
+You can use the Hub as a starting point when you want to explore someone else's creation or find material for a new scenario.
 
-### System Requirements
+![The Soul Hub catalogue for browsing community creations](docs/assets/readme/soul-hub.jpg)
 
-| | Minimum | Recommended |
-|---|---|---|
-| **OS** | Windows 10/11 (64-bit) | Windows 10/11 (64-bit) |
-| **RAM** | 8 GB | 16 GB+ |
-| **GPU** | Any (for Cloud APIs) | NVIDIA / AMD with 6+ GB VRAM (for local models) |
-| **Storage** | 10 GB free space | Fast NVMe SSD |
+### Discord integration — bring a character to your server
+
+Connect a character to your own Discord bot and let conversations continue in Discord. This gives you another way to interact with your characters outside the desktop application's main chat.
+
+
+### Web Bridge — continue from your phone or tablet
+
+Web Bridge lets you open a chat interface from a phone or tablet on your home network while Soul of Waifu is running on your computer. Your desktop application remains the host, while another device can access the chat through a browser.
+
+![The Soul of Waifu Web Interface showing a conversation in a browser](docs/assets/readme/web-interface.png)
 
 ---
 
-## ⚡ Quick Start
+## Local AI or cloud providers — you choose
 
-- **Option A — Cloud AI (No GPU Required):**
-  Go to **Options -> Configuration**, input your OpenRouter or OpenAI API key. Import a character card from the **Characters Gateway** or drag-and-drop a `.png` / `.json` file into the app window.
-- **Option B — Local AI:**
-  Navigate to **Models Hub**, search for a model (e.g. `Gemma` or `Qwen`), and download a `Q4_K_M` GGUF quantization. In **Options -> LLM Settings**, select your GPU backend (CUDA/HIP/SYCL/Vulkan), enable Flash Attention, and launch the server via Models Hub.
+Soul of Waifu can use an AI model running directly on your computer or connect to a cloud provider.
 
-Once you're set up, web search, clipboard access, app control and other tools are available straight away in regular text and voice chats - no need to switch to Soul Companion mode to use them.
- 
-📖 Read full documentation & guides: **[jofizcd.github.io/soul-of-waifu-site/docs](https://jofizcd.github.io/soul-of-waifu-site/docs/)**
- 
----
- 
-## 💖 Support & Community
- 
-Soul of Waifu is a solo-developer open-source project. All features are 100% free with no paywalls or premium tiers.
- 
-**Financial Support:**
-- **[Boosty](https://boosty.to/jofizcd)**
-- **[Donation Alerts](https://www.donationalerts.com/r/jofizcd)**
-**Community & Help:**
-- **Star this repository** - helps boost visibility on GitHub!
-- **Join our [Discord Server](https://discord.com/invite/6vFtQGVfxM)** - share custom character cards, lorebooks, RPG scenes, and get help from the community.
+**Run models locally**
+
+Choose local inference when you want to keep model processing on your own hardware. The available experience depends on your computer and the model you install.
+
+**Connect a cloud provider**
+
+If you prefer a hosted model, connect a supported provider. Cloud services may offer models that are too demanding to run locally, but they process requests under their own terms and privacy policies.
+
+**A note about privacy**
+
+Soul of Waifu does not require an application account or subscription and does not include telemetry. Character data and conversations are managed by the application on your device. If you choose a cloud model, the relevant requests are sent to the provider you selected and are subject to that provider's policies and pricing. Online integrations such as Soul Hub, Discord, and other connected services also require network access.
 
 ---
- 
-## 📊 Repository Stats
- 
+
+## Soul Solstice — a new generation of Soul of Waifu
+
+**Version 3.0.0 is a complete rewrite of Soul of Waifu.** It is not simply a visual refresh or a collection of incremental additions. Soul Solstice rebuilds the application and expands what you can do with your characters.
+
+The new generation brings together:
+
+- **RP AI Studio**, for developing character concepts, lorebooks, and RPG scenes.
+- **SoW Live Studio**, for creating and animating 2.5D avatars.
+- **Soul Lounge**, for group conversations with multiple AI characters.
+- **Expanded Soul Stage**, with more tools and structure for tabletop RPG campaigns.
+- **Soul Companion**, for bringing characters into your desktop environment.
+- **Soul Memory**, for preserving important context and supporting continuity between interactions.
+
+The goal is to make Soul of Waifu a connected creative environment: one where character creation, conversation, roleplay, visual presence, and desktop interaction can work together.
+
+### Bringing your data from version 2.5.1
+
+You do not have to leave your previous characters and data behind. During the first launch of version 3.0.0, you can restore a compatible backup from version 2.5.1.
+
+Create a backup in your previous installation before migrating. The onboarding process will guide you through restoring your data.
+
+---
+
+## Download Soul of Waifu
+
+**[Get the latest release from GitHub Releases](https://github.com/jofizcd/Soul-of-Waifu/releases/latest)**
+
+Soul of Waifu 3.0.0 is available for:
+
+| Platform | Availability |
+| :--- | :--- |
+| **Windows** | Windows 10 and Windows 11 |
+| **Linux** | Linux desktop distributions |
+| **macOS** | macOS 12 and newer |
+
+Open the [latest release page](https://github.com/jofizcd/Soul-of-Waifu/releases/latest), choose the package for your operating system, and follow the installation instructions provided with the release.
+
+After installation, complete the first-run setup, choose a local model or cloud provider, and create or import your first character.
+
+---
+
+## Frequently asked questions
+
+### Do I need an account or subscription?
+
+Soul of Waifu does not require a mandatory application account or subscription. Some third-party cloud AI providers may have their own fees and usage limits.
+
+### Can I use Soul of Waifu with a local AI model?
+
+Yes. You can run a supported model on your own computer. The models and performance available to you depend on your hardware and configuration.
+
+### Does Soul of Waifu work with cloud AI providers?
+
+Yes. You can connect a supported cloud provider. Requests sent to that provider are handled according to its own terms, privacy policy, and pricing.
+
+### Can I import characters I already have?
+
+Yes. The Character Editor supports compatible TavernCard V2/V3 cards in PNG and JSON formats.
+
+### Can I use more than one character at a time?
+
+Yes. Soul Lounge supports group rooms with two to five AI characters. Soul Stage also lets you assemble a party for an RPG campaign.
+
+### Can I bring my version 2.5.1 data into version 3.0.0?
+
+Yes. You can restore a compatible `.sowpack` backup during the first-run setup. Create a backup in version 2.5.1 before migrating.
+
+### Is Soul of Waifu open source?
+
+No. Soul of Waifu is not an open-source project. It is intended for users aged 18 and older. Please read the [EULA (SoW-SAL 1.0)](docs/EULA.txt) for the terms of use.
+
+---
+
+## Community and support
+
+Soul of Waifu is independently developed and maintained by **Jofi**.
+
+- **Website and guides:** [Soul of Waifu](https://jofizcd.github.io/soul-of-waifu-site/)
+- **Documentation:** [Project documentation](https://jofizcd.github.io/soul-of-waifu-site/docs/)
+- **Discord:** [Join the community](https://discord.com/invite/6vFtQGVfxM)
+- **Telegram:** [Development channel](https://t.me/waytojofistar)
+- **Reddit:** [r/SoulOfWaifuAI](https://www.reddit.com/r/SoulOfWaifuAI)
+- **YouTube:** [Jofi](https://www.youtube.com/@jofizcd)
+- **Support development:** [Boosty](https://boosty.to/jofizcd) · [Donation Alerts](https://www.donationalerts.com/r/jofizcd)
+- **Bug reports:** [GitHub Issues](https://github.com/jofizcd/Soul-of-Waifu/issues)
+
+If Soul of Waifu is useful to you, consider starring the repository. It helps other people discover the project.
+
+
+## Repository Stats
+
 <div align="center">
-  <img src="https://star-history.dera.page/svg?repos=jofizcd/Soul-of-Waifu&type=Date" alt="Star History Chart"/>
+  <img src="https://star-history.dera.page/svg?repos=jofizcd/Soul-of-Waifu&type=Date" alt="Star History Chart" />
 </div>
 <br>
 <div align="center">
-  <img src="https://repobeats.axiom.co/api/embed/6af186be156d185ec7424197ff77edf14db5eeb0.svg" alt="Repobeats Analytics">
+  <img src="https://repobeats.axiom.co/api/embed/6af186be156d185ec7424197ff77edf14db5eeb0.svg" alt="Repobeats Analytics" />
 </div>
 
+
+## Project documents
+
+- [EULA — SoW-SAL 1.0](docs/EULA.txt)
+- [Privacy Policy](docs/PRIVACY.md)
+- [Security Policy](docs/SECURITY.md)
+- [Third-Party Licenses](docs/THIRD_PARTY_LICENSES.md)
+
 ---
- 
-## 👤 Developer
- 
-<div align="center">
-  <a href="https://github.com/jofizcd">
-    <img style="border-radius: 50%;" width="110" src="https://i.ibb.co/Hj3g4j2/ava.jpg" alt="Jofi Avatar">
-  </a>
-  <br><br>
-  <b>Jofi</b>
-  <br><br>
-  <a href="https://www.youtube.com/@jofizcd">
-    <img alt="YouTube" src="https://img.shields.io/badge/YouTube-%23FF0000.svg?style=for-the-badge&logo=YouTube&logoColor=white">
-  </a>
-  <a href="https://discord.com/invite/6vFtQGVfxM">
-    <img alt="Discord" src="https://img.shields.io/badge/Discord-%235865F2.svg?style=for-the-badge&logo=discord&logoColor=white">
-  </a>
-  <a href="https://t.me/waytojofistar">
-    <img alt="Telegram" src="https://img.shields.io/badge/Telegram-2CA5E0?style=for-the-badge&logo=telegram&logoColor=white">
-  </a>
-  <a href="https://github.com/jofizcd">
-    <img src="https://img.shields.io/badge/GitHub-100000?style=for-the-badge&logo=github&logoColor=white" alt="GitHub">
-  </a>
-</div>
-<br>
+
 <p align="center">
-  <a href="https://www.gnu.org/licenses/gpl-3.0">
-    <img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License: GPL v3">
+  <a href="https://github.com/jofizcd">
+    <img width="96" src="https://i.ibb.co/Hj3g4j2/ava.jpg" alt="Jofi" />
   </a>
+  <br />
+  <b>Jofi (@jofizcd)</b>
+  <br />
+  <a href="https://github.com/jofizcd">GitHub</a> &nbsp;·&nbsp;
+  <a href="https://www.youtube.com/@jofizcd">YouTube</a> &nbsp;·&nbsp;
+  <a href="https://discord.com/invite/6vFtQGVfxM">Discord</a> &nbsp;·&nbsp;
+  <a href="https://t.me/waytojofistar">Telegram</a>
+</p>
+
+<p align="center">
+  <sub>Copyright © 2024–2026 Jofi (@jofizcd). All rights reserved. Governed by <a href="docs/EULA.txt">SoW-SAL 1.0</a>.</sub>
 </p>

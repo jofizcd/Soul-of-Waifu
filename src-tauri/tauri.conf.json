@@ -1,0 +1,90 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Soul of Waifu",
+  "version": "3.0.0",
+  "identifier": "com.soulofwaifu.app",
+  "build": {
+    "beforeDevCommand": "pnpm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "pnpm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "macOSPrivateApi": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Soul of Waifu",
+        "width": 1300,
+        "height": 800,
+        "minWidth": 1100,
+        "minHeight": 700,
+        "decorations": false,
+        "transparent": false,
+        "center": false,
+        "shadow": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data: blob: https: http:; media-src 'self' asset: http://asset.localhost data: blob: https: http:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost http: https: ws: wss: asset: blob: data:; worker-src 'self' blob:; child-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'",
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "**"
+        ]
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "active": true,
+      "dialog": false,
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRCMUVFNjI1REVFNjM1NDIKUldSQ05lYmVKZVllUzdrYVNla0pvNVlzOS9yemQ3a0krazl1OFdFckZ1akRWQ3dJTFNYWTlGVmwK",
+      "endpoints": [
+        "https://github.com/jofizcd/Soul-of-Waifu/releases/latest/download/latest.json"
+      ]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "createUpdaterArtifacts": true,
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "category": "Utility",
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/hooks.nsh"
+      }
+    },
+    "resources": [
+      "../app/utils/ai_clients/backend/cpu/*",
+      "../app/utils/ai_clients/backend/vulkan/*",
+      "../app/utils/ai_clients/backend/version.json",
+      "../app/utils/sherpa-onnx-win-x64-shared/*",
+      "../assets/backgrounds/*",
+      "../assets/ambient/*",
+      "../assets/emotions/images/Emoji/*",
+      "../assets/emotions/vrm/Anime Girl.vrm",
+      "../assets/emotions/vrm/Anime Man.vrm",
+      "../assets/local_llm/.gitkeep",
+      "../app/gui/icons/npc/*",
+      "../app/gui/icons/soul_stage/*",
+      "../app/gui/icons/logotype.png",
+      "../app/gui/icons/botbooru_icon.png",
+      "../app/gui/icons/chubai_icon.png",
+      "../docs/EULA.txt",
+      "../docs/LICENSE.md",
+      "../docs/PRIVACY.md",
+      "../docs/SECURITY.md",
+      "../docs/THIRD_PARTY_LICENSES.md",
+      "../docs/CONTRIBUTING.md",
+      "../licenses/*"
+    ]
+  }
+}

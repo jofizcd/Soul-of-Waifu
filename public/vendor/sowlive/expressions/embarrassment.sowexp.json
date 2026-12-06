@@ -1,0 +1,107 @@
+{
+  "Type": "SoWLive Expression",
+  "FadeInTime": 0.5,
+  "FadeOutTime": 0.5,
+  "Parameters": [
+    {
+      "Id": "SowEyeLOpen",
+      "Value": 0.721,
+      "Blend": "Multiply"
+    },
+    {
+      "Id": "SowEyeROpen",
+      "Value": 0.7,
+      "Blend": "Multiply"
+    },
+    {
+      "Id": "SowMouthForm",
+      "Value": 0.482,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowBrowLForm",
+      "Value": -0.44,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowBrowRForm",
+      "Value": -0.399,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowCheek",
+      "Value": 1,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowBreath",
+      "Value": 0.5,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowAngleY",
+      "Value": -21.295,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowAngleX",
+      "Value": -8.549,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowEyeLSmile",
+      "Value": 0.648,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowEyeRSmile",
+      "Value": 0.648,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowEyeBallX",
+      "Value": 0.523,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowEyeBallY",
+      "Value": 0.244,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowBrowLY",
+      "Value": -1,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowBrowRY",
+      "Value": -1,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowBrowLAngle",
+      "Value": 0.244,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowBrowRAngle",
+      "Value": 0.244,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowBodyAngleX",
+      "Value": 6.166,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowBodyAngleY",
+      "Value": -6.373,
+      "Blend": "Add"
+    },
+    {
+      "Id": "SowShoulderY",
+      "Value": -0.959,
+      "Blend": "Add"
+    }
+  ]
+}

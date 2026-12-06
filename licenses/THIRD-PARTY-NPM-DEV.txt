@@ -1,0 +1,14 @@
+npm devDependencies — generated 2026-12-02 with license-checker --development.
+These packages are used only to build the frontend and are not shipped in the runtime bundle.
+
+- @sveltejs/vite-plugin-svelte@5.1.1: MIT
+- @tailwindcss/vite@4.3.3: MIT
+- @tauri-apps/cli@2.11.4: Apache-2.0 OR MIT
+- @types/qrcode@1.5.6: MIT
+- @types/three@0.177.0: MIT
+- soul-of-waifu@3.0.0: UNLICENSED
+- svelte-check@4.7.6: MIT
+- svelte@5.57.0: MIT
+- tailwindcss@4.3.3: MIT
+- typescript@5.9.3: Apache-2.0
+- vite@6.4.3: MIT

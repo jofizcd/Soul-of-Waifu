@@ -1,0 +1,66 @@
+Rust third-party crates — regenerated 2026-12-02 via cargo about generate --format json --locked.
+Package: Soul of Waifu v3.0.0. Crates: 762 (including the root crate).
+0 GPL / AGPL / SSPL / EUPL / CDDL / EPL / BUSL.
+
+License expression counts:
+- 374 × MIT OR Apache-2.0
+- 170 × MIT
+- 68 × Apache-2.0 OR MIT
+- 29 × Zlib OR Apache-2.0 OR MIT
+- 18 × Unicode-3.0
+- 17 × Apache-2.0
+- 17 × MPL-2.0
+- 8 × Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+- 7 × Unlicense OR MIT
+- 6 × BSD-3-Clause
+- 6 × ISC
+- 4 × MIT OR Apache-2.0 OR Zlib
+- 3 × Apache-2.0 OR ISC OR MIT
+- 3 × CDLA-Permissive-2.0
+- 2 × BSL-1.0
+- 2 × CC0-1.0 OR MIT-0 OR Apache-2.0
+- 2 × Zlib
+- 2 × Apache-2.0 OR MIT OR Zlib
+- 2 × MIT OR Zlib OR Apache-2.0
+- 2 × BSD-3-Clause OR Apache-2.0
+- 2 × BSD-3-Clause OR MIT OR Apache-2.0
+- 2 × MIT OR Apache-2.0 OR LGPL-2.1-or-later
+- 2 × Apache-2.0 WITH LLVM-exception
+- 2 × BSD-2-Clause OR Apache-2.0 OR MIT
+- 1 × Unknown
+- 1 × 0BSD OR MIT OR Apache-2.0
+- 1 × BSD-3-Clause AND MIT
+- 1 × BSD-3-Clause OR MIT
+- 1 × Apache-2.0 AND MIT
+- 1 × (Apache-2.0 OR MIT) AND BSD-3-Clause
+- 1 × Apache-2.0  OR  MIT
+- 1 × BSD-2-Clause
+- 1 × BSD-2-Clause OR MIT OR Apache-2.0
+- 1 × Apache-2.0 AND ISC
+- 1 × Apache-2.0 OR BSL-1.0
+- 1 × (MIT OR Apache-2.0) AND Unicode-3.0
+
+MPL-2.0 components (keep unmodified + attribution):
+- cssparser 0.37.0
+- cssparser-macros 0.7.1
+- dtoa-short 0.3.5
+- option-ext 0.2.0
+- selectors 0.38.0
+- symphonia 0.5.5
+- symphonia-bundle-flac 0.5.5
+- symphonia-bundle-mp3 0.5.5
+- symphonia-codec-aac 0.5.5
+- symphonia-codec-pcm 0.5.5
+- symphonia-codec-vorbis 0.5.5
+- symphonia-core 0.5.5
+- symphonia-format-isomp4 0.5.5
+- symphonia-format-ogg 0.5.5
+- symphonia-format-riff 0.5.5
+- symphonia-metadata 0.5.5
+- symphonia-utils-xiph 0.5.5
+
+Root crate: Soul-of-Waifu 3.0.0 is the project itself; it is covered by docs/EULA.txt, not by a third-party license. Cargo metadata uses license-file, so the JSON marks the root as Unknown.
+
+espeak-ng-data remains download-on-click only (GPL-3.0); never bundle it.
+
+Full texts and per-crate metadata: licenses/THIRD-PARTY-RUST.json.

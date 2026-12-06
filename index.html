@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/png" href="/icons/logotype.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Soul of Waifu v3.0.0</title>
+    <script>
+      (function() {
+        var h = window.location.hash || '';
+        if (h.indexOf('companion') !== -1 || h.indexOf('calling') !== -1) {
+          document.documentElement.classList.add('sow-transparent-surface');
+        }
+      })();
+    </script>
+    <style>
+      html.sow-transparent-surface,
+      html.sow-transparent-surface body,
+      html.sow-transparent-surface #app,
+      html.sow-transparent-surface main {
+        background: transparent !important;
+        background-color: transparent !important;
+      }
+      html.sow-transparent-surface body::before,
+      html.sow-transparent-surface body::after {
+        display: none !important;
+        content: none !important;
+      }
+    </style>
+  </head>
+  <body class="overflow-hidden select-none bg-[var(--bg)] text-[var(--text)]">
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,257 @@
+name: Build & Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            bundles: nsis
+            config_flag: ''
+            platform: windows-x86_64
+            installer_glob: 'src-tauri/target/release/bundle/nsis/*-setup.exe'
+            updater_glob: 'src-tauri/target/release/bundle/nsis/*-setup.exe'
+          - os: ubuntu-22.04
+            bundles: deb,appimage
+            config_flag: '--config src-tauri/tauri.linux.conf.json'
+            platform: linux-x86_64
+            installer_glob: 'src-tauri/target/release/bundle/appimage/*.AppImage'
+            updater_glob: 'src-tauri/target/release/bundle/appimage/*.AppImage'
+            deb_glob: 'src-tauri/target/release/bundle/deb/*.deb'
+          - os: macos-latest
+            bundles: app,dmg
+            config_flag: '--config src-tauri/tauri.macos.conf.json'
+            platform: darwin-aarch64
+            installer_glob: 'src-tauri/target/release/bundle/dmg/*.dmg'
+            updater_glob: 'src-tauri/target/release/bundle/macos/*.app.tar.gz'
+          - os: macos-15-intel
+            bundles: app,dmg
+            config_flag: '--config src-tauri/tauri.macos.conf.json'
+            platform: darwin-x86_64
+            installer_glob: 'src-tauri/target/release/bundle/dmg/*.dmg'
+            updater_glob: 'src-tauri/target/release/bundle/macos/*.app.tar.gz'
+    defaults:
+      run:
+        shell: bash
+    env:
+      PRIVATE_ASSETS_REPO: ${{ vars.PRIVATE_ASSETS_REPO }}
+      PRIVATE_ASSETS_TOKEN: ${{ secrets.PRIVATE_ASSETS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require Mixamo assets for release
+        if: startsWith(github.ref, 'refs/tags/v') && (env.PRIVATE_ASSETS_REPO == '' || env.PRIVATE_ASSETS_TOKEN == '')
+        run: |
+          echo "Release builds require Mixamo FBX assets." >&2
+          echo "Set repository variable PRIVATE_ASSETS_REPO and secret PRIVATE_ASSETS_TOKEN." >&2
+          exit 1
+
+      - name: Checkout Mixamo assets
+        if: env.PRIVATE_ASSETS_REPO != '' && env.PRIVATE_ASSETS_TOKEN != ''
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.PRIVATE_ASSETS_REPO }}
+          token: ${{ secrets.PRIVATE_ASSETS_TOKEN }}
+          path: .private-assets
+          persist-credentials: false
+
+      - name: Stage Mixamo animations
+        if: env.PRIVATE_ASSETS_REPO != '' && env.PRIVATE_ASSETS_TOKEN != ''
+        run: |
+          set -euo pipefail
+          # Match the emotion URLs used by the VRM viewer.
+          emotions=(
+            admiration amusement anger annoyance approval caring confusion
+            curiosity desire disappointment disapproval disgust embarrassment excitement
+            fear gratitude grief joy love nervousness neutral
+            optimism pride realization relief remorse sadness surprise
+          )
+          destination=public/vendor/vrm/expressions
+          mkdir -p "$destination"
+          for emotion in "${emotions[@]}"; do
+            source=".private-assets/mixamo/$emotion.fbx"
+            if [[ ! -s "$source" || ! -f "$source" || -L "$source" ]]; then
+              echo "Missing or invalid Mixamo animation: $emotion.fbx" >&2
+              exit 1
+            fi
+            cp "$source" "$destination/"
+          done
+          echo "Staged ${#emotions[@]} Mixamo FBX files."
+
+      - name: Install Linux system dependencies (Tauri)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev \
+            libpipewire-0.3-dev libspa-0.2-dev libclang-dev libgbm-dev libegl1-mesa-dev
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm verify
+
+      - name: Check that the tag matches the app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          node -e 'const version = "v" + require("./package.json").version; if (process.env.GITHUB_REF_NAME !== version) { console.error("Expected tag " + version); process.exit(1); }'
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: sow-v3
+
+      - name: Fetch sherpa-onnx runtime
+        working-directory: src-tauri
+        run: node ../scripts/setup-sherpa-runtime.mjs
+
+      - name: Stage llama.cpp engines
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/fetch-llama-engines.mjs
+
+      - name: Verify the staged engines
+        run: node scripts/fetch-llama-engines.mjs --check-only
+
+      - name: Build (manual, unsigned)
+        if: github.event_name == 'workflow_dispatch'
+        run: pnpm tauri build --bundles ${{ matrix.bundles }} ${{ matrix.config_flag }} --config src-tauri/tauri.ci.conf.json
+
+      - name: Build and sign (tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: pnpm tauri build --bundles ${{ matrix.bundles }} ${{ matrix.config_flag }}
+
+      - name: Upload manual build artifacts
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.platform }}
+          path: |
+            ${{ matrix.installer_glob }}
+            ${{ matrix.updater_glob }}
+            ${{ matrix.deb_glob }}
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Collect release artifacts
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          mkdir -p release-out
+          shopt -s nullglob
+          installers=( ${{ matrix.installer_glob }} )
+          updaters=( ${{ matrix.updater_glob }} )
+          if (( ${#installers[@]} != 1 || ${#updaters[@]} != 1 )); then
+            echo "Expected exactly one installer and one updater package." >&2
+            exit 1
+          fi
+
+          platform="${{ matrix.platform }}"
+          ver="${GITHUB_REF_NAME#v}"
+          asset="Soul-of-Waifu_${ver}_${platform}"
+          case "$platform" in
+            windows-*)
+              updater="$asset-setup.exe"
+              ;;
+            linux-*)
+              updater="$asset.AppImage"
+              debs=( ${{ matrix.deb_glob }} )
+              if (( ${#debs[@]} != 1 )); then
+                echo "Expected exactly one Linux .deb installer." >&2
+                exit 1
+              fi
+              cp "${debs[0]}" "release-out/$asset.deb"
+              ;;
+            darwin-*)
+              updater="$asset.app.tar.gz"
+              cp "${installers[0]}" "release-out/$asset.dmg"
+              ;;
+          esac
+
+          cp "${updaters[0]}" "release-out/$updater"
+          cp "${updaters[0]}.sig" "release-out/$updater.sig"
+          node scripts/make-update-manifest.mjs \
+            --bundle-dir release-out \
+            --installer "$updater" \
+            --version "$ver" \
+            --platform "$platform" \
+            --base-url "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}" \
+            --notes "See the release notes below." \
+            --out "release-out/latest-$platform.json"
+
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: release-${{ matrix.platform }}
+          path: release-out/
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: false
+
+      - name: Merge per-platform manifests into latest.json
+        run: |
+          set -euo pipefail
+          mkdir -p release-out
+          cp artifacts/release-*/* release-out/
+          ver="${GITHUB_REF_NAME#v}"
+          for f in artifacts/release-*/latest-*.json; do
+            plat=$(basename "$f" .json | sed 's/^latest-//')
+            inst=$(node -p "decodeURIComponent(Object.values(require('./$f').platforms)[0].url.split('/').pop())")
+            base="https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}"
+            node scripts/make-update-manifest.mjs \
+              --bundle-dir release-out \
+              --installer "$inst" \
+              --version "$ver" \
+              --platform "$plat" \
+              --base-url "$base" \
+              --notes "See the release notes below." \
+              --out release-out/latest.json \
+              --merge
+          done
+          ls -la release-out
+
+      - name: Create draft GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: release-out/*
+          fail_on_unmatched_files: true
+          draft: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}
+          generate_release_notes: true

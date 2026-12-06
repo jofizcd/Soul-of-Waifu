@@ -1,0 +1,12 @@
+CUDA runtime DLLs — distribution notice (Soul of Waifu v3.0.0, proprietary)
+Files such as cudart64_12.dll, cublas64_12.dll, cublasLt64_12.dll
+(app/utils/ai_clients/backend/cuda/*, from llama.cpp cuda archive b10268)
+are governed by the NVIDIA CUDA Toolkit EULA (proprietary).
+They may be redistributed ONLY if listed on NVIDIA's redistributable list
+(CUDA EULA Attachment A / Chapter 2 supplement) and with the required EULA notice.
+Status verified 2026-10-14 against the published CUDA EULA (Release 13.3 table):
+cudart64_12.dll, cublas64_12.dll and cublasLt64_12.dll ARE covered as
+version-number-suffixed variants of the listed cudart/cublas/cublasLt components.
+Conditions: ship them only inside the application (not standalone) and include
+the NVIDIA license terms/notice with the distribution — this file plus EULA.txt
+serve as that notice.

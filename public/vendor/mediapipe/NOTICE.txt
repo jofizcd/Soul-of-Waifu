@@ -1,0 +1,9 @@
+MediaPipe Face Landmarker
+Copyright 2023 Google LLC
+Licensed under the Apache License, Version 2.0.
+https://github.com/google-ai-edge/mediapipe
+https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker
+
+Files:
+- wasm/* from @mediapipe/tasks-vision
+- models/face_landmarker.task (float16/1)

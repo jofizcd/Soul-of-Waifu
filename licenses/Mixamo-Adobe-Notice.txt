@@ -1,0 +1,16 @@
+MIXAMO / ADOBE — NOTICE
+
+Some facial animation files used by the official Soul of Waifu binaries are based on
+Mixamo content. Mixamo is a service of Adobe. The public source repository does not
+contain the raw FBX animation files; they are included only in official release binaries.
+
+Adobe's Mixamo terms permit use of characters and animations in creative projects, including
+commercial projects, but prohibit distribution of the raw character or animation files as
+standalone assets. Do not extract, redistribute, sell, or sublicense the raw animation files.
+
+Official terms and FAQ:
+https://www.adobe.com/creativecloud/faq/mixamo-faq.html
+https://www.adobe.com/legal/terms.html
+
+Soul of Waifu does not claim ownership of Mixamo content. This notice is informational and
+does not replace Adobe's current terms.
