@@ -1,0 +1,246 @@
+SOUL OF WAIFU END-USER LICENSE AGREEMENT (EULA)
+Soul of Waifu 3.0.0 — Source and Official Binaries — SoW-SAL 1.0
+
+Version 1.0 — effective 2 December 2026
+Copyright (c) 2024-2026 Jofi (@jofizcd). All rights reserved.
+Contact: soulofwaifu@protonmail.com
+Official repository: https://github.com/jofizcd/Soul-of-Waifu
+
+PLEASE READ THIS EULA CAREFULLY BEFORE INSTALLING, COMPILING, OR USING THE SOFTWARE.
+
+This End-User License Agreement ("EULA") is a legal agreement between you, an individual
+user ("you"), and Jofi (@jofizcd) ("Author", "Licensor") for the software product
+"Soul of Waifu" ("Software"). It applies to version 3.0.0 and to later releases expressly
+distributed under this EULA. By installing, compiling, copying, or otherwise using the
+Software, you agree to this EULA. If you do not agree, do not install, compile, or use the
+Software.
+
+The Software is licensed, not sold. The Software is protected by copyright laws and
+international copyright treaties, as well as other intellectual-property laws. All rights
+not expressly granted are reserved by the Author.
+
+1. DEFINITIONS
+
+"Software" means the Soul of Waifu source code (including the Rust back end, Svelte and
+TypeScript front end, scripts, build manifests, documentation, and configuration), the
+Official Binaries, and the visual, audio, and other assets provided by the Author with the
+Software. "Software" does not include Third-Party Components.
+
+"Official Binaries" means installers, portable archives, executables, and updater packages
+built and published by the Author through the official repository or another official
+channel named by the Author.
+
+"Unofficial Binaries" means any compiled or packaged build of the Software that is not an
+Official Binary, whether modified or unmodified.
+
+"Source Code" means the human-readable source files made available by the Author in the
+official repository.
+
+"Content" means text, characters, personas, lorebooks, scenes, conversations, images,
+audio, video, and other material that you create, import, or generate using the Software.
+
+"Commercial Use of the Software" means selling, renting, leasing, sublicensing, or
+otherwise monetizing the Software itself, an Unofficial Binary, or a product or service
+whose value derives substantially from the Software or its Source Code. Monetizing Content
+that you create with the Software is addressed separately in Section 4.
+
+"Third-Party Components" means software, models, libraries, fonts, characters, animations,
+and other materials owned by third parties and distributed under their own terms.
+
+2. ELIGIBILITY (18+)
+
+The Software is intended for adults. To install, compile, or use it, you must be at least
+18 years old and have the legal capacity to enter into this EULA under applicable law.
+By accepting this EULA, you confirm that you meet both requirements.
+
+3. GRANT OF LICENSE
+
+Subject to this EULA, the Author grants you a personal, worldwide, non-exclusive,
+non-transferable, revocable license to:
+
+(a) install and run Official Binaries on computers and devices under your control, strictly
+    for your own personal, non-commercial use;
+
+(b) inspect, compile, and modify the Source Code for your own personal, non-commercial use,
+    including private experiments and personal builds;
+
+(c) create, import, export, publish, stream, and monetize your Content, subject to Section 4
+    and to the rights and terms of Third-Party Components;
+
+(d) make a reasonable number of backup copies of the Software for personal archival
+    purposes, provided that all copyright and license notices are preserved.
+
+You may not use the Software on behalf of a company, employer, client, or other
+organization, or as part of a commercial service, except as expressly permitted in Section 4.
+
+4. YOUR CONTENT AND ATTRIBUTION
+
+You retain ownership of your Content to the fullest extent permitted by applicable law and
+subject to the terms of any third-party AI provider, model, or asset used with the Software.
+AI-generated output may not be protectable by copyright in every jurisdiction; the Author
+does not guarantee that any AI-generated Content is copyrightable, exclusive, or free of third-party
+claims.
+
+You may publish and monetize your Content and make reviews, tutorials, demonstrations,
+videos, and streams about the Software. For these purposes, you may identify Soul of Waifu
+by name and show the Software's interface, including its screenshots, recordings, and any
+branding visible in them. You may include those screenshots in related thumbnails. These
+permissions are subject to applicable third-party rights and Section 9.
+
+If a public video or stream features Soul of Waifu as a subject or visibly demonstrates its
+use, include the name Soul of Waifu and a clearly visible link to the official repository
+(https://github.com/jofizcd/Soul-of-Waifu) in the description, stream details, a credits
+section, or on screen. If the platform offers no practical way to show the link, credit
+Soul of Waifu by name. This link requirement does not apply to written reviews, standalone
+screenshots, incidental appearances, or sharing your own exported Content.
+
+You may run the Discord bot feature on your own computer for your own community, provided
+that access to it is not sold or monetized.
+
+5. RESTRICTIONS
+
+You may not, directly or indirectly:
+
+(a) distribute, publish, host, mirror, upload, repackage, or share Official Binaries or
+    Unofficial Binaries, including personal builds, with any third party or on any platform,
+    file host, messenger, store, or package repository. This applies to free distribution
+    and to distribution accompanied by requests for donations. You may share official
+    download links;
+
+(b) engage in Commercial Use of the Software, except for the Content-monetization right in
+    Section 4;
+
+(c) publish, distribute, or make available modified versions, rebrands, clones, derivative
+    products, or competing products that incorporate protected SoW code or assets without
+    permission. Except as allowed by Sections 4, 8, and 10 or by applicable law, you may not
+    publicly mirror, republish, or redistribute the Source Code or proprietary assets of
+    the Software, whether modified or unmodified;
+
+(d) offer the Software, or its back-end subsystems, as part of a hosted SaaS, API wrapper,
+    cloud platform, or similar service;
+
+(e) remove or alter copyright, license, attribution, or proprietary notices;
+
+(f) reverse engineer, decompile, or disassemble Official Binaries to the extent this
+    restriction is permitted by applicable law. Rights and exceptions that applicable law
+    does not allow this EULA to restrict remain available;
+
+(g) use the Software to create, request, or distribute content that is illegal, sexually
+    exploitative of minors, non-consensual intimate imagery, a deceptive deepfake of a real
+    person, harassment, or an infringement of third-party copyright, trademark, privacy, or
+    publicity rights;
+
+(h) use the Software to gain unauthorized access to systems, networks, accounts, or data, or
+    to interfere with the operation of any system;
+
+(i) use the Software's names, logos, or branding in a way that suggests endorsement,
+    partnership, or official status without the Author's prior written permission.
+
+You are solely responsible for your prompts, inputs, Content, tool permissions, API keys,
+and compliance with the terms of Third-Party Components and external providers.
+
+6. AUTONOMOUS AI TOOLS AND SYSTEM AUTOMATION
+
+The Software can let AI models interact with your operating system, including screen
+capture, clipboard inspection, application launching, media controls, and local file
+operations. You acknowledge that:
+
+(a) actions are determined dynamically by third-party or local AI models selected by you,
+    and models may hallucinate, behave unpredictably, or be manipulated by untrusted prompts;
+
+(b) you are solely responsible for configuring security thresholds, approvals, and tool
+    permissions;
+
+(c) to the maximum extent permitted by applicable law, the Author is not liable for
+    unintended application closures, lost data, unsaved work, file changes, or other effects
+    of model-driven tool execution.
+
+7. PRIVACY AND NETWORK CONNECTIONS
+
+The Author operates no telemetry, analytics, advertising, or crash-reporting servers and does
+not collect your conversations, memory databases, or API credentials.
+
+The Software stores its data locally, except for data that you intentionally send to
+third-party services that you configure, such as cloud LLM providers, model repositories,
+Soul Hub (Gateway), Discord, translation, search, TTS/STT, and image-generation endpoints. Those
+services process data under their own terms and privacy policies. The Author is not
+responsible for their availability, billing, retention, or handling of your data.
+
+The Companion's "Context awareness" feature may read the active window title and idle time
+locally to provide context; it is not transmitted to the Author. See PRIVACY.md for the
+current data-flow description.
+
+8. THIRD-PARTY COMPONENTS
+
+The Software uses and may distribute Third-Party Components, including libraries, fonts,
+models, and animations. They are not covered by this EULA and remain under their respective
+licenses. If a Third-Party Component's terms conflict with this EULA, the Third-Party
+Component's terms control for that component. See THIRD_PARTY_LICENSES.md and the licenses/
+folder for the current notices and license texts.
+
+9. TRADEMARKS AND BRANDING
+
+The Author reserves all rights the Author holds in the project's names, logos, and branding,
+including "Soul of Waifu", "SoW", "Soverina" (the project mascot, including her official
+design and artwork), "Soul Stage", "Soul Memory", "Soul Companion", "Soul Lounge",
+"Soul Hub", "SoW Live", and "SoW System". This EULA grants permission for the attribution
+and accurate references described in Section 4. It does not grant permission to use these
+names or assets as branding for another product or service, or to imply endorsement,
+partnership, or official status. Rights under applicable law are preserved. Third-party names
+and logos belong to their respective owners and are used for identification only.
+
+10. SOURCE CODE AND FORKS
+
+You may fork the official repository on GitHub for personal study and personal
+non-commercial modifications. A fork remains subject to this EULA. You may not use a fork to
+distribute binaries, publish a derivative product, or provide a competing service. GitHub's
+own terms govern the GitHub platform itself.
+
+11. TERMINATION
+
+The Author may terminate your rights under this EULA if you fail to comply with its terms.
+On termination, you must stop using the Software and delete all copies of the Source Code,
+Official Binaries, and Unofficial Binaries in your possession, except for copies that
+applicable law requires you to retain. Sections that by their nature should survive
+(including ownership, restrictions, disclaimers, liability, and general provisions) survive
+termination.
+
+12. NO WARRANTIES
+
+THE SOFTWARE IS PROVIDED "AS IS" AND "AS AVAILABLE", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE,
+TITLE, NON-INFRINGEMENT, ACCURACY, OR UNINTERRUPTED OPERATION. THE AUTHOR DOES NOT WARRANT
+THAT THE SOFTWARE WILL MEET YOUR REQUIREMENTS OR THAT IT WILL BE ERROR-FREE.
+
+13. LIMITATION OF LIABILITY
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE AUTHOR IS NOT LIABLE FOR ANY
+INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, EXEMPLARY, OR PUNITIVE DAMAGES, OR FOR LOSS OF
+PROFITS, DATA, GOODWILL, OR BUSINESS INTERRUPTION, ARISING FROM OR RELATED TO THE SOFTWARE,
+EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES. THE AUTHOR'S TOTAL LIABILITY FOR DIRECT
+DAMAGES WILL NOT EXCEED THE AMOUNT YOU PAID FOR THE SOFTWARE, IF ANY.
+
+Nothing in this EULA excludes or limits liability that cannot be excluded or limited under
+mandatory applicable law, including mandatory consumer rights.
+
+14. GENERAL
+
+This EULA is the entire agreement between you and the Author for the releases it covers.
+It does not revoke rights already granted under licenses applying to earlier releases or to
+materials previously distributed under other terms. You may not assign this
+EULA without the Author's written consent. The Author may assign this EULA to a successor
+owner of the Software. No waiver is effective unless in writing. Nothing in this EULA creates a
+partnership, agency, or employment relationship.
+
+Nothing in this EULA limits any rights that cannot be waived under applicable law. If any provision of this EULA is unenforceable, the remaining provisions will remain in effect.
+
+You must comply with applicable export-control and sanctions laws. The English version of
+this EULA controls; translations, if provided, are for convenience only.
+
+15. CONTACT
+
+Legal notices and questions: soulofwaifu@protonmail.com
+Issues and support: https://github.com/jofizcd/Soul-of-Waifu/issues
+Official repository: https://github.com/jofizcd/Soul-of-Waifu
+
+Copyright (c) 2024-2026 Jofi (@jofizcd). All rights reserved.

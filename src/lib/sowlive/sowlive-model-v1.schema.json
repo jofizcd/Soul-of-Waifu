@@ -1,0 +1,461 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://soul-of-waifu/sowlive-model-v1.json",
+  "title": "sowlive-model",
+  "type": "object",
+  "required": ["format", "version", "name", "meta", "canvas", "anchors", "layers"],
+  "properties": {
+    "format": { "const": "sowlive-model" },
+    "version": { "enum": [1] },
+    "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "meta": {
+      "type": "object",
+      "required": ["author", "license", "created", "generator"],
+      "properties": {
+        "author": {
+          "type": "object",
+          "required": ["name"],
+          "properties": {
+            "name": { "type": "string", "maxLength": 128 },
+            "url": { "type": "string", "maxLength": 512 }
+          },
+          "additionalProperties": false
+        },
+        "license": {
+          "type": "object",
+          "required": ["id"],
+          "properties": {
+            "id": { "type": "string", "maxLength": 128 },
+            "url": { "type": "string", "maxLength": 512 },
+            "text": { "type": "string", "maxLength": 4096 }
+          },
+          "additionalProperties": false
+        },
+        "created": { "type": "string", "format": "date-time" },
+        "generator": {
+          "type": "object",
+          "required": ["name", "build"],
+          "properties": {
+            "name": { "type": "string", "maxLength": 128 },
+            "build": { "type": "string", "maxLength": 128 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "requires": { "type": "array", "items": { "type": "string", "maxLength": 48 } },
+    "canvas": {
+      "type": "array",
+      "prefixItems": [
+        { "type": "integer", "minimum": 16, "maximum": 8192 },
+        { "type": "integer", "minimum": 16, "maximum": 8192 }
+      ],
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "anchors": {
+      "type": "object",
+      "required": ["head", "face", "neck_y", "eyes", "jaw", "chest"],
+      "properties": {
+        "head": {
+          "type": "object",
+          "required": ["cx", "cy", "rx", "ry"],
+          "properties": {
+            "cx": { "type": "number" },
+            "cy": { "type": "number" },
+            "rx": { "type": "number", "exclusiveMinimum": 0 },
+            "ry": { "type": "number", "exclusiveMinimum": 0 },
+            "angle": { "type": "number" }
+          },
+          "additionalProperties": false
+        },
+        "face": {
+          "type": "array",
+          "prefixItems": [
+            { "type": "number" },
+            { "type": "number" },
+            { "type": "number" },
+            { "type": "number" }
+          ],
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "neck_y": { "type": "number" },
+        "mouth": {
+          "type": "array",
+          "prefixItems": [
+            { "type": "number" },
+            { "type": "number" },
+            { "type": "number" },
+            { "type": "number" }
+          ],
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "mouthLine": {
+          "type": "object",
+          "required": ["cx", "cy", "angle", "halfLen", "bow"],
+          "properties": {
+            "cx": { "type": "number" },
+            "cy": { "type": "number" },
+            "angle": { "type": "number" },
+            "halfLen": { "type": "number", "exclusiveMinimum": 0 },
+            "bow": { "type": "number" }
+          },
+          "additionalProperties": false
+        },
+        "mouthCenter": {
+          "type": "array",
+          "prefixItems": [
+            { "type": "number" },
+            { "type": "number" }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "eyeContours": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "object",
+            "required": ["opening", "roi"],
+            "properties": {
+              "opening": { "type": "array", "minItems": 3, "items": { "type": "array", "prefixItems": [{ "type": "number" }, { "type": "number" }], "minItems": 2, "maxItems": 2 } },
+              "roi": { "type": "array", "minItems": 3, "items": { "type": "array", "prefixItems": [{ "type": "number" }, { "type": "number" }], "minItems": 2, "maxItems": 2 } }
+            },
+            "additionalProperties": false
+          }
+        },
+        "eyes": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              { "type": "number" },
+              { "type": "number" },
+              { "type": "number" },
+              { "type": "number" }
+            ],
+            "minItems": 4,
+            "maxItems": 4
+          }
+        },
+        "brows": {
+          "type": ["array", "null"],
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              { "type": "number" },
+              { "type": "number" },
+              { "type": "number" },
+              { "type": "number" }
+            ],
+            "minItems": 4,
+            "maxItems": 4
+          }
+        },
+        "pupils": {
+          "type": ["array", "null"],
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "array",
+            "prefixItems": [{ "type": "number" }, { "type": "number" }],
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "irisR": {
+          "type": ["array", "null"],
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "number" }
+        },
+        "browPolys": {
+          "type": ["array", "null"],
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "prefixItems": [{ "type": "number" }, { "type": "number" }],
+              "minItems": 2,
+              "maxItems": 2
+            }
+          }
+        },
+        "jaw": {
+          "type": "object",
+          "required": ["top", "chin"],
+          "properties": {
+            "top": { "type": "number" },
+            "chin": { "type": "number" }
+          },
+          "additionalProperties": false
+        },
+        "chest": {
+          "type": "object",
+          "required": ["cx", "cy", "rx", "ry"],
+          "properties": {
+            "cx": { "type": "number" },
+            "cy": { "type": "number" },
+            "rx": { "type": "number", "exclusiveMinimum": 0 },
+            "ry": { "type": "number", "exclusiveMinimum": 0 },
+            "angle": { "type": "number" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "layers": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 512,
+      "items": {
+        "type": "object",
+        "required": ["id", "texture", "x", "y", "w", "h", "group"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{1,63}$" },
+          "texture": { "type": "string", "pattern": "^textures/[^.][^/]*\\.(webp|png)$" },
+          "x": { "type": "integer" },
+          "y": { "type": "integer" },
+          "w": { "type": "integer", "exclusiveMinimum": 0 },
+          "h": { "type": "integer", "exclusiveMinimum": 0 },
+          "group": { "enum": ["head", "body", "hair_back", "hair_side", "hair_front"] },
+          "depth": { "type": "number" },
+          "angle": { "type": "number" },
+          "parallax": { "type": "number", "minimum": 0, "maximum": 3 },
+          "zMode": { "enum": ["behind_all", "behind_body", "behind_face", "above_face", "above_hair", "above_all"] },
+          "zOffset": { "type": "number" },
+          "emotionTags": { "type": "array", "maxItems": 32, "items": { "type": "string", "maxLength": 32 } },
+          "emotionMode": { "enum": ["any", "all", "not"] },
+          "alwaysOn": { "type": "boolean" },
+          "visible": { "type": "boolean" },
+          "bone": { "type": "string", "maxLength": 64 },
+          "role": { "enum": ["eye_L", "eye_R", "lid_L", "lid_R", "iris_L", "iris_R", "brow_L", "brow_R", "mouth", "expr", "blush", "shadow", "eyes", "foreground", "accessory", "tears", "sweat"] },
+          "expression": { "type": "string", "maxLength": 64 },
+          "frames": { "type": "array", "minItems": 3, "items": { "type": "string" } },
+          "visemes": { "type": "array", "minItems": 3, "items": { "enum": ["closed", "half", "open", "round", "wide", "shut", "a_half", "a", "i", "o", "angry", "sad", "smile", "surprise"] } },
+          "mask": { "type": "string", "maxLength": 128 },
+          "maskInvert": { "type": "boolean" },
+          "blend": { "enum": ["normal", "add", "multiply"] },
+          "opacity": { "type": "number", "minimum": 0, "maximum": 1 },
+          "part": { "type": "string", "maxLength": 64 },
+          "weight": { "type": "number", "minimum": 0, "maximum": 2 },
+          "chain": { "type": "string", "maxLength": 64 },
+          "pivot": {
+            "type": "array",
+            "prefixItems": [{ "type": "number", "minimum": 0, "maximum": 1 }, { "type": "number", "minimum": 0, "maximum": 1 }],
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "parent": { "type": "string", "maxLength": 64 },
+          "follow": { "type": "string", "maxLength": 64 }
+        },
+        "additionalProperties": false
+      }
+    },
+    "rig": { "type": "object" },
+    "skeleton": {
+      "type": "object",
+      "required": ["bones"],
+      "properties": {
+        "bones": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "items": {
+            "type": "object",
+            "required": ["id", "x", "y", "angle", "length"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{1,63}$" },
+              "parent": { "type": "string", "maxLength": 64 },
+              "x": { "type": "number" },
+              "y": { "type": "number" },
+              "angle": { "type": "number" },
+              "length": { "type": "number", "exclusiveMinimum": 0 },
+              "min": { "type": "number" },
+              "max": { "type": "number" },
+              "slot": { "type": "string", "maxLength": 64 }
+            },
+            "additionalProperties": false
+          }
+        },
+        "ik": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "required": ["id", "upper", "lower"],
+            "properties": {
+              "id": { "type": "string", "maxLength": 64 },
+              "upper": { "type": "string", "maxLength": 64 },
+              "lower": { "type": "string", "maxLength": 64 },
+              "target": { "type": "string", "maxLength": 64 },
+              "bend": { "enum": [1, -1] }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "camera": { "enum": ["full", "bust", "face"] },
+    "portrait": { "type": "boolean" },
+    "useSkinPatch": { "type": "boolean" },
+    "blushConfig": {
+      "type": "object",
+      "properties": {
+        "style": { "enum": ["soft", "gradient", "hatching", "off"] },
+        "offsetX": { "type": "number" },
+        "offsetY": { "type": "number" },
+        "radius": { "type": "number" },
+        "opacity": { "type": "number", "minimum": 0, "maximum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "autoRig": {
+      "type": "object",
+      "required": ["headBox", "confidence", "source"],
+      "properties": {
+        "headBox": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "number" } },
+        "eyeBoxes": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "number" } } },
+        "mouthBox": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "number" } },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "source": { "enum": ["face-detector", "mediapipe", "skin", "template"] },
+        "roll": { "type": "number" },
+        "yaw": { "type": "number" },
+        "maxTurn": { "type": "number", "minimum": 4, "maximum": 30 }
+      },
+      "additionalProperties": false
+    },
+    "emotionMap": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "expression": { "type": "string", "maxLength": 64 },
+          "motion": { "type": "string", "maxLength": 64 },
+          "intensity": { "type": "number", "minimum": 0, "maximum": 1 },
+          "params": { "type": "object", "additionalProperties": { "type": "number" } }
+        },
+        "additionalProperties": false
+      }
+    },
+    "bodyEmotion": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "style": { "enum": ["calm", "natural", "expressive", "playful"] },
+        "variant": { "enum": ["A", "B"] },
+        "strength": { "type": "number", "minimum": 0, "maximum": 1.5 },
+        "gestureDensity": { "type": "number", "minimum": 0, "maximum": 1 },
+        "profile": {
+          "type": "object",
+          "required": ["version", "L", "R", "source"],
+          "properties": {
+            "version": { "const": 1 },
+            "source": { "enum": ["auto", "manual", "fallback"] },
+            "L": { "$ref": "#/definitions/armProfileSide" },
+            "R": { "$ref": "#/definitions/armProfileSide" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "expressions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+          "id": { "type": "string", "maxLength": 64 },
+          "hotkey": { "type": "string", "pattern": "^[1-9]$" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "physics": { "type": ["object", "null"] },
+    "motions": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9_]{1,48}$" },
+          "groups": { "type": "array", "items": { "type": "string", "maxLength": 32 } }
+        },
+        "additionalProperties": false
+      }
+    },
+    "slots": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "required": ["id", "x", "y"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{1,63}$" },
+          "x": { "type": "number" },
+          "y": { "type": "number" },
+          "parent": { "type": "string", "maxLength": 64 }
+        },
+        "additionalProperties": false
+      }
+    },
+    "effects": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "x", "y", "w", "h"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{1,63}$" },
+          "kind": { "enum": ["sparkle", "petals", "glow", "notes"] },
+          "x": { "type": "number", "minimum": 0 },
+          "y": { "type": "number", "minimum": 0 },
+          "w": { "type": "number", "exclusiveMinimum": 0 },
+          "h": { "type": "number", "exclusiveMinimum": 0 },
+          "count": { "type": "number", "minimum": 1, "maximum": 64 },
+          "period": { "type": "number", "minimum": 0.2, "maximum": 30 },
+          "blend": { "enum": ["normal", "add", "multiply"] }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "definitions": {
+    "armProfileSide": {
+      "type": "object",
+      "required": ["enabled", "raiseSign", "spreadSign", "bendSign"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "raiseSign": { "enum": [1, -1] },
+        "spreadSign": { "enum": [1, -1] },
+        "bendSign": { "enum": [1, -1] },
+        "maxRaise": { "type": "number", "minimum": 0, "maximum": 90 },
+        "maxSpread": { "type": "number", "minimum": 0, "maximum": 90 },
+        "maxElbow": { "type": "number", "minimum": 0, "maximum": 155 },
+        "neutralUpper": { "type": "number", "minimum": -360, "maximum": 360 },
+        "neutralFore": { "type": "number", "minimum": -360, "maximum": 360 },
+        "handLength": { "type": "number", "minimum": 0 },
+        "faceClearance": { "type": "number", "minimum": 1, "maximum": 1.8 },
+        "torsoClearance": { "type": "number", "minimum": 1, "maximum": 1.8 },
+        "drawOrder": { "enum": ["near", "far", "auto"] }
+      },
+      "additionalProperties": false
+    }
+  },
+  "patternProperties": { "^x-": {} },
+  "additionalProperties": false
+}

@@ -1,0 +1,186 @@
+export type DayPeriod = 'morning' | 'afternoon' | 'evening' | 'night';
+export type HubLang = 'ru' | 'en';
+
+export function getDayPeriod(hour: number): DayPeriod {
+  if (hour >= 5 && hour < 12) return 'morning';
+  if (hour >= 12 && hour < 17) return 'afternoon';
+  if (hour >= 17 && hour < 22) return 'evening';
+  return 'night';
+}
+
+const RU: Record<DayPeriod, string[]> = {
+  morning: [
+    'Доброе утро, {user}. Пора проверить, кто из персонажей проснулся раньше тебя.',
+    'С возвращением, {user}. Чаты загружены, а твои истории ждут продолжения.',
+    'Сови уже проверила порядок в меню, {user}. Твоя очередь открывать день.',
+    'Утро доброе, {user}. Кофе ещё остывает, а здесь уже можно начинать с чистого листа.',
+    'Доброе утро, {user}. Вчерашние события уже легли в Soul Memory — никто ничего не забыл.',
+    'Просыпайся, {user}. Если лень сидеть в чате, просто забери кого-нибудь в Soul Companion на рабочий стол.',
+    'Вот и утро, {user}. По эту сторону экрана всё на месте.',
+    'Доброе утро, {user}. Соверина передаёт, что сегодня отличный день не загонять себя в чужие рамки.',
+    'Утро начинается не с кофе, {user}, а с прогрева локальной модели и пары строк в чате.',
+    'Доброе утро, {user}. В Soul Stage всё ещё ждёт сцена, оборванная на самом интересном месте.',
+    'Рады видеть тебя с утра пораньше, {user}. Куда занесёт сюжет сегодня?',
+    'С добрым утром, {user}. Когда-то эта программа работала на Python — хорошо, что те времена позади.',
+    'Тихое утро, {user}. Самое время спокойно дописать пару деталей к новому персонажу.',
+    'Привет, {user}. Выдохни, прогрей видеокарту и заходи — утро только начинается.',
+    'Ранний свет за окном и ровное свечение экрана, {user}. С чего начнём?',
+    'Доброе утро, {user}. Все миры и чаты на своих местах.',
+  ],
+  afternoon: [
+    'Добрый день, {user}. Короткий перерыв от реальных дел на пару сообщений?',
+    'Сови присматривает за персонажами, пока ты на месте, {user}. Чем займёмся днём?',
+    'С возвращением, {user}. По ту сторону экрана время идёт только тогда, когда ты здесь.',
+    'День в разгаре, {user}. Самое время проверить, как развернётся новая партия в Soul Stage.',
+    'Привет, {user}. Пока ты работаешь или смотришь видео, персонаж может посидеть рядом в Soul Companion.',
+    'Добрый день, {user}. Никакой лишней суеты — только ты и твои истории.',
+    'Поймал вдохновение посреди дня, {user}? Редактор карточек и лорбуки всегда под рукой.',
+    'Добрый день, {user}. Возвращаемся к старой ветке или откроем совершенно новый сценарий?',
+    'Системы в норме, контекст собран, {user}. Можно смело продолжать.',
+    'Дневной свет за окном совсем не мешает заглянуть в чужую реальность, {user}. Привет.',
+    'Добрый день, {user}. Надеемся, видеокарта не занята — локальные модели ждут запуска.',
+    'Похоже, Сови опять пересчитывала твоих персонажей, пока тебя не было, {user}.',
+    'Привет, {user}. Заглянешь к старым знакомым или поищешь новые лица в Soul Hub?',
+    'Добрый день, {user}. Пространство открыто — выбирай любую роль и любые правила.',
+    'Хороший момент сменить обстановку, {user}. Здесь нет чужих фильтров и скучных шаблонов.',
+    'С возвращением в Soul of Waifu, {user}. Как проходит твой день?',
+    'Добрый день, {user}. Если всё работает плавно — значит, Jofi сегодня всё-таки выспался.',
+  ],
+  evening: [
+    'Добрый вечер, {user}. Дневная суета позади — теперь время только для себя.',
+    'Вечер создан для длинных сцен, {user}. В Soul Stage уже всё готово к твоему ходу.',
+    'Сови зажгла огни в хабе, {user}. Устраивайся поудобнее.',
+    'Добрый вечер, {user}. Интересно, что сегодня нового отложилось в дневниках персонажей.',
+    'За окном темнеет, и грань между экраном и историей становится тоньше, {user}.',
+    'Устал печатать за день, {user}? Просто набери нужному персонажу в режиме звонка.',
+    'Добрый вечер, {user}. Свет приглушён, интерфейс настроен — можно никуда не спешить.',
+    'Соверина уверена, что вечером диалоги всегда получаются честнее, {user}. Проверим?',
+    'С возвращением, {user}. Твой вечерний рабочий стол выглядит пустовато без напарника.',
+    'Вечер без корпоративной цензуры и пластиковых ответов, {user}. Добро пожаловать домой.',
+    'Добрый вечер, {user}. Пора продолжить ту самую ветку, которую ты откладывал весь день.',
+    'Вечерний настрой, {user}? Самое время включить эмбиент и прожить пару глав.',
+    'Наконец-то вернулся! Персонажи уже заждались тебя, {user}.',
+    'Сумерки — лучшее время для тех, кто живёт по ту сторону монитора, {user}.',
+    'Добрый вечер, {user}. Вспомни, кому ты дал обещание в прошлый раз — Soul Memory всё помнит.',
+    'Хорошего вечера, {user}. Все миры в твоём полном распоряжении.',
+    'Стемнело, {user}. Отличный повод сменить ленту новостей на нормальный сюжет.',
+    'Вечерний сеанс в Soul of Waifu открыт, {user}. Кто сегодня составит тебе компанию?',
+  ],
+  night: [
+    'Поздняя ночь, {user}. Сон подождёт, пока не доиграна эта сцена.',
+    'Сови на то и Сова, чтобы не спать в такой час, {user}. Что делаем этой ночью?',
+    'За окном давно темно, {user}, но тишина — лучший фон для честного разговора.',
+    'Ночной режим, {user}. Кулеры шепчут тише, а мысли становятся глубже.',
+    'Когда весь город спит, становится особенно живо, {user}.',
+    'Снова три часа ночи, {user}? Не переживай, здесь никто не смотрит на часы.',
+    'Опять не спишь, {user}? А мы и не против, персонажи никогда не спят.',
+    'Ночные диалоги потом страннее всего перечитывать в архивах Soul Memory, {user}. Проверим?',
+    'Если засиделся за компьютером допоздна, {user}, включи Soul Companion — будет с кем перекинуться словом.',
+    'По ночам пишется лучший код и самые тёмные сюжеты, {user}. Jofi не даст соврать.',
+    'Только ты, свет монитора и персонажи, которым не нужен сон, {user}.',
+    'Ночь снимает лишние маски, {user}. Самое время для разговора без тормозов.',
+    'Сови напоминает: стакан воды рядом с клавиатурой — это святое, {user}. Доброй ночи.',
+    'Полуночный заход в Soul Stage, {user}? В такое время даже броски кубика ощущаются иначе.',
+    'Кто-то засыпает под сериалы, а ты открываешь целые миры, {user}. Нескучной ночи.',
+    'Ночь, приватный локальный запуск и полная свобода действий, {user}. Ничего лишнего.',
+    'Самая тёмная часть суток, {user} — идеальная декорация для Soul of Waifu.',
+    'Не спится, {user}? Соверине, судя по всему, тоже...',
+  ],
+};
+
+const EN: Record<DayPeriod, string[]> = {
+  morning: [
+    'Good morning, {user}. Time to see which of your characters woke up before you did.',
+    'Welcome back, {user}. Your chats are loaded and the stories are waiting to continue.',
+    'Sovi already checked the menu, {user}. Your turn to start the day.',
+    'Morning, {user}. The coffee is still cooling, but you can start with a clean slate right here.',
+    'Good morning, {user}. Yesterday\'s events are already anchored in Soul Memory — nothing was forgotten.',
+    'Wake up, {user}. If you don\'t feel like sitting in chat, pull someone out onto your desktop with Soul Companion.',
+    'Morning is here, {user}. Everything on this side of the screen is right where you left it.',
+    'Good morning, {user}. Soverina says today is a great day not to box yourself into anyone else\'s rules.',
+    'Mornings don\'t start with coffee, {user} — they start with warming up a local model and a few lines in chat.',
+    'Good morning, {user}. There\'s still a scene in Soul Stage paused right at the best part.',
+    'Good to see you up early, {user}. Where is the plot taking you today?',
+    'Morning, {user}. This app used to run on Python once upon a time — glad those days are behind us.',
+    'A quiet morning, {user}. Great hour to calmly flesh out a few details on a new character.',
+    'Hey, {user}. Take a breath, warm up the GPU, and step in — the morning is just getting started.',
+    'Early light outside and a steady glow on the screen, {user}. Where do we begin?',
+    'Good morning, {user}. Every world and chat is right in place.',
+  ],
+  afternoon: [
+    'Good afternoon, {user}. Taking a quick break from reality for a couple of messages?',
+    'Sovi\'s keeping an eye on the characters while you\'re around, {user}. What are we up to today?',
+    'Welcome back, {user}. Time on the other side of the screen only moves when you\'re here.',
+    'The day is in full swing, {user}. Good time to see how a new run unfolds in Soul Stage.',
+    'Hey, {user}. While you\'re working or watching videos, a character can hang out right beside you in Soul Companion.',
+    'Good afternoon, {user}. No extra noise — just you and your stories.',
+    'Caught a spark of inspiration mid-day, {user}? The card editor and lorebooks are right at hand.',
+    'Good afternoon, {user}. Picking up an old thread, or opening up a brand new scenario?',
+    'Systems nominal, context assembled, {user}. You\'re clear to keep going.',
+    'Daylight outside doesn\'t stop you from stepping into another reality, {user}. Hey there.',
+    'Good afternoon, {user}. Hope your GPU is free — local models are waiting to spin up.',
+    'Looks like Sovi was counting your characters again while you were away, {user}.',
+    'Hey, {user}. Checking in on familiar faces, or scouting someone new in Soul Hub?',
+    'Good afternoon, {user}. The space is open — pick any role and set your own rules.',
+    'Great moment for a change of scenery, {user}. No outside filters, no canned replies.',
+    'Welcome back to Soul of Waifu, {user}. How\'s your day going?',
+    'Good afternoon, {user}. If everything runs smoothly today, Jofi actually got some sleep.',
+  ],
+  evening: [
+    'Good evening, {user}. The daytime rush is behind you — this time is all yours.',
+    'Evenings are built for long scenes, {user}. Soul Stage is already set for your next move.',
+    'Sovi turned the hub lights on, {user}. Make yourself comfortable.',
+    'Good evening, {user}. Curious to see what landed in your characters\' diaries today.',
+    'It\'s getting dark outside, and the line between the screen and the story feels thinner, {user}.',
+    'Tired of typing all day, {user}? Just give a character a ring in Voice Call mode.',
+    'Good evening, {user}. Lights dimmed, interface tuned — no need to rush anything.',
+    'Soverina swears evening conversations always turn out more honest, {user}. Want to test that?',
+    'Welcome back, {user}. Your evening desktop looks a little empty without a companion.',
+    'An evening free of corporate censorship and plastic replies, {user}. Welcome home.',
+    'Good evening, {user}. Time to continue that storyline you kept putting off all day.',
+    'In an evening mood, {user}? Put on an ambient track and play through a couple of chapters.',
+    'Back at last! Your characters have been waiting for you, {user}.',
+    'Dusk is always the best hour for whoever lives on the other side of the monitor, {user}.',
+    'Good evening, {user}. Remember any promises you made last time — Soul Memory certainly does.',
+    'Have a great evening, {user}. Every world here is completely yours.',
+    'Night is settling in, {user}. Good excuse to trade the news feed for an actual story.',
+    'The evening session in Soul of Waifu is open, {user}. Who\'s keeping you company tonight?',
+  ],
+  night: [
+    'Late night, {user}. Sleep can wait until this scene wraps up.',
+    'Sovi is a night owl for a reason, {user}. What are we getting into tonight?',
+    'It\'s been dark outside for hours, {user}, and the quiet makes for the realest conversations.',
+    'Night mode, {user}. The fans hum softer and the thoughts run deeper.',
+    'When the whole city goes to sleep, things feel noticeably livelier here, {user}.',
+    '3 AM again, {user}? Don\'t worry, nobody here watches the clock.',
+    'Still awake, {user}? We don\'t mind at all — characters never sleep.',
+    'Late-night chats are always the wildest to re-read in Soul Memory later, {user}. Care to test that?',
+    'Up late at the desk, {user}? Toggle Soul Companion so you\'ve got someone to trade a few words with.',
+    'The best code and the darkest plots are written after midnight, {user}. Ask Jofi.',
+    'Just you, the monitor glow, and characters who never need sleep, {user}.',
+    'Night strips away the extra masks, {user}. Best hour to talk without holding back.',
+    'Sovi\'s reminder: a glass of water by the keyboard is sacred, {user}. Have a good night.',
+    'Midnight run in Soul Stage, {user}? Even the dice rolls hit different at this hour.',
+    'Some people fall asleep to reruns; you open whole worlds, {user}. Have a good night.',
+    'Late night, private local inference, and total freedom, {user}. Nobody else watching.',
+    'The darkest stretch of the clock, {user} — the natural backdrop for Soul of Waifu.',
+    'Can\'t sleep, {user}? Looks like Soverina can\'t either...',
+  ],
+};
+
+export function getHubGreetingTemplates(period: DayPeriod, lang: HubLang): string[] {
+  return (lang === 'en' ? EN : RU)[period];
+}
+
+export function getHubGreeting(
+  user: string,
+  now: Date = new Date(),
+  lang: HubLang = 'ru',
+  rnd: () => number = Math.random,
+): string {
+  const name = (user || '').trim() || (lang === 'en' ? 'User' : 'Пользователь');
+  const period = getDayPeriod(now.getHours());
+  const arr = getHubGreetingTemplates(period, lang);
+  const idx = Math.min(arr.length - 1, Math.max(0, Math.floor(rnd() * arr.length)));
+  return arr[idx].replaceAll('{user}', name);
+}

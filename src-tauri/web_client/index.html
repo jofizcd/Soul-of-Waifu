@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en" data-accent="blue">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
+    <meta name="theme-color" content="#0B0B0F">
+    <meta name="referrer" content="no-referrer">
+    <title>Soul of Waifu — Web</title>
+    <link rel="manifest" href="/static/manifest.webmanifest">
+    <link rel="icon" href="/static/icon-192.png">
+    <link rel="apple-touch-icon" href="/static/icon-192.png">
+    <link rel="stylesheet" href="/static/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.176.0/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.176.0/examples/jsm/",
+          "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3/lib/three-vrm.module.js",
+          "loadMixamo": "/vrm/modules/loadMixamoAnimation.js"
+        }
+      }
+    </script>
+</head>
+<body>
+    <div id="chat-backdrop" class="chat-backdrop hidden"></div>
+
+    <div class="app-shell">
+        <aside class="app-rail" aria-label="Primary navigation">
+            <div class="rail-logo" aria-hidden="true">
+                <img src="/static/logotype.png" alt="">
+            </div>
+            <nav class="rail-nav">
+                <button class="rail-btn" id="chats-btn" title="Chats (Ctrl + /)" aria-label="Chats" data-i18n-title="chatsTooltip">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                    <span data-i18n="tabChats">Chats</span>
+                </button>
+                <button class="rail-btn" id="menu-btn" title="Select character" aria-label="Select character" data-i18n-title="charactersTooltip">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/></svg>
+                    <span data-i18n="tabCharacters">Characters</span>
+                </button>
+                <button class="rail-btn" id="stage-toggle-btn" title="Character stage" aria-label="Toggle character stage" data-i18n-title="stageTooltip">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M15 3v18"/></svg>
+                    <span data-i18n="tabStage">Stage</span>
+                </button>
+            </nav>
+            <div class="rail-foot">
+                <button class="rail-btn" id="settings-btn" title="Settings" aria-label="Settings" data-i18n-title="settingsTooltip">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                    <span data-i18n="tabSettings">Settings</span>
+                </button>
+            </div>
+        </aside>
+
+        <div class="app-column">
+            <header class="topbar">
+                <div class="topbar-identity" id="topbar-identity" role="button" tabindex="0" aria-label="Open chats">
+                    <div class="avatar-ring">
+                        <img id="char-avatar" class="avatar-circle" src="/static/icon-192.png" alt="">
+                    </div>
+                    <div class="char-info">
+                        <div class="char-title-row">
+                            <h2 id="char-name" data-i18n="loading">Loading…</h2>
+                            <span id="status-dot" class="status-dot status-offline" aria-hidden="true"></span>
+                        </div>
+                        <p id="status-text" class="status-subtitle" data-i18n="connecting" aria-live="polite">Connecting…</p>
+                    </div>
+                </div>
+            </header>
+
+            <div id="variables-bar" class="variables-bar hidden"></div>
+
+            <div id="main-content">
+                <div id="chat-column">
+                    <div id="chat-container"></div>
+                    <div id="typing-indicator" class="hidden">
+                        <div class="typing-inner">
+                            <span class="typing-dots">
+                                <span class="dot"></span>
+                                <span class="dot"></span>
+                                <span class="dot"></span>
+                            </span>
+                            <span class="typing-text" data-i18n="thinking">Thinking...</span>
+                        </div>
+                        <button id="stop-btn" title="Stop generating" data-i18n-title="stopTooltip">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>
+                        </button>
+                    </div>
+                    <button id="scroll-bottom-btn" class="scroll-fab hidden" title="Scroll down" data-i18n-title="scrollDownTooltip">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                    </button>
+                </div>
+                <aside id="avatar-container" class="stage-sidebar hidden">
+                    <div id="stage-backdrop" class="stage-backdrop hidden"></div>
+                    <canvas id="avatar-canvas"></canvas>
+                    <img id="avatar-image" class="hidden" src="" alt="">
+                    <button id="stage-fab" class="stage-fab hidden" title="Emotions & Animations" data-i18n-title="emotionsTooltip">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
+                    </button>
+                    <div id="stage-panel" class="hidden">
+                        <div class="panel-header">
+                            <h3 data-i18n="stageTitle">Stage — Emotions & Animations</h3>
+                            <button id="stage-panel-close" aria-label="Close">&times;</button>
+                        </div>
+                        <div class="panel-sections">
+                            <div class="panel-section" id="section-expressions">
+                                <h4 data-i18n="emotionsHeader">Emotions</h4>
+                                <div id="panel-expressions" class="panel-scroll"></div>
+                            </div>
+                            <div class="panel-section" id="section-animations">
+                                <h4 data-i18n="animationsHeader">Animations</h4>
+                                <div id="panel-animations" class="panel-scroll"></div>
+                            </div>
+                        </div>
+                    </div>
+                </aside>
+            </div>
+
+            <footer class="composer">
+                <div class="composer-container">
+                    <button type="button" id="persona-chip" class="persona-chip" title="Your persona" aria-haspopup="menu" aria-expanded="false">
+                        <img id="persona-avatar" class="persona-avatar hidden" alt="">
+                        <span id="persona-name" class="persona-name">User</span>
+                    </button>
+                    <div id="persona-menu" class="persona-menu hidden" role="menu"></div>
+                    <div class="input-capsule">
+                        <textarea id="msg-input" rows="1" placeholder="Type a message..." data-i18n-placeholder="inputPlaceholder" autocomplete="off"></textarea>
+                        <button id="send-btn" class="send-btn" title="Send message (Enter)" data-i18n-title="sendTooltip">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                        </button>
+                    </div>
+                </div>
+            </footer>
+
+            <nav id="tabbar" aria-label="Main navigation">
+                <button type="button" class="tab-btn" data-tab="chats" aria-label="Chats">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                    <span data-i18n="tabChats">Chats</span>
+                </button>
+                <button type="button" class="tab-btn" data-tab="characters" aria-label="Characters">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/></svg>
+                    <span data-i18n="tabCharacters">Characters</span>
+                </button>
+                <button type="button" class="tab-btn" data-tab="stage" aria-label="Stage">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M15 3v18"/></svg>
+                    <span data-i18n="tabStage">Stage</span>
+                </button>
+                <button type="button" class="tab-btn" data-tab="settings" aria-label="Settings">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>
+                    <span data-i18n="tabSettings">Settings</span>
+                </button>
+            </nav>
+        </div>
+    </div>
+
+    <div id="drawer-overlay" class="drawer-overlay hidden"></div>
+
+    <aside id="chats-drawer" class="drawer left" role="dialog" aria-modal="true" aria-labelledby="chats-drawer-title">
+        <div class="drawer-header">
+            <h2 id="chats-drawer-title" data-i18n="chatsDrawerTitle">Chats</h2>
+            <div class="drawer-header-actions">
+                <button class="drawer-action" id="new-chat-btn" aria-label="New chat" title="New chat">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                </button>
+                <button class="drawer-close" data-close="chats-drawer" aria-label="Close">&times;</button>
+            </div>
+        </div>
+        <div id="chats-list" class="drawer-body"></div>
+    </aside>
+
+    <aside id="characters-drawer" class="drawer right" role="dialog" aria-modal="true" aria-labelledby="characters-drawer-title">
+        <div class="drawer-header">
+            <h2 id="characters-drawer-title" data-i18n="charactersDrawerTitle">Characters</h2>
+            <button class="drawer-close" data-close="characters-drawer" aria-label="Close">&times;</button>
+        </div>
+        <div class="drawer-search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="text" id="char-search" placeholder="Search characters…" aria-label="Search characters" data-i18n-placeholder="searchPlaceholder" autocomplete="off">
+        </div>
+        <div id="character-grid" class="drawer-body char-grid"></div>
+    </aside>
+
+    <aside id="settings-drawer" class="drawer right" role="dialog" aria-modal="true" aria-labelledby="settings-drawer-title">
+        <div class="drawer-header">
+            <h2 id="settings-drawer-title" data-i18n="settingsDrawerTitle">Settings</h2>
+            <button class="drawer-close" data-close="settings-drawer" aria-label="Close">&times;</button>
+        </div>
+        <div class="drawer-body settings-body">
+            <section class="setting-group">
+                <h4 data-i18n="language">Language</h4>
+                <div class="select-row">
+                    <select id="lang-select" class="theme-select">
+                        <option value="en" selected>English (Default)</option>
+                        <option value="ru">Русский</option>
+                    </select>
+                </div>
+            </section>
+            <section class="setting-group">
+                <h4 data-i18n="accentColor">Accent color</h4>
+                <div class="accent-row" id="accent-row">
+                    <button class="accent-swatch" data-accent="blue"   style="--sw:#4BB8FF" title="Blue"></button>
+                    <button class="accent-swatch" data-accent="pink"   style="--sw:#F472B6" title="Pink"></button>
+                    <button class="accent-swatch" data-accent="violet" style="--sw:#A78BFA" title="Violet"></button>
+                    <button class="accent-swatch" data-accent="green"  style="--sw:#4ADE80" title="Green"></button>
+                    <button class="accent-swatch" data-accent="amber"  style="--sw:#FBBF24" title="Amber"></button>
+                    <button class="accent-swatch" data-accent="rose"   style="--sw:#FB7185" title="Rose"></button>
+                    <label class="accent-swatch custom-swatch" title="Custom color">
+                        <input type="color" id="accent-custom" value="#4BB8FF">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 21a9 9 0 1 1 9-9c0 1.66-1.34 3-3 3h-1.5a1.5 1.5 0 0 0-1.06 2.56A1.5 1.5 0 0 1 12 21z"/><circle cx="7.5" cy="10.5" r="1"/><circle cx="12" cy="7.5" r="1"/><circle cx="16.5" cy="10.5" r="1"/></svg>
+                    </label>
+                </div>
+            </section>
+            <section class="setting-group">
+                <h4 data-i18n="appearance">Appearance</h4>
+                <label class="switch-row">
+                    <span data-i18n="oledBlack">OLED&nbsp;black background</span>
+                    <input type="checkbox" id="oled-toggle">
+                    <span class="switch"></span>
+                </label>
+                <div class="range-block">
+                    <div class="range-title" data-i18n="textSize">Text size</div>
+                    <input type="range" id="font-scale" min="85" max="130" step="5" value="100">
+                    <div class="range-hint"><span>A−</span><span>A+</span></div>
+                </div>
+                <div class="range-block">
+                    <div class="range-title" data-i18n="chatWidth">Chat column width</div>
+                    <input type="range" id="chatwidth-range" min="60" max="100" step="5" value="100">
+                    <div class="range-hint"><span data-i18n="narrow">Narrow</span><span data-i18n="wide">Wide</span></div>
+                </div>
+                <div class="range-block">
+                    <div class="range-title" data-i18n="wallpaperDim">Wallpaper dimming</div>
+                    <input type="range" id="dim-range" min="30" max="95" step="1" value="72">
+                    <div class="range-hint"><span data-i18n="brighter">Brighter</span><span data-i18n="darker">Darker</span></div>
+                </div>
+            </section>
+            <section class="setting-group">
+                <h4 data-i18n="stage">Stage</h4>
+                <div class="range-block">
+                    <div class="range-title" data-i18n="mobileStageHeight">Mobile stage height</div>
+                    <input type="range" id="stageheight-range" min="16" max="45" step="1" value="30">
+                    <div class="range-hint"><span>S</span><span>L</span></div>
+                </div>
+                <label class="switch-row">
+                    <span data-i18n="collapseStage">Collapse stage now</span>
+                    <input type="checkbox" id="collapse-stage-toggle">
+                    <span class="switch"></span>
+                </label>
+            </section>
+            <section class="setting-group">
+                <h4 data-i18n="sound">Sound</h4>
+                <label class="switch-row">
+                    <span data-i18n="messageSounds">Message sounds</span>
+                    <input type="checkbox" id="sound-toggle" checked>
+                    <span class="switch"></span>
+                </label>
+                <label class="switch-row hidden">
+                    <span data-i18n="voicePlayback">Voice playback</span>
+                    <input type="checkbox" id="tts-toggle" checked>
+                    <span class="switch"></span>
+                </label>
+            </section>
+            <section class="setting-group">
+                <h4 data-i18n="chatSettings">Chat</h4>
+                <label class="switch-row">
+                    <span data-i18n="showAvatars">Show avatars in messages</span>
+                    <input type="checkbox" id="avatars-toggle" checked>
+                    <span class="switch"></span>
+                </label>
+                <label class="switch-row">
+                    <span data-i18n="showTimestamps">Show timestamps</span>
+                    <input type="checkbox" id="timestamps-toggle" checked>
+                    <span class="switch"></span>
+                </label>
+                <label class="switch-row">
+                    <span data-i18n="reduceAnimations">Reduce animations</span>
+                    <input type="checkbox" id="motion-toggle">
+                    <span class="switch"></span>
+                </label>
+            </section>
+            <p class="settings-note" data-i18n="settingsNote">Settings are stored on this device only.<br>Ctrl + / — chats · Esc — close panels</p>
+        </div>
+    </aside>
+
+    <div id="modal-root"></div>
+    <div id="toast-container"></div>
+    <script type="module" src="/static/script.js"></script>
+</body>
+</html>

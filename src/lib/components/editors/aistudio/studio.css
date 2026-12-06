@@ -1,0 +1,54 @@
+.studio-control {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 8px 11px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--ui-radius-sm, 9px);
+  background: color-mix(in srgb, var(--surface-glass-card) 72%, transparent);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.45;
+  outline: none;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    background-color 140ms ease;
+}
+
+.studio-control:hover:not(:disabled) {
+  border-color: var(--glass-border-strong, var(--glass-border));
+}
+
+.studio-control:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+  background: color-mix(in srgb, var(--surface-glass-card) 86%, transparent);
+}
+
+.studio-control::placeholder {
+  color: var(--text-muted);
+}
+
+.studio-control:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.studio-control.is-textarea {
+  display: block;
+  min-height: 88px;
+  padding: 10px 12px;
+  line-height: 1.55;
+  resize: none;
+  overflow: hidden;
+}
+
+.studio-control.is-invalid {
+  border-color: var(--danger);
+}
+
+.studio-control.is-invalid:focus {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 18%, transparent);
+}

@@ -1,0 +1,90 @@
+{
+  "@mediapipe/tasks-vision@1.2.2": {
+    "licenses": "Apache-2.0",
+    "publisher": "mediapipe@google.com"
+  },
+  "@pixiv/three-vrm@3.4.1": {
+    "licenses": "MIT",
+    "repository": "https://github.com/pixiv/three-vrm",
+    "publisher": "pixiv"
+  },
+  "@tauri-apps/api@2.12.3": {
+    "licenses": "Apache-2.0 OR MIT",
+    "repository": "https://github.com/tauri-apps/tauri"
+  },
+  "@tauri-apps/plugin-clipboard-manager@2.5.0": {
+    "licenses": "MIT OR Apache-2.0",
+    "repository": "https://github.com/tauri-apps/plugins-workspace"
+  },
+  "@tauri-apps/plugin-dialog@2.7.3": {
+    "licenses": "MIT OR Apache-2.0",
+    "repository": "https://github.com/tauri-apps/plugins-workspace"
+  },
+  "@tauri-apps/plugin-fs@2.5.2": {
+    "licenses": "MIT OR Apache-2.0",
+    "repository": "https://github.com/tauri-apps/plugins-workspace"
+  },
+  "@tauri-apps/plugin-http@2.6.0": {
+    "licenses": "MIT OR Apache-2.0",
+    "repository": "https://github.com/tauri-apps/plugins-workspace"
+  },
+  "@tauri-apps/plugin-process@2.4.0": {
+    "licenses": "MIT OR Apache-2.0",
+    "repository": "https://github.com/tauri-apps/plugins-workspace"
+  },
+  "@tauri-apps/plugin-shell@2.3.6": {
+    "licenses": "MIT OR Apache-2.0",
+    "repository": "https://github.com/tauri-apps/plugins-workspace"
+  },
+  "@tauri-apps/plugin-updater@2.13.3": {
+    "licenses": "MIT OR Apache-2.0",
+    "repository": "https://github.com/tauri-apps/plugins-workspace"
+  },
+  "@webtoon/psd@0.4.0": {
+    "licenses": "MIT",
+    "publisher": "W FE Tech",
+    "email": "dl_wfetech@webtoonscorp.com"
+  },
+  "clsx@2.1.1": {
+    "licenses": "MIT",
+    "repository": "https://github.com/lukeed/clsx",
+    "publisher": "Luke Edwards",
+    "email": "luke.edwards05@gmail.com",
+    "url": "https://lukeed.com"
+  },
+  "lucide-svelte@0.475.0": {
+    "licenses": "ISC",
+    "repository": "https://github.com/lucide-icons/lucide",
+    "publisher": "Eric Fennis"
+  },
+  "mammoth@1.12.3": {
+    "licenses": "BSD-2-Clause",
+    "repository": "https://github.com/mwilliamson/mammoth.js",
+    "publisher": "Michael Williamson",
+    "email": "mike@zwobble.org"
+  },
+  "pdfjs-dist@6.3.289": {
+    "licenses": "Apache-2.0",
+    "repository": "https://github.com/mozilla/pdf.js"
+  },
+  "qrcode@1.5.4": {
+    "licenses": "MIT",
+    "repository": "https://github.com/soldair/node-qrcode",
+    "publisher": "Ryan Day",
+    "email": "soldair@gmail.com"
+  },
+  "soul-of-waifu@3.0.0": {
+    "licenses": "UNLICENSED",
+    "private": true
+  },
+  "tailwind-merge@3.6.0": {
+    "licenses": "MIT",
+    "repository": "https://github.com/dcastil/tailwind-merge",
+    "publisher": "Dany Castillo"
+  },
+  "three@0.177.0": {
+    "licenses": "MIT",
+    "repository": "https://github.com/mrdoob/three.js",
+    "publisher": "mrdoob"
+  }
+}

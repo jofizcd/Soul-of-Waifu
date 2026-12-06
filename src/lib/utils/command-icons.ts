@@ -1,0 +1,73 @@
+import {
+  Home,
+  MessageCircle,
+  Users,
+  Clapperboard,
+  Hammer,
+  Globe,
+  Cpu,
+  Settings,
+  UserPlus,
+  UserRound,
+  BrainCircuit,
+  ScrollText,
+  BookOpen,
+  Image as ImageIcon,
+  Bot,
+  MonitorSmartphone,
+  ScanFace,
+  Layers,
+  Play,
+  LayoutGrid,
+  SlidersHorizontal,
+  Cloud,
+  Wrench,
+  Boxes,
+  Wifi,
+  Music,
+  Palette,
+  MessageSquare,
+  FolderArchive,
+  LifeBuoy,
+} from 'lucide-svelte';
+
+
+
+
+
+export const COMMAND_ICONS: Record<string, typeof Home> = {
+  home: Home,
+  'message-circle': MessageCircle,
+  users: Users,
+  clapperboard: Clapperboard,
+  hammer: Hammer,
+  globe: Globe,
+  cpu: Cpu,
+  settings: Settings,
+  'user-plus': UserPlus,
+  'user-round': UserRound,
+  'brain-circuit': BrainCircuit,
+  'scroll-text': ScrollText,
+  'book-open': BookOpen,
+  image: ImageIcon,
+  bot: Bot,
+  'monitor-smartphone': MonitorSmartphone,
+  'scan-face': ScanFace,
+  layers: Layers,
+  play: Play,
+  'layout-grid': LayoutGrid,
+  'sliders-horizontal': SlidersHorizontal,
+  cloud: Cloud,
+  wrench: Wrench,
+  boxes: Boxes,
+  wifi: Wifi,
+  music: Music,
+  palette: Palette,
+  'message-square': MessageSquare,
+  'folder-archive': FolderArchive,
+  'life-buoy': LifeBuoy,
+};
+
+export function commandIcon(id: string): typeof Home {
+  return COMMAND_ICONS[id] ?? Boxes;
+}

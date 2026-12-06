@@ -1,0 +1,15 @@
+Tauri plugins added after the initial license collection (Soul of Waifu v3.0.0-beta.1).
+All four are (c) The Tauri Programme in the Commons Conservancy, licensed
+MIT OR Apache-2.0 at the user's choice (same as every other Tauri plugin):
+- tauri-plugin-opener 2.5.5 (Rust only; opens paths/URLs via the OS)
+- tauri-plugin-updater 2.13.3 (Rust) + @tauri-apps/plugin-updater 2.13.x (JS)
+  (in-app updates, signature-verified)
+- tauri-plugin-process 2.4.0 (Rust) + @tauri-apps/plugin-process 2.4.x (JS)
+  (relaunch/exit)
+- tauri-plugin-single-instance 2.5.3 (Rust only; second launch focuses the
+  running copy instead of starting a duplicate process)
+The verbatim MIT and Apache-2.0 texts shipped in this folder
+(three-MIT.txt, pdfjs-Apache-2.0.txt) apply at the user's choice.
+Upstream: https://github.com/tauri-apps/tauri
+Rust dependency graph (incl. these crates): THIRD-PARTY-RUST.json.
+JS dependency graph: THIRD-PARTY-NPM.json.

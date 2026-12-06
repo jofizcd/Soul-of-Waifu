@@ -1,0 +1,50 @@
+{
+  "@sveltejs/vite-plugin-svelte@5.1.1": {
+    "licenses": "MIT",
+    "repository": "https://github.com/sveltejs/vite-plugin-svelte",
+    "publisher": "dominikg"
+  },
+  "@tailwindcss/vite@4.3.3": {
+    "licenses": "MIT",
+    "repository": "https://github.com/tailwindlabs/tailwindcss"
+  },
+  "@tauri-apps/cli@2.11.4": {
+    "licenses": "Apache-2.0 OR MIT",
+    "repository": "https://github.com/tauri-apps/tauri"
+  },
+  "@types/qrcode@1.5.6": {
+    "licenses": "MIT",
+    "repository": "https://github.com/DefinitelyTyped/DefinitelyTyped"
+  },
+  "@types/three@0.177.0": {
+    "licenses": "MIT",
+    "repository": "https://github.com/DefinitelyTyped/DefinitelyTyped"
+  },
+  "soul-of-waifu@3.0.0": {
+    "licenses": "UNLICENSED",
+    "private": true
+  },
+  "svelte-check@4.7.6": {
+    "licenses": "MIT",
+    "repository": "https://github.com/sveltejs/language-tools",
+    "publisher": "The Svelte Community"
+  },
+  "svelte@5.57.0": {
+    "licenses": "MIT",
+    "repository": "https://github.com/sveltejs/svelte"
+  },
+  "tailwindcss@4.3.3": {
+    "licenses": "MIT",
+    "repository": "https://github.com/tailwindlabs/tailwindcss"
+  },
+  "typescript@5.9.3": {
+    "licenses": "Apache-2.0",
+    "repository": "https://github.com/microsoft/TypeScript",
+    "publisher": "Microsoft Corp."
+  },
+  "vite@6.4.3": {
+    "licenses": "MIT",
+    "repository": "https://github.com/vitejs/vite",
+    "publisher": "Evan You"
+  }
+}

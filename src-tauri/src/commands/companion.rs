@@ -1,0 +1,831 @@
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use tauri::webview::PageLoadEvent;
+use tauri::{
+    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+};
+use crate::models::SystemMetrics;
+use crate::services::StorageService;
+use crate::services::AppLogger;
+pub const COMPANION_SPEAK_NOW_EVENT: &str = "companion_speak_now";
+pub const COMPANION_TOGGLE_VOICE_EVENT: &str = "companion_toggle_voice";
+pub const COMPANION_CLOSE_REQUEST_EVENT: &str = "companion_window_close_requested";
+pub const COMPANION_TOGGLE_CLICK_THROUGH_EVENT: &str = "companion_toggle_click_through";
+pub const COMPANION_HIDDEN_EVENT: &str = "companion_window_hidden";
+pub const COMPANION_CENTER_REQUEST_EVENT: &str = "companion_center_requested";
+const COMPANION_LABEL: &str = "companion";
+const COMPANION_MENU_LABEL: &str = "companion-menu";
+static COMPANION_DESTROY_EXPECTED: AtomicBool = AtomicBool::new(false);
+static COMPANION_WINDOW_GENERATION: AtomicU64 = AtomicU64::new(0);
+static COMPANION_MENU_GENERATION: AtomicU64 = AtomicU64::new(0);
+#[derive(Clone)]
+struct PendingMenuOpen {
+    x: f64,
+    y: f64,
+    data: serde_json::Value,
+}
+static PENDING_MENU_OPEN: Mutex<Option<PendingMenuOpen>> = Mutex::new(None);
+fn take_pending_menu_open() -> Option<PendingMenuOpen> {
+    PENDING_MENU_OPEN.lock().ok().and_then(|mut pending| pending.take())
+}
+fn peek_pending_menu_open() -> Option<PendingMenuOpen> {
+    PENDING_MENU_OPEN.lock().ok().and_then(|pending| pending.clone())
+}
+fn set_pending_menu_open(pending: PendingMenuOpen) {
+    if let Ok(mut slot) = PENDING_MENU_OPEN.lock() {
+        *slot = Some(pending);
+    }
+}
+fn clear_pending_menu_open() {
+    if let Ok(mut slot) = PENDING_MENU_OPEN.lock() {
+        *slot = None;
+    }
+}
+fn build_companion_window(app: &AppHandle) -> Result<WebviewWindow, String> {
+    WebviewWindowBuilder::new(
+        app,
+        COMPANION_LABEL,
+        WebviewUrl::App("index.html#companion".into()),
+    )
+    .title("Soul Companion")
+    .inner_size(440.0, 660.0)
+    .min_inner_size(280.0, 420.0)
+    .decorations(false)
+    .transparent(true)
+    .shadow(false)
+    .skip_taskbar(true)
+    .always_on_top(true)
+    .focused(false)
+    .center()
+    .resizable(false)
+    .visible(false)
+    .build()
+    .map_err(|e| format!("Cannot create the companion window: {e}"))
+}
+fn ensure_companion_window(app: &AppHandle) -> Result<WebviewWindow, String> {
+    COMPANION_WINDOW_GENERATION.fetch_add(1, Ordering::SeqCst);
+    COMPANION_DESTROY_EXPECTED.store(false, Ordering::SeqCst);
+    if let Some(window) = app.get_webview_window(COMPANION_LABEL) {
+        return Ok(window);
+    }
+    build_companion_window(app)
+}
+fn schedule_companion_window_destroy(window: WebviewWindow) {
+    let generation = COMPANION_WINDOW_GENERATION.load(Ordering::SeqCst);
+    COMPANION_DESTROY_EXPECTED.store(true, Ordering::SeqCst);
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        if COMPANION_WINDOW_GENERATION.load(Ordering::SeqCst) == generation {
+            let _ = window.destroy();
+        }
+    });
+}
+fn schedule_menu_destroy(window: WebviewWindow, delay: std::time::Duration) {
+    let generation = COMPANION_MENU_GENERATION.load(Ordering::SeqCst);
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(delay).await;
+        if COMPANION_MENU_GENERATION.load(Ordering::SeqCst) == generation {
+            let _ = window.destroy();
+        }
+    });
+}
+pub fn consume_companion_destroy_expected() -> bool {
+    COMPANION_DESTROY_EXPECTED.swap(false, Ordering::SeqCst)
+}
+fn build_companion_menu_window(app: &AppHandle) -> Result<WebviewWindow, String> {
+    WebviewWindowBuilder::new(
+        app,
+        COMPANION_MENU_LABEL,
+        WebviewUrl::App("index.html#companion-menu".into()),
+    )
+    .title("Soul Companion Menu")
+    .inner_size(280.0, 600.0)
+    .decorations(false)
+    .transparent(true)
+    .shadow(false)
+    .skip_taskbar(true)
+    .always_on_top(true)
+    .focused(false)
+    .center()
+    .resizable(false)
+    .visible(false)
+    .on_page_load(|window, payload| {
+        if !matches!(payload.event(), PageLoadEvent::Finished) {
+            return;
+        }
+        if let Some(pending) = peek_pending_menu_open() {
+            let _ = window.emit("companion_menu_sync", pending.data.clone());
+            let _ = window.emit("companion_menu_opened", serde_json::json!({
+                "x": pending.x,
+                "y": pending.y,
+                "data": pending.data
+            }));
+        }
+        let _ = window.show();
+        let _ = window.set_focus();
+    })
+    .build()
+    .map_err(|e| format!("Cannot create the companion menu window: {e}"))
+}
+fn ensure_companion_menu_window(app: &AppHandle) -> Result<WebviewWindow, String> {
+    COMPANION_MENU_GENERATION.fetch_add(1, Ordering::SeqCst);
+    if let Some(window) = app.get_webview_window(COMPANION_MENU_LABEL) {
+        return Ok(window);
+    }
+    build_companion_menu_window(app)
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompanionWindowSignal {
+    CloseRequested,
+    Destroyed,
+    Other,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompanionWindowEventAction {
+    AskOverlayToClose,
+    RestoreMain,
+    Ignore,
+}
+pub fn companion_window_event_action(
+    label: &str,
+    signal: CompanionWindowSignal,
+) -> CompanionWindowEventAction {
+    if label != "companion" {
+        return CompanionWindowEventAction::Ignore;
+    }
+    match signal {
+        CompanionWindowSignal::CloseRequested => CompanionWindowEventAction::AskOverlayToClose,
+        CompanionWindowSignal::Destroyed => CompanionWindowEventAction::RestoreMain,
+        CompanionWindowSignal::Other => CompanionWindowEventAction::Ignore,
+    }
+}
+pub const COMPANION_MIN_WIDTH: f64 = 280.0;
+pub const COMPANION_MAX_WIDTH: f64 = 720.0;
+pub const COMPANION_MIN_HEIGHT: f64 = 420.0;
+pub const COMPANION_MAX_HEIGHT: f64 = 1080.0;
+pub fn clamp_pet_size(width: f64, height: f64) -> (f64, f64) {
+    let w = if width.is_finite() { width } else { 440.0 };
+    let h = if height.is_finite() { height } else { 660.0 };
+    (
+        w.clamp(COMPANION_MIN_WIDTH, COMPANION_MAX_WIDTH),
+        h.clamp(COMPANION_MIN_HEIGHT, COMPANION_MAX_HEIGHT),
+    )
+}
+static ACTIVE_COMPANION_CHARACTER: std::sync::RwLock<Option<serde_json::Value>> = std::sync::RwLock::new(None);
+#[tauri::command]
+pub async fn open_companion_window(
+    app: AppHandle,
+    char_name: String,
+    character: serde_json::Value,
+) -> Result<(), String> {
+    if !StorageService::character_exists(&char_name) {
+        return Err(format!("Cannot open companion: character \"{}\" does not exist.", char_name));
+    }
+    if let Ok(mut lock) = ACTIVE_COMPANION_CHARACTER.write() {
+        *lock = Some(character.clone());
+    }
+    let window = ensure_companion_window(&app)?;
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.hide();
+    }
+    let _ = window.show();
+    let _ = window.emit("companion_window_shown", serde_json::json!({}));
+    let _ = window.emit("companion_character_selected", serde_json::json!({
+        "charName": char_name,
+        "character": character
+    }));
+    if let Some(menu) = app.get_webview_window(COMPANION_MENU_LABEL) {
+        let _ = menu.emit("companion_character_selected", serde_json::json!({
+            "charName": char_name,
+            "character": character
+        }));
+    }
+    let _ = app.emit("discord_rpc_update", serde_json::json!({
+        "state": format!("Companion Overlay: {}", char_name),
+        "details": "Soul Companion Mode",
+        "charName": char_name
+    }));
+    if let Err(e) = crate::tray::show_companion_tray(&app, &char_name) {
+        AppLogger::warn("companion", &format!("Failed to show companion tray: {}", e));
+    }
+    AppLogger::info("companion", &format!("Companion overlay opened ({}).", char_name));
+    Ok(())
+}
+#[tauri::command]
+pub async fn close_companion_window(app: AppHandle) -> Result<(), String> {
+    COMPANION_CLICK_THROUGH.store(false, std::sync::atomic::Ordering::SeqCst);
+    if let Some(menu) = app.get_webview_window(COMPANION_MENU_LABEL) {
+        let _ = menu.hide();
+        schedule_menu_destroy(menu, std::time::Duration::from_millis(400));
+    }
+    if let Some(window) = app.get_webview_window(COMPANION_LABEL) {
+        let _ = window.emit(COMPANION_HIDDEN_EVENT, serde_json::json!({}));
+        let _ = window.set_ignore_cursor_events(false);
+        let _ = window.hide();
+        schedule_companion_window_destroy(window);
+    }
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.show();
+        let _ = main.unminimize();
+        let _ = main.set_focus();
+    }
+    super::voice::release_voice_owner("pet".to_string());
+    crate::tray::remove_companion_tray(&app);
+    let _ = app.emit("discord_rpc_update", serde_json::json!({
+        "state": "Idling",
+        "details": "Main Hub"
+    }));
+    AppLogger::info("companion", "Companion overlay closed.");
+    Ok(())
+}
+#[tauri::command]
+pub fn companion_is_open(app: AppHandle) -> bool {
+    app.get_webview_window("companion")
+        .map(|w| w.is_visible().unwrap_or(false))
+        .unwrap_or(false)
+}
+pub static COMPANION_CLICK_THROUGH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn get_companion_click_through() -> bool {
+    COMPANION_CLICK_THROUGH.load(std::sync::atomic::Ordering::SeqCst)
+}
+pub fn toggle_companion_click_through_generic<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
+    let current = COMPANION_CLICK_THROUGH.load(std::sync::atomic::Ordering::SeqCst);
+    let new_val = !current;
+    COMPANION_CLICK_THROUGH.store(new_val, std::sync::atomic::Ordering::SeqCst);
+    if let Some(window) = app.get_webview_window("companion") {
+        let _ = window.set_ignore_cursor_events(new_val);
+        let _ = window.emit(
+            COMPANION_TOGGLE_CLICK_THROUGH_EVENT,
+            serde_json::json!({ "clickThrough": new_val }),
+        );
+    }
+    crate::tray::sync_tray_click_through(app, new_val);
+    crate::services::AppLogger::info(
+        "companion",
+        &format!("Companion click-through toggled to: {}", new_val),
+    );
+    new_val
+}
+#[tauri::command]
+pub async fn set_companion_click_through(app: AppHandle, click_through: bool) -> Result<(), String> {
+    COMPANION_CLICK_THROUGH.store(click_through, std::sync::atomic::Ordering::SeqCst);
+    if let Some(window) = app.get_webview_window("companion") {
+        window.set_ignore_cursor_events(click_through).map_err(|e| e.to_string())?;
+    }
+    crate::tray::sync_tray_click_through(&app, click_through);
+    Ok(())
+}
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct PetHitBox {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+static COMPANION_HITBOXES: std::sync::RwLock<Vec<PetHitBox>> = std::sync::RwLock::new(Vec::new());
+#[tauri::command]
+pub fn update_companion_hitboxes(boxes: Vec<PetHitBox>) -> Result<(), String> {
+    if let Ok(mut write) = COMPANION_HITBOXES.write() {
+        *write = boxes;
+    }
+    Ok(())
+}
+#[tauri::command]
+pub async fn open_companion_menu_window(
+    app: AppHandle,
+    screen_x: f64,
+    screen_y: f64,
+    payload: Option<serde_json::Value>,
+) -> Result<(), String> {
+    let existed = app.get_webview_window(COMPANION_MENU_LABEL).is_some();
+    let mut effective_payload = payload.unwrap_or_else(|| serde_json::json!({}));
+    let needs_char = effective_payload.get("char").map_or(true, |v| v.is_null());
+    if needs_char {
+        if let Some(cached_char) = ACTIVE_COMPANION_CHARACTER.read().ok().and_then(|r| r.clone()) {
+            if let Some(obj) = effective_payload.as_object_mut() {
+                obj.insert("char".to_string(), cached_char);
+            }
+        }
+    }
+    if !existed {
+        set_pending_menu_open(PendingMenuOpen {
+            x: screen_x,
+            y: screen_y,
+            data: effective_payload.clone(),
+        });
+    }
+    let menu_win = match ensure_companion_menu_window(&app) {
+        Ok(window) => window,
+        Err(err) => {
+            clear_pending_menu_open();
+            return Err(err);
+        }
+    };
+    let menu_w = 260.0;
+    let menu_h = 640.0;
+    let mut target_x = screen_x;
+    let mut target_y = screen_y;
+    if let Ok(Some(monitor)) = menu_win.primary_monitor() {
+        let m_size = monitor.size();
+        let scale = monitor.scale_factor();
+        let max_x = (m_size.width as f64 / scale) - menu_w - 12.0;
+        let max_y = (m_size.height as f64 / scale) - menu_h - 12.0;
+        target_x = target_x.clamp(8.0, max_x.max(8.0));
+        target_y = target_y.clamp(8.0, max_y.max(8.0));
+    }
+    if !existed {
+        set_pending_menu_open(PendingMenuOpen {
+            x: target_x,
+            y: target_y,
+            data: effective_payload.clone(),
+        });
+    }
+    let _ = menu_win.set_position(tauri::LogicalPosition::new(target_x, target_y));
+    let _ = menu_win.set_always_on_top(true);
+    let _ = menu_win.show();
+    let _ = menu_win.unminimize();
+    let _ = menu_win.set_focus();
+    if existed {
+        let _ = menu_win.emit("companion_menu_sync", &effective_payload);
+        let _ = menu_win.emit("companion_menu_opened", serde_json::json!({
+            "x": target_x,
+            "y": target_y,
+            "data": effective_payload
+        }));
+    }
+    Ok(())
+}
+#[tauri::command]
+pub fn get_companion_character() -> Result<Option<serde_json::Value>, String> {
+    Ok(ACTIVE_COMPANION_CHARACTER.read().ok().and_then(|r| r.clone()))
+}
+#[tauri::command]
+pub fn take_companion_menu_payload() -> Option<serde_json::Value> {
+    take_pending_menu_open().map(|pending| pending.data)
+}
+#[tauri::command]
+pub async fn send_companion_menu_action(
+    app: AppHandle,
+    action: String,
+) -> Result<(), String> {
+    if let Some(companion_win) = app.get_webview_window("companion") {
+        let _ = companion_win.emit("companion_menu_action", serde_json::json!({ "action": action }));
+    }
+    Ok(())
+}
+#[tauri::command]
+pub async fn close_companion_menu_window(app: AppHandle) -> Result<(), String> {
+    if let Some(menu_win) = app.get_webview_window(COMPANION_MENU_LABEL) {
+        let _ = menu_win.hide();
+        schedule_menu_destroy(menu_win, std::time::Duration::from_secs(30));
+    }
+    Ok(())
+}
+#[cfg(target_os = "windows")]
+pub fn start_companion_hit_test_loop(app: AppHandle) {
+    use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+    std::thread::spawn(move || {
+        let mut last_ignore: Option<bool> = None;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            let Some(window) = app.get_webview_window("companion") else {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                continue;
+            };
+            let is_visible = window.is_visible().unwrap_or(false);
+            if !is_visible {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                continue;
+            }
+            if COMPANION_CLICK_THROUGH.load(std::sync::atomic::Ordering::SeqCst) {
+                if last_ignore != Some(true) {
+                    let _ = window.set_ignore_cursor_events(true);
+                    last_ignore = Some(true);
+                }
+                continue;
+            }
+            if let Some(menu_win) = app.get_webview_window("companion-menu") {
+                if menu_win.is_visible().unwrap_or(false) && menu_win.is_focused().unwrap_or(false) {
+                    continue;
+                }
+            }
+            unsafe {
+                let lbutton_down = (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0;
+                if lbutton_down {
+                    continue;
+                }
+            }
+            let mut pt = POINT { x: 0, y: 0 };
+            unsafe {
+                if GetCursorPos(&mut pt).is_err() {
+                    continue;
+                }
+            }
+            let Ok(raw_hwnd) = window.hwnd() else {
+                continue;
+            };
+            let hwnd = HWND(raw_hwnd.0 as _);
+            let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            unsafe {
+                if GetWindowRect(hwnd, &mut rect).is_err() {
+                    continue;
+                }
+            }
+            let win_w = (rect.right - rect.left) as f64;
+            let win_h = (rect.bottom - rect.top) as f64;
+            if win_w <= 0.0 || win_h <= 0.0 {
+                continue;
+            }
+            let scale = window.scale_factor().unwrap_or(1.0);
+            let logical_x = (pt.x - rect.left) as f64 / scale;
+            let logical_y = (pt.y - rect.top) as f64 / scale;
+            let logical_w = win_w / scale;
+            let logical_h = win_h / scale;
+            let in_window = logical_x >= 0.0 && logical_x < logical_w && logical_y >= 0.0 && logical_y < logical_h;
+            let should_ignore = if !in_window {
+                true
+            } else {
+                let hitboxes = COMPANION_HITBOXES.read().ok().map(|r| r.clone()).unwrap_or_default();
+                let is_hit = if !hitboxes.is_empty() {
+                    hitboxes.iter().any(|b| {
+                        logical_x >= b.x && logical_x <= (b.x + b.width) &&
+                        logical_y >= b.y && logical_y <= (b.y + b.height)
+                    })
+                } else {
+                    let min_x = logical_w * 0.15;
+                    let max_x = logical_w * 0.85;
+                    let min_y = logical_h * 0.05;
+                    let max_y = logical_h * 0.95;
+                    logical_x >= min_x && logical_x <= max_x && logical_y >= min_y && logical_y <= max_y
+                };
+                !is_hit
+            };
+            if last_ignore != Some(should_ignore) {
+                let _ = window.set_ignore_cursor_events(should_ignore);
+                last_ignore = Some(should_ignore);
+            }
+        }
+    });
+}
+#[cfg(not(target_os = "windows"))]
+pub fn start_companion_hit_test_loop(_app: AppHandle) {
+    crate::services::AppLogger::warn(
+        "platform",
+        &format!(
+            "PLATFORM_UNSUPPORTED:click_through:{} — per-pixel hit testing is disabled; using whole-window click-through.",
+            std::env::consts::OS
+        ),
+    );
+}
+#[tauri::command]
+pub async fn set_companion_tray_lang(app: AppHandle, lang: String) -> Result<(), String> {
+    crate::tray::set_companion_tray_lang(&app, &lang);
+    Ok(())
+}
+#[tauri::command]
+pub async fn set_companion_always_on_top(app: AppHandle, on_top: bool) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("companion") {
+        window.set_always_on_top(on_top).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+#[tauri::command]
+pub async fn set_companion_window_size(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
+    let (w, h) = clamp_pet_size(width, height);
+    if let Some(window) = app.get_webview_window("companion") {
+        window
+            .set_size(tauri::LogicalSize::new(w, h))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+#[tauri::command]
+pub async fn companion_speak_now(app: AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("companion") {
+        let _ = window.emit(COMPANION_SPEAK_NOW_EVENT, serde_json::json!({}));
+    }
+    Ok(())
+}
+#[tauri::command]
+pub async fn companion_toggle_voice(app: AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("companion") {
+        let _ = window.emit(COMPANION_TOGGLE_VOICE_EVENT, serde_json::json!({}));
+    }
+    Ok(())
+}
+#[tauri::command]
+pub async fn companion_take_screenshot(app: AppHandle) -> Result<String, String> {
+    let Some(window) = app.get_webview_window(COMPANION_LABEL) else {
+        return Err("Cannot take screenshot: companion window is not active.".to_string());
+    };
+    let is_visible = window.is_visible().unwrap_or(false);
+    if !is_visible {
+        return Err("Cannot take screenshot: companion window is not active.".to_string());
+    }
+    match crate::commands::tools::sys_screenshot(None, None).await {
+        Ok(shot) => Ok(shot.data_url),
+        Err(e) => Err(format!("companion_take_screenshot: {e}")),
+    }
+}
+#[cfg(not(target_os = "windows"))]
+fn platform_unsupported(feature: &str) -> String {
+    format!(
+        "PLATFORM_UNSUPPORTED:{}:{}",
+        feature,
+        std::env::consts::OS
+    )
+}
+#[cfg(not(target_os = "windows"))]
+fn log_platform_once(flag: &std::sync::atomic::AtomicBool, feature: &str) {
+    if !flag.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        AppLogger::warn(
+            "platform",
+            &format!(
+                "{} — feature is not available on this platform; using a graceful fallback.",
+                platform_unsupported(feature)
+            ),
+        );
+    }
+}
+#[cfg(not(target_os = "windows"))]
+static FOREGROUND_UNSUPPORTED_LOGGED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+#[cfg(not(target_os = "windows"))]
+static IDLE_UNSUPPORTED_LOGGED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+#[cfg(not(target_os = "windows"))]
+static CURSOR_UNSUPPORTED_LOGGED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+#[tauri::command]
+pub fn get_foreground_window_title() -> Result<String, String> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW,
+        };
+        unsafe {
+            let hwnd = GetForegroundWindow();
+            if hwnd == HWND(std::ptr::null_mut()) {
+                return Ok(String::new());
+            }
+            let len = GetWindowTextLengthW(hwnd);
+            if len <= 0 {
+                return Ok(String::new());
+            }
+            let mut buf = vec![0u16; (len + 1) as usize];
+            let copied = GetWindowTextW(hwnd, &mut buf);
+            if copied <= 0 {
+                return Ok(String::new());
+            }
+            Ok(String::from_utf16_lossy(&buf[..copied as usize]))
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Some(title) = platform_foreground_title() {
+            return Ok(title);
+        }
+        log_platform_once(&FOREGROUND_UNSUPPORTED_LOGGED, "foreground_window");
+        Err(platform_unsupported("foreground_window"))
+    }
+}
+#[cfg(not(target_os = "windows"))]
+fn platform_foreground_title() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let front = std::process::Command::new("lsappinfo").arg("front").output().ok()?;
+        if !front.status.success() {
+            return None;
+        }
+        let id = String::from_utf8_lossy(&front.stdout).trim().to_string();
+        if id.is_empty() {
+            return None;
+        }
+        let info = std::process::Command::new("lsappinfo")
+            .args(["info", "-only", "name", &id])
+            .output()
+            .ok()?;
+        if !info.status.success() {
+            return None;
+        }
+        let raw = String::from_utf8_lossy(&info.stdout);
+        let name = raw.split_once('=').map(|(_, v)| v).unwrap_or(raw.as_str());
+        let name = name.trim().trim_matches('"').trim();
+        return if name.is_empty() { None } else { Some(name.to_string()) };
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let out = std::process::Command::new("xdotool")
+            .args(["getactivewindow", "getwindowname"])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let title = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        return if title.is_empty() { None } else { Some(title) };
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        None
+    }
+}
+#[cfg(not(target_os = "windows"))]
+fn platform_idle_ms() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("ioreg")
+            .args(["-c", "IOHIDSystem"])
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let line = text.lines().find(|l| l.contains("HIDIdleTime"))?;
+        let raw = line.split_once('=')?.1.trim().trim_matches('"');
+        let ns = raw.parse::<u64>().ok()?;
+        return Some(ns / 1_000_000);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let out = std::process::Command::new("xprintidle").output().ok()?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        return text.trim().parse::<u64>().ok();
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        None
+    }
+}
+#[tauri::command]
+pub fn companion_get_idle_ms() -> Result<u64, String> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::System::SystemInformation::GetTickCount;
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+        unsafe {
+            let mut info = LASTINPUTINFO {
+                cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+                dwTime: 0,
+            };
+            if GetLastInputInfo(&mut info).ok().is_err() {
+                return Err("IDLE_TIME_UNAVAILABLE: GetLastInputInfo failed".to_string());
+            }
+            let idle_ms = GetTickCount().wrapping_sub(info.dwTime);
+            Ok(idle_ms as u64)
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Some(ms) = platform_idle_ms() {
+            return Ok(ms);
+        }
+        log_platform_once(&IDLE_UNSUPPORTED_LOGGED, "idle_time");
+        Err(platform_unsupported("idle_time"))
+    }
+}
+#[tauri::command]
+pub fn companion_get_cursor_pos() -> Result<(i32, i32), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::Foundation::POINT;
+        use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+        unsafe {
+            let mut pt = POINT { x: 0, y: 0 };
+            if GetCursorPos(&mut pt).is_err() {
+                return Err("CURSOR_POS_UNAVAILABLE: GetCursorPos failed".to_string());
+            }
+            Ok((pt.x, pt.y))
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        use enigo::{Enigo, Mouse, Settings};
+        let enigo = Enigo::new(&Settings::default()).map_err(|e| {
+            log_platform_once(&CURSOR_UNSUPPORTED_LOGGED, "cursor_position");
+            format!("{} ({e})", platform_unsupported("cursor_position"))
+        })?;
+        enigo.location().map_err(|e| {
+            log_platform_once(&CURSOR_UNSUPPORTED_LOGGED, "cursor_position");
+            format!("{} ({e})", platform_unsupported("cursor_position"))
+        })
+    }
+}
+#[cfg(target_os = "windows")]
+static FOREGROUND_HOOK_APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+#[cfg(target_os = "windows")]
+static FOREGROUND_HOOK_STARTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn foreground_win_event_hook(
+    _hook: windows::Win32::UI::Accessibility::HWINEVENTHOOK,
+    event: u32,
+    hwnd: windows::Win32::Foundation::HWND,
+    _id_object: i32,
+    _id_child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EVENT_SYSTEM_FOREGROUND, GetWindowTextLengthW, GetWindowTextW,
+    };
+    if event != EVENT_SYSTEM_FOREGROUND {
+        return;
+    }
+    let title = unsafe {
+        if hwnd.0.is_null() {
+            String::new()
+        } else {
+            let len = GetWindowTextLengthW(hwnd);
+            if len <= 0 {
+                String::new()
+            } else {
+                let mut buf = vec![0u16; (len + 1) as usize];
+                let copied = GetWindowTextW(hwnd, &mut buf);
+                if copied <= 0 {
+                    String::new()
+                } else {
+                    String::from_utf16_lossy(&buf[..copied as usize])
+                }
+            }
+        }
+    };
+    if let Some(app) = FOREGROUND_HOOK_APP.get() {
+        let _ = app.emit("foreground_changed", serde_json::json!({ "title": title }));
+    }
+}
+pub fn start_foreground_hook(app: AppHandle) {
+    #[cfg(target_os = "windows")]
+    {
+        if FOREGROUND_HOOK_STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        let _ = FOREGROUND_HOOK_APP.set(app.clone());
+        std::thread::spawn(move || {
+            use windows::Win32::UI::Accessibility::{
+                SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK,
+            };
+            use windows::Win32::UI::WindowsAndMessaging::{
+                EVENT_SYSTEM_FOREGROUND, GetMessageW, MSG, WINEVENT_OUTOFCONTEXT,
+                WINEVENT_SKIPOWNPROCESS,
+            };
+            unsafe {
+                let hook: HWINEVENTHOOK = SetWinEventHook(
+                    EVENT_SYSTEM_FOREGROUND,
+                    EVENT_SYSTEM_FOREGROUND,
+                    None,
+                    Some(foreground_win_event_hook),
+                    0,
+                    0,
+                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+                );
+                if hook.is_invalid() {
+                    crate::services::AppLogger::warn(
+                        "companion",
+                        "SetWinEventHook(EVENT_SYSTEM_FOREGROUND) failed; foreground poll remains the fallback.",
+                    );
+                    return;
+                }
+                crate::services::AppLogger::info(
+                    "companion",
+                    "Foreground hook armed (EVENT_SYSTEM_FOREGROUND).",
+                );
+                let mut msg = MSG::default();
+                loop {
+                    let has_msg = GetMessageW(&mut msg, None, 0, 0);
+                    if !has_msg.as_bool() {
+                        break;
+                    }
+                }
+                let _ = UnhookWinEvent(hook);
+            }
+        });
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app;
+    }
+}
+#[tauri::command]
+pub async fn companion_get_system_info() -> Result<SystemMetrics, String> {
+    let vitals = crate::commands::tools::sys_vitals().await?;
+    Ok(SystemMetrics {
+        cpu_usage_percent: vitals.cpu_usage_percent,
+        ram_used_mb: vitals.ram_used_bytes / (1024 * 1024),
+        ram_total_mb: vitals.ram_total_bytes / (1024 * 1024),
+        os_platform: sysinfo::System::name()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| std::env::consts::OS.to_string()),
+        timestamp: vitals.timestamp,
+    })
+}
+#[tauri::command]
+pub async fn companion_media_control(action: String) -> Result<(), String> {
+    match action.as_str() {
+        "play" | "pause" | "next" | "prev" | "toggle" | "stop" => {
+            crate::commands::tools::sys_media_control(action.to_string()).await
+        }
+        other => Err(format!("Unsupported media action: {}", other)),
+    }
+}

@@ -1,0 +1,737 @@
+use crate::models::{AudioDeviceInfo, RvcModelInfo, SttTranscribeResult, TtsSpeakResult, VadStatus};
+use crate::services::stt_engine;
+use crate::services::tts_download::{EspeakStatus, TtsDownloadService, TtsPackStatus};
+use crate::services::tts_engine::{self, LocalSynthOpts};
+use crate::services::tts_stt::TtsSttService;
+use crate::services::AppLogger;
+fn opt_str(v: &serde_json::Value, key: &str) -> String {
+    v.get(key).and_then(|x| x.as_str()).unwrap_or("").trim().to_string()
+}
+fn opt_i32(v: &serde_json::Value, key: &str, default: i32) -> i32 {
+    v.get(key).and_then(|x| x.as_i64()).unwrap_or(default as i64) as i32
+}
+fn opt_f32(v: &serde_json::Value, key: &str, default: f32) -> f32 {
+    v.get(key).and_then(|x| x.as_f64()).unwrap_or(default as f64) as f32
+}
+#[tauri::command]
+pub async fn tts_speak(
+    text: String,
+    character_name: String,
+    message_id: Option<String>,
+    engine: Option<String>,
+    voice: Option<String>,
+    extra: Option<serde_json::Value>,
+) -> Result<TtsSpeakResult, String> {
+    let engine = TtsSttService::normalize_engine(
+        &engine.unwrap_or_else(|| "Edge-TTS".to_string()),
+    );
+    let voice = voice.unwrap_or_default();
+    let extra = extra.unwrap_or(serde_json::Value::Null);
+    let clean = text.trim();
+    if clean.is_empty() {
+        return Err("TTS_EMPTY_TEXT".to_string());
+    }
+    if engine == "Nothing" {
+        return Err("TTS_DISABLED: voice engine is set to Nothing.".to_string());
+    }
+    if !TtsSttService::is_canonical_engine(&engine) {
+        return Err(format!("TTS_ENGINE_UNKNOWN: \"{}\".", engine));
+    }
+    AppLogger::info(
+        "tts",
+        &format!(
+            "Synthesis started (engine {}, voice {}, {} chars).",
+            engine,
+            if voice.trim().is_empty() { "(default)" } else { voice.trim() },
+            clean.chars().count()
+        ),
+    );
+    let cancel_token = crate::services::tts_cancel::begin();
+    let synth_res = synthesize(&engine, &voice, clean, &extra, cancel_token).await;
+    if crate::services::tts_cancel::is_cancelled(cancel_token) {
+        return Err("TTS_CANCELLED".to_string());
+    }
+    let (samples, rate) = match synth_res {
+        Ok(v) => v,
+        Err(e) => {
+            AppLogger::error("tts", &format!("Synthesis failed (engine {}) ({}).", engine, e));
+            return Err(e);
+        }
+    };
+    let mid = message_id.unwrap_or_else(|| "preview".to_string());
+    let out = TtsSttService::resolve_message_audio_path(&character_name, &mid);
+    if let Some(parent) = out.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("TTS_MKDIR: {}", e))?;
+    }
+    let target_path = out.clone();
+    let sample_rate = if rate > 0 { rate as u32 } else { 22050 };
+    tokio::task::spawn_blocking(move || {
+        write_wav_pcm16(&target_path, &samples, sample_rate)
+    })
+    .await
+    .map_err(|e| format!("TTS_WRITE_TASK: {}", e))?
+    .map_err(|e| format!("TTS_WRITE_FAILED: {}", e))?;
+    if mid.starts_with("preview_") {
+        if let Some(parent) = out.parent() {
+            prune_preview_files(parent);
+        }
+    }
+    let abs = out.to_string_lossy().replace('\\', "/");
+    AppLogger::info(
+        "tts",
+        &format!("Synthesis done (engine {}): {}.wav ({} Hz).", engine, mid, rate),
+    );
+    Ok(TtsSpeakResult {
+        success: true,
+        message: format!("Synthesized with {}", engine),
+        audio_path: Some(abs),
+    })
+}
+fn chunk_part_path(character_name: &str, message_id: &str, chunk_index: u32) -> std::path::PathBuf {
+    let base = TtsSttService::resolve_message_audio_path(character_name, message_id);
+    let stem = base
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("preview");
+    let name = format!("{}_s{:03}.wav", stem, chunk_index.min(9999));
+    base.with_file_name(name)
+}
+fn read_wav_pcm16_mono(path: &std::path::Path) -> Result<(Vec<f32>, i32), String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("TTS_READ: {}", e))?;
+    if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Err("TTS_WAV_HEADER".to_string());
+    }
+    let mut pos = 12usize;
+    let mut rate = 0i32;
+    let mut bits = 0u16;
+    let mut channels = 0u16;
+    let mut format = 0u16;
+    let mut data: &[u8] = &[];
+    while pos + 8 <= bytes.len() {
+        let id = &bytes[pos..pos + 4];
+        let size = u32::from_le_bytes(
+            bytes[pos + 4..pos + 8]
+                .try_into()
+                .map_err(|_| "TTS_WAV_HEADER".to_string())?,
+        ) as usize;
+        let body = pos + 8;
+        if id == b"fmt " {
+            if body + 16 > bytes.len() {
+                return Err("TTS_WAV_HEADER".to_string());
+            }
+            format = u16::from_le_bytes([bytes[body], bytes[body + 1]]);
+            channels = u16::from_le_bytes([bytes[body + 2], bytes[body + 3]]);
+            rate = i32::from_le_bytes(
+                bytes[body + 4..body + 8]
+                    .try_into()
+                    .map_err(|_| "TTS_WAV_HEADER".to_string())?,
+            );
+            bits = u16::from_le_bytes([bytes[body + 12], bytes[body + 13]]);
+        } else if id == b"data" {
+            if body + size > bytes.len() {
+                return Err("TTS_WAV_TRUNCATED".to_string());
+            }
+            data = &bytes[body..body + size];
+            break;
+        }
+        pos = body + size;
+    }
+    if format != 1 || channels != 1 || bits != 16 || rate <= 0 || data.len() < 2 {
+        return Err("TTS_WAV_FORMAT".to_string());
+    }
+    let mut samples = Vec::with_capacity(data.len() / 2);
+    for pair in data.chunks_exact(2) {
+        samples.push(i16::from_le_bytes([pair[0], pair[1]]) as f32 / 32768.0);
+    }
+    Ok((samples, rate))
+}
+#[tauri::command]
+pub async fn tts_speak_chunk(
+    text: String,
+    character_name: String,
+    message_id: Option<String>,
+    chunk_index: Option<u32>,
+    engine: Option<String>,
+    voice: Option<String>,
+    extra: Option<serde_json::Value>,
+) -> Result<TtsSpeakResult, String> {
+    let engine = TtsSttService::normalize_engine(&engine.unwrap_or_else(|| "Edge-TTS".to_string()));
+    let voice = voice.unwrap_or_default();
+    let extra = extra.unwrap_or(serde_json::Value::Null);
+    let clean = text.trim();
+    if clean.is_empty() {
+        return Err("TTS_EMPTY_TEXT".to_string());
+    }
+    if engine == "Nothing" {
+        return Err("TTS_DISABLED: voice engine is set to Nothing.".to_string());
+    }
+    if !TtsSttService::is_canonical_engine(&engine) {
+        return Err(format!("TTS_ENGINE_UNKNOWN: \"{}\".", engine));
+    }
+    let mid = message_id.unwrap_or_else(|| "preview".to_string());
+    let idx = chunk_index.unwrap_or(0).min(9999);
+    let cancel_token = crate::services::tts_cancel::begin();
+    let (samples, rate) = match synthesize(&engine, &voice, clean, &extra, cancel_token).await {
+        Ok(v) => v,
+        Err(e) => {
+            AppLogger::error("tts", &format!("Synthesis failed (engine {}) ({}).", engine, e));
+            return Err(e);
+        }
+    };
+    if crate::services::tts_cancel::is_cancelled(cancel_token) {
+        return Err("TTS_CANCELLED".to_string());
+    }
+    if samples.is_empty() {
+        return Err("TTS_EMPTY: synthesis produced no audio.".to_string());
+    }
+    let target_path = chunk_part_path(&character_name, &mid, idx);
+    if let Some(parent) = target_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("TTS_MKDIR: {}", e))?;
+    }
+    let sample_rate = if rate > 0 { rate as u32 } else { 22050 };
+    let abs = target_path.to_string_lossy().replace('\\', "/");
+    tokio::task::spawn_blocking(move || write_wav_pcm16(&target_path, &samples, sample_rate))
+        .await
+        .map_err(|e| format!("TTS_WRITE_TASK: {}", e))?
+        .map_err(|e| format!("TTS_WRITE_FAILED: {}", e))?;
+    Ok(TtsSpeakResult {
+        success: true,
+        message: format!("Synthesized with {} (chunk {})", engine, idx),
+        audio_path: Some(abs),
+    })
+}
+#[tauri::command]
+pub async fn tts_concat_chunks(
+    character_name: String,
+    message_id: String,
+    count: u32,
+    pause_ms: Option<u64>,
+) -> Result<TtsSpeakResult, String> {
+    let mid = message_id.trim().to_string();
+    if mid.is_empty() {
+        return Err("TTS_NO_CHUNKS".to_string());
+    }
+    let total = (count as usize).min(1000);
+    if total == 0 {
+        return Err("TTS_NO_CHUNKS".to_string());
+    }
+    let mut decoded: Vec<(Vec<f32>, i32)> = Vec::new();
+    let mut top_rate = 0i32;
+    let mut found_paths: Vec<std::path::PathBuf> = Vec::new();
+    for i in 0..total {
+        let p = chunk_part_path(&character_name, &mid, i as u32);
+        if !p.is_file() {
+            continue;
+        }
+        if let Ok((samples, rate)) = read_wav_pcm16_mono(&p) {
+            if samples.is_empty() || rate <= 0 {
+                continue;
+            }
+            top_rate = top_rate.max(rate);
+            decoded.push((samples, rate));
+            found_paths.push(p);
+        }
+    }
+    if decoded.is_empty() || top_rate <= 0 {
+        return Err("TTS_NO_CHUNKS: no synthesized chunks found.".to_string());
+    }
+    let mut norm: Vec<(Vec<f32>, i32)> = Vec::with_capacity(decoded.len());
+    for (samples, rate) in decoded.iter() {
+        if *rate == top_rate {
+            norm.push((samples.clone(), top_rate));
+        } else {
+            norm.push((tts_engine::resample_linear(samples, *rate, top_rate), top_rate));
+        }
+    }
+    let pause = pause_ms.unwrap_or(120).min(2000);
+    let (samples, rate) =
+        tts_engine::concat_samples(norm, pause).ok_or_else(|| "TTS_EMPTY: concat produced no audio.".to_string())?;
+    let target = TtsSttService::resolve_message_audio_path(&character_name, &mid);
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("TTS_MKDIR: {}", e))?;
+    }
+    let sample_rate = if rate > 0 { rate as u32 } else { 22050 };
+    let target_clone = target.clone();
+    tokio::task::spawn_blocking(move || write_wav_pcm16(&target_clone, &samples, sample_rate))
+        .await
+        .map_err(|e| format!("TTS_WRITE_TASK: {}", e))?
+        .map_err(|e| format!("TTS_WRITE_FAILED: {}", e))?;
+    let done_count = found_paths.len();
+    for p in found_paths {
+        let _ = std::fs::remove_file(&p);
+    }
+    let abs = target.to_string_lossy().replace('\\', "/");
+    Ok(TtsSpeakResult {
+        success: true,
+        message: format!("Concatenated {} chunk(s)", done_count),
+        audio_path: Some(abs),
+    })
+}
+pub fn write_wav_pcm16(path: &std::path::Path, samples: &[f32], sample_rate: u32) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::File::create(path)?;
+    let num_samples = samples.len() as u32;
+    let num_channels = 1u16;
+    let bits_per_sample = 16u16;
+    let byte_rate = sample_rate * u32::from(num_channels) * u32::from(bits_per_sample / 8);
+    let block_align = num_channels * (bits_per_sample / 8);
+    let subchunk2_size = num_samples * u32::from(num_channels) * u32::from(bits_per_sample / 8);
+    let chunk_size = 36 + subchunk2_size;
+    let mut buf = Vec::with_capacity(44 + (samples.len() * 2));
+    buf.extend_from_slice(b"RIFF");
+    buf.extend_from_slice(&chunk_size.to_le_bytes());
+    buf.extend_from_slice(b"WAVE");
+    buf.extend_from_slice(b"fmt ");
+    buf.extend_from_slice(&16u32.to_le_bytes());
+    buf.extend_from_slice(&1u16.to_le_bytes());
+    buf.extend_from_slice(&num_channels.to_le_bytes());
+    buf.extend_from_slice(&sample_rate.to_le_bytes());
+    buf.extend_from_slice(&byte_rate.to_le_bytes());
+    buf.extend_from_slice(&block_align.to_le_bytes());
+    buf.extend_from_slice(&bits_per_sample.to_le_bytes());
+    buf.extend_from_slice(b"data");
+    buf.extend_from_slice(&subchunk2_size.to_le_bytes());
+    for &sample in samples {
+        let clamped = sample.clamp(-1.0, 1.0);
+        let s = (clamped * 32767.0).round() as i16;
+        buf.extend_from_slice(&s.to_le_bytes());
+    }
+    file.write_all(&buf)?;
+    file.flush()?;
+    let _ = file.sync_data();
+    Ok(())
+}
+fn prune_preview_files(dir: &std::path::Path) {
+    const KEEP: usize = 3;
+    let entries = std::fs::read_dir(dir)
+        .map(|rd| rd.flatten().collect::<Vec<_>>())
+        .unwrap_or_default();
+    let mut previews: Vec<(std::time::SystemTime, std::path::PathBuf)> = entries
+        .into_iter()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.starts_with("preview_") && n.ends_with(".wav"))
+                .unwrap_or(false)
+        })
+        .map(|p| {
+            let mtime = std::fs::metadata(&p)
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            (mtime, p)
+        })
+        .collect();
+    if previews.len() <= KEEP {
+        return;
+    }
+    previews.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, p) in previews.into_iter().skip(KEEP) {
+        let _ = std::fs::remove_file(&p);
+    }
+}
+async fn synthesize(
+    engine: &str,
+    voice: &str,
+    text: &str,
+    extra: &serde_json::Value,
+    cancel_token: u64,
+) -> Result<(Vec<f32>, i32), String> {
+    let chunk = tts_engine::chunk_opts_from_extra(extra);
+    let chunk_ref = &chunk;
+    Ok(match engine {
+        "Supertonic" => {
+            let lang = opt_str(extra, "lang");
+            let lang = if lang.is_empty() { "ru".to_string() } else { lang };
+            let opts = LocalSynthOpts {
+                sid: opt_i32(extra, "sid", 0),
+                speed: opt_f32(extra, "speed", 1.0),
+                lang,
+            };
+            let text = text.to_string();
+            let chunk = *chunk_ref;
+            tokio::task::spawn_blocking(move || {
+                tts_engine::synthesize_local("supertonic-3", &text, &opts, &chunk, cancel_token)
+            })
+            .await
+            .map_err(|e| format!("TTS_TASK: {}", e))??
+        }
+        "Kokoro" => {
+            let sid = tts_engine::kokoro_voice_sid(voice).ok_or_else(|| {
+                format!(
+                    "TTS_VOICE_UNKNOWN: Kokoro voice \"{}\". Pick one of the 21 voices in the Voice dialog (e.g. af_heart, af_bella, zm_yunxi).",
+                    voice
+                )
+            })?;
+            let text = text.to_string();
+            let chunk = *chunk_ref;
+            tokio::task::spawn_blocking(move || {
+                tts_engine::synthesize_local(
+                    "kokoro-en",
+                    &text,
+                    &LocalSynthOpts { sid, speed: 1.0, lang: "en".to_string() },
+                    &chunk,
+                    cancel_token,
+                )
+            })
+            .await
+            .map_err(|e| format!("TTS_TASK: {}", e))??
+        }
+        "Piper" => {
+            let v = voice.trim().to_lowercase();
+            let v = if v.is_empty() { "irina".to_string() } else { v };
+            let (pack_id, lang) = tts_engine::piper_pack_for_voice(&v).ok_or_else(|| {
+                format!(
+                    "TTS_VOICE_UNKNOWN: Piper voice \"{}\". Russian: denis, dmitri, irina, ruslan. English: amy, bryce, hfc_female, kristin, lessac, ryan, glados.",
+                    voice
+                )
+            })?;
+            let pack_id_clone = pack_id.to_string();
+            let lang_string = lang.to_string();
+            let text = text.to_string();
+            let chunk = *chunk_ref;
+            let inner = tokio::task::spawn_blocking(move || {
+                tts_engine::synthesize_local(
+                    &pack_id_clone,
+                    &text,
+                    &LocalSynthOpts { sid: 0, speed: 1.0, lang: lang_string },
+                    &chunk,
+                    cancel_token,
+                )
+            })
+            .await
+            .map_err(|e| format!("TTS_TASK: {}", e))?;
+            inner.map_err(|e| {
+                if e.contains("TTS_WEIGHTS_MISSING") || e.contains("TTS_PACK_UNKNOWN") {
+                    format!("{}. Download the \"{}\" pack in the Models tab.", e, pack_id)
+                } else {
+                    e
+                }
+            })?
+        }
+        "Edge-TTS" => {
+            let v = if voice.trim().is_empty() { "ru-RU-SvetlanaNeural" } else { voice.trim() };
+            crate::services::tts_cloud::synth_edge(text, &v, chunk_ref, cancel_token).await?
+        }
+        "Custom" => {
+            let base_url = opt_str(extra, "base_url");
+            let api_key = opt_str(extra, "api_key");
+            let model = opt_str(extra, "model");
+            let cv = if voice.trim().is_empty() { opt_str(extra, "voice") } else { voice.trim().to_string() };
+            crate::services::tts_cloud::synth_custom(text, &base_url, &api_key, &model, &cv, extra, chunk_ref, cancel_token).await?
+        }
+        "AllTalk-Server" => {
+            let base = opt_str(extra, "server_url");
+            let base = if base.is_empty() { "http://127.0.0.1:7851".to_string() } else { base };
+            let v = if voice.trim().is_empty() { opt_str(extra, "voice") } else { voice.trim().to_string() };
+            let lang = opt_str(extra, "text_language");
+            let lang = if lang.is_empty() { opt_str(extra, "language") } else { lang };
+            let lang = if lang.is_empty() { opt_str(extra, "lang") } else { lang };
+            let lang = if lang.is_empty() { "ru".to_string() } else { lang };
+            synth_alltalk(text, &base, &v, &lang, chunk_ref, cancel_token).await?
+        }
+        other => return Err(format!("TTS_ENGINE_UNSUPPORTED: \"{}\".", other)),
+    })
+}
+async fn synth_alltalk(text: &str, base: &str, voice: &str, lang: &str, chunk: &tts_engine::ChunkOpts, cancel_token: u64) -> Result<(Vec<f32>, i32), String> {
+    let base = base.trim().trim_end_matches('/').to_string();
+    if !(base.starts_with("http://") || base.starts_with("https://")) {
+        return Err("ALLTALK_URL: server URL must start with http(s)://.".to_string());
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(180))
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .user_agent("Soul-of-Waifu/3.1")
+        .build()
+        .map_err(|e| format!("TTS_HTTP_INIT: {}", e))?;
+    let voice = if voice.trim().is_empty() {
+        "female_01.wav".to_string()
+    } else {
+        voice.trim().to_string()
+    };
+    let voice = if !voice.contains('.') {
+        format!("{}.wav", voice)
+    } else {
+        voice
+    };
+    let lang = if lang.trim().is_empty() { "ru" } else { lang.trim() };
+    let chunks = tts_engine::plan_chunks(text, chunk)?;
+    let mut parts: Vec<(Vec<f32>, i32)> = Vec::new();
+    for (i, part) in chunks.iter().enumerate() {
+        if crate::services::tts_cancel::is_cancelled(cancel_token) {
+            return Err("TTS_CANCELLED".to_string());
+        }
+        match synth_alltalk_single(part, &client, &base, &voice, lang).await {
+            Ok(v) => parts.push(v),
+            Err(e) => return Err(format!("{} (chunk {}/{})", e, i + 1, chunks.len())),
+        }
+        if i + 1 < chunks.len() {
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        }
+    }
+    tts_engine::concat_samples(parts, chunk.pause_ms)
+        .ok_or_else(|| "ALLTALK_EMPTY: no audio received.".to_string())
+}
+async fn synth_alltalk_single(
+    text: &str,
+    client: &reqwest::Client,
+    base: &str,
+    voice: &str,
+    lang: &str,
+) -> Result<(Vec<f32>, i32), String> {
+    let resp = client
+        .post(format!("{}/api/tts-generate", base))
+        .form(&[
+            ("text_input", text),
+            ("text_filtering", "standard"),
+            ("character_voice_gen", voice),
+            ("narrator_enabled", "false"),
+            ("narrator_voice_gen", "male_01.wav"),
+            ("text_not_inside", "character"),
+            ("language", lang),
+            ("output_file_name", "soulofwaifu"),
+            ("output_file_timestamp", "true"),
+            ("autoplay", "false"),
+            ("autoplay_volume", "0.8"),
+            ("streaming", "false"),
+        ])
+        .send()
+        .await
+        .map_err(|e| format!("ALLTALK_CONNECT: {}. Is the AllTalk server running?", e))?;
+    if !resp.status().is_success() {
+        let code = resp.status().as_u16();
+        let body_err = resp.text().await.unwrap_or_default();
+        return Err(format!("ALLTALK_HTTP_{}: {}", code, body_err.chars().take(200).collect::<String>()));
+    }
+    let body: serde_json::Value = resp.json().await.map_err(|e| format!("ALLTALK_PARSE: {}", e))?;
+    if let Some(status) = body.get("status").and_then(|v| v.as_str()) {
+        if status.contains("fail") || status.contains("error") {
+            let msg = body.get("message")
+                .or_else(|| body.get("detail"))
+                .and_then(|v| v.as_str())
+                .unwrap_or(status);
+            return Err(format!("ALLTALK_GENERATION_ERROR: {}", msg));
+        }
+    }
+    let raw_url = body
+        .get("output_file_url")
+        .or_else(|| body.get("output_cache_url"))
+        .or_else(|| body.get("output_file_path"))
+        .and_then(|v| v.as_str());
+    let file_url = match raw_url {
+        Some(u) => {
+            let u_clean = u.trim();
+            if u_clean.starts_with("http://") || u_clean.starts_with("https://") {
+                u_clean.to_string()
+            } else {
+                let path_clean = u_clean.replace('\\', "/");
+                let path_clean = if path_clean.starts_with('/') { path_clean } else { format!("/{}", path_clean) };
+                format!("{}{}", base, path_clean)
+            }
+        }
+        None => {
+            return Err(format!(
+                "ALLTALK_RESPONSE: no audio URL in reply ({}).",
+                body.to_string().chars().take(160).collect::<String>()
+            ));
+        }
+    };
+    let audio = client
+        .get(&file_url)
+        .send()
+        .await
+        .map_err(|e| format!("ALLTALK_FETCH: {}", e))?
+        .bytes()
+        .await
+        .map_err(|e| format!("ALLTALK_READ: {}", e))?;
+    crate::services::tts_cloud::decode_audio_bytes(&audio)
+}
+#[tauri::command]
+pub fn tts_stop() -> Result<(), String> {
+    crate::services::tts_cancel::cancel();
+    Ok(())
+}
+#[tauri::command]
+pub fn tts_delete_character_audio(character_name: String) -> Result<(), String> {
+    let dir = TtsSttService::resolve_character_audio_dir(&character_name);
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    std::fs::remove_dir_all(&dir).map_err(|e| format!("TTS_CACHE_DELETE: {}", e))
+}
+#[tauri::command]
+pub fn tts_delete_message_audio(character_name: String, message_id: String) -> Result<(), String> {
+    let base = TtsSttService::resolve_message_audio_path(&character_name, &message_id);
+    if base.is_file() {
+        let _ = std::fs::remove_file(&base);
+    }
+    let stem = base
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("preview");
+    if let Some(parent) = base.parent() {
+        if let Ok(entries) = std::fs::read_dir(parent) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with(stem) && name.ends_with(".wav") {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+#[tauri::command]
+pub fn tts_replay_message(
+    character_name: String,
+    message_id: String,
+) -> Result<String, String> {
+    let p = TtsSttService::resolve_message_audio_path(&character_name, &message_id);
+    if !p.is_file() {
+        return Err(format!("No cached audio found for message {}", message_id));
+    }
+    Ok(p.to_string_lossy().replace('\\', "/"))
+}
+#[tauri::command]
+pub fn tts_list_rvc_models() -> Result<Vec<RvcModelInfo>, String> {
+    Ok(TtsSttService::list_rvc_models())
+}
+#[tauri::command]
+pub fn tts_list_local_models() -> Result<Vec<TtsPackStatus>, String> {
+    Ok(TtsDownloadService::list_packs())
+}
+#[tauri::command]
+pub async fn tts_download_pack(app: tauri::AppHandle, pack_id: String) -> Result<String, String> {
+    AppLogger::info("tts", &format!("Pack download started ({}).", pack_id));
+    let res = TtsDownloadService::download_pack(&pack_id, Some(app)).await;
+    AppLogger::op_end("tts", &res, |_| format!("Pack download done ({}).", pack_id));
+    res
+}
+#[tauri::command]
+pub fn tts_cancel_pack_download() -> Result<(), String> {
+    TtsDownloadService::cancel_download()
+}
+#[tauri::command]
+pub fn tts_delete_pack(pack_id: String) -> Result<(), String> {
+    let res = TtsDownloadService::delete_pack(&pack_id);
+    AppLogger::op_end("tts", &res, |_| format!("Pack deleted ({}).", pack_id));
+    res
+}
+#[tauri::command]
+pub fn tts_espeak_status() -> Result<EspeakStatus, String> {
+    Ok(TtsDownloadService::espeak_status())
+}
+#[tauri::command]
+pub async fn tts_download_espeak_data(app: tauri::AppHandle) -> Result<String, String> {
+    AppLogger::info("tts", "espeak-ng-data download started.");
+    let res = TtsDownloadService::download_espeak_data(Some(app)).await;
+    AppLogger::op_end("tts", &res, |_| "espeak-ng-data download done.".to_string());
+    res
+}
+fn decode_pcm_f32(payload: &str) -> Result<Vec<f32>, String> {
+    use base64::Engine;
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(payload.trim())
+        .map_err(|e| format!("STT_PAYLOAD: audio is not valid base64 ({e})."))?;
+    if raw.is_empty() {
+        return Err("STT_EMPTY_AUDIO: the audio payload decoded to zero bytes.".to_string());
+    }
+    if raw.len() % 4 != 0 {
+        return Err(format!(
+            "STT_PAYLOAD: float32 audio must be a multiple of 4 bytes, got {}.",
+            raw.len()
+        ));
+    }
+    Ok(raw
+        .chunks_exact(4)
+        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect())
+}
+#[tauri::command]
+pub fn stt_start_listening(
+    _device_index: Option<i32>,
+    _model_size: Option<String>,
+) -> Result<(), String> {
+    Err("STT_NO_BACKEND_SESSION: the microphone is captured in the WebView and the \
+         audio is sent to `stt_transcribe_pcm` per utterance; there is no backend \
+         listening session to start."
+        .to_string())
+}
+#[tauri::command]
+pub fn stt_stop_listening() -> Result<(), String> {
+    Ok(())
+}
+#[tauri::command]
+pub fn stt_get_audio_devices() -> Result<Vec<AudioDeviceInfo>, String> {
+    Ok(Vec::new())
+}
+#[tauri::command]
+pub async fn stt_transcribe_pcm(
+    samples_base64: String,
+    sample_rate: u32,
+    pack_id: Option<String>,
+) -> Result<SttTranscribeResult, String> {
+    let samples = decode_pcm_f32(&samples_base64)?;
+    if sample_rate == 0 {
+        return Err("STT_SAMPLE_RATE: sample rate must be greater than zero.".to_string());
+    }
+    let samples_for_task = samples;
+    let rate = sample_rate;
+    let pack = pack_id.clone();
+    let outcome = tokio::task::spawn_blocking(move || {
+        crate::services::stt_engine::transcribe(&samples_for_task, rate, pack.as_deref())
+    })
+    .await
+    .map_err(|e| format!("STT_TASK: {e}"))?;
+    let outcome = outcome?;
+    let raw = outcome.text.trim();
+    let cleaned = if raw.is_empty() || TtsSttService::is_hallucination(raw) {
+        String::new()
+    } else {
+        raw.to_string()
+    };
+    Ok(SttTranscribeResult {
+        success: true,
+        text: cleaned,
+        engine: outcome.engine,
+        duration_ms: outcome.duration_ms,
+        audio_ms: outcome.audio_ms,
+        vad: match outcome.vad {
+            stt_engine::VadMode::Silero => "silero".to_string(),
+            stt_engine::VadMode::Browser => "browser".to_string(),
+        },
+        has_speech: outcome.has_speech,
+    })
+}
+#[tauri::command]
+pub fn stt_list_models() -> Result<Vec<stt_engine::SttPackStatus>, String> {
+    Ok(crate::services::stt_download::SttDownloadService::list_packs())
+}
+#[tauri::command]
+pub async fn stt_download_pack(app: tauri::AppHandle, pack_id: String) -> Result<String, String> {
+    AppLogger::info("stt", &format!("STT pack download started: {}.", pack_id));
+    let res = crate::services::stt_download::SttDownloadService::download_pack(&pack_id, Some(app)).await;
+    AppLogger::op_end("stt", &res, |_| "STT pack download done.".to_string());
+    res
+}
+#[tauri::command]
+pub fn stt_cancel_download() -> Result<(), String> {
+    crate::services::stt_download::SttDownloadService::cancel_download()
+}
+#[tauri::command]
+pub fn stt_delete_pack(pack_id: String) -> Result<(), String> {
+    crate::services::stt_download::SttDownloadService::delete_pack(&pack_id)
+}
+#[tauri::command]
+pub async fn stt_download_vad(app: tauri::AppHandle) -> Result<String, String> {
+    crate::services::stt_download::SttDownloadService::download_vad(Some(app)).await
+}
+#[tauri::command]
+pub fn stt_vad_status() -> VadStatus {
+    VadStatus {
+        installed: crate::services::stt_download::SttDownloadService::vad_installed(),
+        path: stt_engine::vad_path().to_string_lossy().into_owned(),
+        license: stt_engine::SILERO_VAD_LICENSE.to_string(),
+    }
+}

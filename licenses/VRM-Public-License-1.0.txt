@@ -1,0 +1,13 @@
+VRM PUBLIC LICENSE 1.0 — NOTICE
+
+The bundled VRM avatar files (Anime Girl.vrm, Anime Man.vrm) are distributed under the
+VRM Public License 1.0. The full license text is available at:
+
+https://vrm.dev/licenses/1.0/
+
+The VRM files retain their embedded VRM metadata, including the license URL and the
+licensor's permissions (redistribution allowed). Do not remove or alter those metadata
+fields. The avatars remain the property of their respective authors; Soul of Waifu does not
+claim ownership of them.
+
+Version 1.0: established 5 August 2021.

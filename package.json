@@ -1,0 +1,53 @@
+{
+  "name": "soul-of-waifu",
+  "private": true,
+  "version": "3.0.0",
+  "license": "SEE LICENSE IN docs/EULA.txt",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "tauri:build:linux": "node scripts/build-linux.mjs",
+    "preview": "vite preview",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "i18n:check": "node scripts/i18n-check.mjs",
+    "i18n:check:ci": "node scripts/i18n-check.mjs --strict",
+    "sowlive": "node scripts/sowlive-cli.mjs",
+    "version:check": "node scripts/check-version.mjs",
+    "version:bump": "node scripts/bump-version.mjs",
+    "content-pack:build": "node scripts/build-content-pack.mjs",
+    "verify": "pnpm version:check && pnpm check && pnpm i18n:check:ci"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^5.0.3",
+    "@tailwindcss/vite": "^4.0.6",
+    "@tauri-apps/cli": "^2.2.0",
+    "@types/qrcode": "^1.5.6",
+    "@types/three": "0.177.0",
+    "svelte": "^5.19.9",
+    "svelte-check": "^4.1.4",
+    "tailwindcss": "^4.0.6",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "^1.2.2",
+    "@pixiv/three-vrm": "3.4.1",
+    "@tauri-apps/api": "^2.12.3",
+    "@tauri-apps/plugin-clipboard-manager": "^2.5.0",
+    "@tauri-apps/plugin-dialog": "^2.7.3",
+    "@tauri-apps/plugin-fs": "^2.5.2",
+    "@tauri-apps/plugin-http": "^2.6.0",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-shell": "^2.3.6",
+    "@tauri-apps/plugin-updater": "^2.13.3",
+    "@webtoon/psd": "^0.4.0",
+    "clsx": "^2.1.1",
+    "lucide-svelte": "^0.475.0",
+    "mammoth": "^1.12.3",
+    "pdfjs-dist": "^6.3.289",
+    "qrcode": "^1.5.4",
+    "tailwind-merge": "^3.0.1",
+    "three": "0.177.0"
+  }
+}

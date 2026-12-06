@@ -1,0 +1,31 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "companion",
+  "description": "Permissions for the 'companion' (Soul Companion) webview. It receives the selected character via the companion_character_selected event, moves and resizes its own window (outer-position/inner-size for save, set-position/set-size for drag/resize/restore, available-monitors/scale-factor to validate a restored position). Window visibility stays under Rust control so the main window can never be hidden by mistake.",
+  "windows": ["companion", "companion-menu"],
+  "permissions": [
+    "core:window:allow-set-focus",
+    "core:window:allow-outer-position",
+    "core:window:allow-set-position",
+    "core:window:allow-inner-size",
+    "core:window:allow-set-size",
+    "core:window:allow-available-monitors",
+    "core:window:allow-scale-factor",
+    "core:window:allow-start-dragging",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:event:allow-emit",
+    "core:menu:default",
+    "opener:allow-open-url",
+    "opener:allow-default-urls",
+    {
+      "identifier": "http:default",
+      "allow": [
+        { "url": "https://*" },
+        { "url": "https://*:*" },
+        { "url": "http://*" },
+        { "url": "http://*:*" }
+      ]
+    }
+  ]
+}

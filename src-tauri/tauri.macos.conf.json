@@ -1,0 +1,32 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "macOS": {
+      "infoPlist": "Info.plist"
+    },
+    "resources": [
+      "../app/utils/ai_clients/backend/cpu/*",
+      "../app/utils/ai_clients/backend/vulkan/*",
+      "../app/utils/ai_clients/backend/version.json",
+      "../app/utils/sherpa-onnx-osx-*-shared/*",
+      "../assets/backgrounds/*",
+      "../assets/ambient/*",
+      "../assets/emotions/images/Emoji/*",
+      "../assets/emotions/vrm/Anime Girl.vrm",
+      "../assets/emotions/vrm/Anime Man.vrm",
+      "../assets/local_llm/.gitkeep",
+      "../app/gui/icons/npc/*",
+      "../app/gui/icons/soul_stage/*",
+      "../app/gui/icons/logotype.png",
+      "../app/gui/icons/botbooru_icon.png",
+      "../app/gui/icons/chubai_icon.png",
+      "../docs/EULA.txt",
+      "../docs/LICENSE.md",
+      "../docs/PRIVACY.md",
+      "../docs/SECURITY.md",
+      "../docs/THIRD_PARTY_LICENSES.md",
+      "../docs/CONTRIBUTING.md",
+      "../licenses/*"
+    ]
+  }
+}

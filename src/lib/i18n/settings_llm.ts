@@ -1,0 +1,636 @@
+export interface SettingsLlmTranslations {
+  hero: {
+    title: string;
+    description: string;
+    engineLabel: string;
+  };
+  preset: {
+    label: string;
+    toastTitle: string;
+    saved: string;
+    newTitle: string;
+    newMessage: string;
+    newPlaceholder: string;
+    created: string;
+    cannotRename: string;
+    renameTitle: string;
+    renameMessage: string;
+    renamedTo: string;
+    cannotDelete: string;
+    deleteTitle: string;
+    deleteMessage: string;
+    confirmDelete: string;
+    cancel: string;
+    deleted: string;
+    applied: string;
+    saveAria: string;
+    saveTooltip: string;
+    newAria: string;
+    newTooltip: string;
+    renameAria: string;
+    renameTooltip: string;
+    deleteAria: string;
+    deleteTooltip: string;
+  };
+  tabs: {
+    general: string;
+    generalHint: string;
+    advanced: string;
+    advancedHint: string;
+  };
+  context: {
+    cardTitle: string;
+    label: string;
+    tooltip: string;
+    unlimited: string;
+  };
+  general: {
+    cardTitle: string;
+    responseControl: string;
+    maxTokensLabel: string;
+    maxTokensTooltip: string;
+    reasoningLabel: string;
+    reasoningTooltip: string;
+    reasoningOff: string;
+    reasoningLow: string;
+    reasoningMedium: string;
+    reasoningHigh: string;
+    creativity: string;
+    tempLabel: string;
+    temperatureTooltip: string;
+    topPLabel: string;
+    topPTooltip: string;
+    penalties: string;
+    freqLabel: string;
+    freqTooltip: string;
+    presenceLabel: string;
+    presenceTooltip: string;
+  };
+  advancedBanner: string;
+  hardware: {
+    cardTitle: string;
+    inferenceEngine: string;
+    endpointLabel: string;
+    endpointTooltip: string;
+    computeLabel: string;
+    computeTooltip: string;
+    backendLabel: string;
+    backendTooltip: string;
+    updateTooltip: string;
+    checking: string;
+    installing: string;
+    getLatest: string;
+    update: string;
+    versionLabel: string;
+    versionTooltip: string;
+    versionUnknown: string;
+    kvLabel: string;
+    kvTooltip: string;
+    kvF16: string;
+    kvQ8: string;
+    kvQ41: string;
+    kvQ40: string;
+    mlockTooltip: string;
+    flashTooltip: string;
+    thinkLabel: string;
+    reasoningTooltip: string;
+    restartTitle: string;
+    restartServerBtn: string;
+    restartServerTip: string;
+    restartDone: string;
+    restartFailed: string;
+    deviceLabel: string;
+    deviceTooltip: string;
+    deviceAuto: string;
+    allGpus: string;
+    deviceUndetected: string;
+    cudaVariantLabel: string;
+    cudaVariantTooltip: string;
+    splitLabel: string;
+    splitTooltip: string;
+    splitPlaceholder: string;
+    splitInvalid: string;
+    splitEven: string;
+    restartNote: string;
+  };
+  performance: {
+    section: string;
+    gpuLabel: string;
+    gpuTooltip: string;
+    moeLabel: string;
+    moeTooltip: string;
+    batchLabel: string;
+    batchTooltip: string;
+    threadsLabel: string;
+    threadsTooltip: string;
+    customLabel: string;
+    customTooltip: string;
+    customPlaceholder: string;
+    customPreviewLabel: string;
+    customNoArgs: string;
+  };
+  draftVision: {
+    cardTitle: string;
+    cardHint: string;
+    mtpSection: string;
+    mtpEnable: string;
+    mtpEnableTip: string;
+    mtpFileLabel: string;
+    mtpFileTip: string;
+    mtpFilePh: string;
+    mtpSameAsMain: string;
+    mtpNoFileHint: string;
+    mtpMaxLabel: string;
+    mtpMaxTip: string;
+    mmprojSection: string;
+    mmprojEnable: string;
+    mmprojEnableTip: string;
+    mmprojFileLabel: string;
+    mmprojFileTip: string;
+    mmprojFilePh: string;
+    mmprojAutoBadge: string;
+    mmprojNoFileHint: string;
+    clearFile: string;
+  };
+  prompting: {
+    cardTitle: string;
+    structureSection: string;
+    chatTemplateLabel: string;
+    chatTemplateTooltip: string;
+    chatAuto: string;
+    stopLabel: string;
+    stopTooltip: string;
+  };
+  sampling: {
+    cardTitle: string;
+    enableLabel: string;
+    enableTooltip: string;
+    resetLabel: string;
+    resetTooltip: string;
+    resetDone: string;
+    minPSection: string;
+    minPLabel: string;
+    minPTooltip: string;
+    tempSection: string;
+    dynMinLabel: string;
+    dynMinTooltip: string;
+    dynMaxLabel: string;
+    dynMaxTooltip: string;
+    xtcSection: string;
+    xtcProbLabel: string;
+    xtcProbTooltip: string;
+    xtcThreshLabel: string;
+    xtcThreshTooltip: string;
+    drySection: string;
+    dryMultLabel: string;
+    dryMultTooltip: string;
+    dryBaseLabel: string;
+    dryBaseTooltip: string;
+    dryLenLabel: string;
+    dryLenTooltip: string;
+  };
+  engine: {
+    toastTitle: string;
+    upToDate: string;
+    updateTitle: string;
+    updateMessage: string;
+    updateMessageHeavy: string;
+    updateMessageHeavyCuda: string;
+    companionNote: string;
+    downloadInstall: string;
+    cancel: string;
+    updated: string;
+    failed: string;
+    notInstalled: string;
+    noDevices: string;
+    copyDiagnostics: string;
+    diagnosticsCopied: string;
+    diagnosticsFailed: string;
+    checkEngine: string;
+    checkOk: string;
+  };
+};
+export const ruSettingsLlm: SettingsLlmTranslations = {
+  hero: {
+    title: 'Настройки LLM',
+    description: 'Изменение параметров генерации текста и запуска локальных языковых моделей',
+    engineLabel: 'Движок',
+  },
+  preset: {
+    label: 'ПРЕСЕТ',
+    toastTitle: 'LLM Presets',
+    saved: 'Пресет «{name}» сохранен',
+    newTitle: 'Новый пресет LLM',
+    newMessage: 'Введите название нового пресета:',
+    newPlaceholder: 'Например: Fast Chat 8k',
+    created: 'Пресет «{name}» создан',
+    cannotRename: 'Нельзя переименовать пресет по умолчанию',
+    renameTitle: 'Переименовать пресет',
+    renameMessage: 'Новое название:',
+    renamedTo: 'Пресет переименован в «{name}»',
+    cannotDelete: 'Нельзя удалить пресет по умолчанию',
+    deleteTitle: 'Удаление пресета',
+    deleteMessage: 'Вы действительно хотите удалить пресет «{name}»?',
+    confirmDelete: 'Удалить',
+    cancel: 'Отмена',
+    deleted: 'Пресет «{name}» удален',
+    applied: 'Применен пресет: {name}',
+    saveAria: 'Сохранить',
+    saveTooltip: 'Перезаписать выбранный пресет текущими настройками',
+    newAria: 'Новый пресет',
+    newTooltip: 'Сохранить текущие настройки как новый пресет',
+    renameAria: 'Переименовать',
+    renameTooltip: 'Переименовать выбранный пресет',
+    deleteAria: 'Удалить',
+    deleteTooltip: 'Удалить выбранный пресет',
+  },
+  tabs: {
+    general: 'Общие',
+    generalHint: 'работает для всех провайдеров',
+    advanced: 'Продвинутые',
+    advancedHint: 'локальные модели / опытным пользователям',
+  },
+  context: {
+    cardTitle: 'Размер контекстного окна',
+    label: 'Размер контекста',
+    tooltip: 'Бюджет истории для всех моделей: сколько прошлых сообщений подставляется в промпт.',
+    unlimited: 'Unlimited',
+  },
+  general: {
+    cardTitle: 'Основные параметры генерации',
+    responseControl: 'УПРАВЛЕНИЕ ОТВЕТОМ',
+    maxTokensLabel: 'Макс. токенов',
+    maxTokensTooltip: 'Максимальная длина ответа модели. Увеличьте этот параметр, если используете reasoning-модели (DeepSeek R1, OpenAI o1), так как внутренние размышления также учитываются в этом лимите.',
+    reasoningLabel: 'Глубина рассуждений',
+    reasoningTooltip: 'Управляет объемом внутреннего мыслительного процесса моделей перед генерацией ответа. Применяется к OpenAI o-series/GPT-5, Claude thinking, Gemini, DeepSeek R1, Grok. Для локальных моделей через llama.cpp задаёт бюджет рассуждений сервера (--reasoning-budget).',
+    reasoningOff: 'Отключено (Off)',
+    reasoningLow: 'Низкая (Low)',
+    reasoningMedium: 'Средняя (Medium)',
+    reasoningHigh: 'Высокая (High)',
+    creativity: 'КРЕАТИВНОСТЬ И СЭМПЛИРОВАНИЕ',
+    tempLabel: 'Температура',
+    temperatureTooltip: 'От 0.0 до 2.0. Чем выше значение, тем более креативным и неожиданным становится текст.',
+    topPLabel: 'Top-P',
+    topPTooltip: 'От 0.0 до 1.0. Базовый сэмплер. Установите 1.0, если используете Min-P в расширенных настройках.',
+    penalties: 'ШТРАФЫ ЗА ПОВТОРЫ',
+    freqLabel: 'Штраф за частоту',
+    freqTooltip: 'От 0.0 до 2.0. Штрафует слова пропорционально их частоте в тексте. Способствует разнообразию словарного запаса.',
+    presenceLabel: 'Штраф за присутствие',
+    presenceTooltip: 'От 0.0 до 2.0. Штрафует слова за сам факт их появления. Стимулирует обсуждение новых тем.',
+  },
+  advancedBanner: 'Эти параметры в первую очередь управляют локальными языковыми моделями через llama.cpp. Облачные провайдеры игнорируют неподдерживаемые поля.',
+  hardware: {
+    cardTitle: 'Аппаратное ускорение и бэкенд',
+    inferenceEngine: 'ДВИЖОК ИНФЕРЕНСА',
+    endpointLabel: 'Адрес сервера',
+    endpointTooltip: 'Локальный сетевой адрес и порт встроенного HTTP-сервера llama.cpp.',
+    computeLabel: 'Вычислительное устройство',
+    computeTooltip: 'Выбор вычислительного устройства (GPU или CPU) для локального инференса.',
+    backendLabel: 'Вариант бэкенда',
+    backendTooltip: 'Графический бэкенд (Vulkan, CUDA, HIP, SYCL) для аппаратного ускорения инференса.',
+    updateTooltip: 'Скачать и установить последние скомпилированные бинарники llama.cpp для выбранного вычислительного бэкенда.',
+    checking: 'Проверка…',
+    installing: 'Установка…',
+    getLatest: 'Скачать {latest}',
+    update: 'Обновить',
+    versionLabel: 'Версия движка',
+    versionTooltip: 'Текущая установленная версия скомпилированного движка llama.cpp для выбранного бэкенда.',
+    versionUnknown: '{key}: версия неизвестна',
+    kvLabel: 'Тип KV-кеша',
+    kvTooltip: 'Квантование кеша контекста для значительной экономии VRAM при длинных диалогах.',
+    kvF16: 'f16 (Полная точность)',
+    kvQ8: 'q8_0 (8-бит квантование)',
+    kvQ41: 'q4_1 (4-бит сбалансированный)',
+    kvQ40: 'q4_0 (4-бит максимум экономии)',
+    mlockTooltip: 'Блокирует модель в оперативной памяти (RAM), предотвращая её сброс в файл подкачки (swap). На Windows VirtualLock часто недоступен: загрузка не сломается, но появится предупреждение и блокировка не применится.',
+    flashTooltip: 'Включает оптимизированный алгоритм внимания, существенно ускоряющий генерацию и экономящий VRAM. Для квантованного KV-кеша включается автоматически; для Vulkan V-кеш принудительно остаётся f16 из-за артефактов.',
+    thinkLabel: 'Включить режим рассуждений (<think>)',
+    reasoningTooltip: 'Для локальных reasoning-моделей (Qwen3, DeepSeek-R1-Distill, gpt-oss и др.): сервер запускается с бюджетом рассуждений и отдаёт мышление отдельно от ответа. Требует перезапуска сервера (кнопка рядом).',
+    restartTitle: 'Локальный сервер',
+    restartServerBtn: 'Перезапустить сервер',
+    restartServerTip: 'Остановить и запустить локальный сервер заново с текущими настройками (нужно после смены режима рассуждений).',
+    restartDone: 'Сервер перезапущен с новыми настройками.',
+    restartFailed: 'Не удалось перезапустить сервер: {err}',
+    deviceLabel: 'Видеокарта для инференса',
+    deviceTooltip: 'Режим выбора GPU. Авто — использовать все карты с делением по свободной VRAM. Конкретная карта — только она (--split-mode none). «Все GPU» — ровный Tensor Split.',
+    deviceAuto: 'Автоматически (все GPU, по VRAM)',
+    allGpus: 'Все GPU (ровный Tensor Split)',
+    deviceUndetected: 'Видеокарты не обнаружены — проверьте драйверы. Режим Авто использует все GPU с делением по VRAM.',
+    cudaVariantLabel: 'CUDA рантайм',
+    cudaVariantTooltip: 'Версия NVIDIA runtime для CUDA-бэкенда. 12.4 — проверенная по умолчанию (на Linux upstream поставляет 12.8), 13.5 — новейшая и требует свежий драйвер NVIDIA. При обновлении качаются оба архива: llama + cudart (~650 МБ суммарно).',
+    splitLabel: 'Разнос по видеокартам',
+    splitTooltip: 'Доли нагрузки на каждую видеокарту через запятую, например «60, 40». Пусто: для конкретной карты — только она; для Авто — деление по свободной VRAM; для «Все GPU» — ровный сплит.',
+    splitPlaceholder: '60, 40',
+    splitInvalid: 'Формат: положительные числа через запятую или пробел (до 16 значений).',
+    splitEven: 'Поровну',
+    restartNote: 'Применяется при следующем запуске локального сервера.',
+  },
+  performance: {
+    section: 'ПРОИЗВОДИТЕЛЬНОСТЬ И НАСТРОЙКА ПАМЯТИ',
+    gpuLabel: 'Слои GPU',
+    gpuTooltip: 'Сколько слоев модели разгрузить в видеопамять (GPU VRAM). Уменьшите, если не хватает VRAM.',
+    moeLabel: 'Слои CPU MoE',
+    moeTooltip: '0 = Отключено. Сколько слоев Mixture of Experts (MoE) оставить в оперативной памяти CPU. Критично для огромных MoE моделей. Большие значения (например, 100) переносят все MoE-слои на CPU: GPU-бэкенд перестаёт ускорять обработку промпта, и первый ответ на длинном контексте может занять минуты.',
+    batchLabel: 'Размер промт-батча',
+    batchTooltip: 'Количество токенов, обрабатываемых за раз. Установите 2048-4096 для ускорения обработки промпта на мощных GPU.',
+    threadsLabel: 'Потоки CPU',
+    threadsTooltip: '0 = Авто. Установите равным числу физических ядер процессора для оптимальной скорости на CPU.',
+    customLabel: 'Пользовательские аргументы',
+    customTooltip: 'Дополнительные флаги командной строки для запуска встроенного сервера llama-server (например, --temp 0.8).',
+    customPlaceholder: 'Введите дополнительные флаги командной строки (через пробел или с новой строки)...',
+    customPreviewLabel: 'Распознанные аргументы',
+    customNoArgs: 'Нет дополнительных аргументов'
+  },
+  draftVision: {
+    cardTitle: 'MTP-ускорение и Vision (mmproj)',
+    cardHint: 'Draft-модель для спекулятивного декодирования и проектор для мультимодальных моделей. Флаги подставляются в llama-server автоматически — писать --model-draft и --mmproj вручную больше не нужно.',
+    mtpSection: 'MTP DRAFT-МОДЕЛЬ (СПЕКУЛЯТИВНОЕ ДЕКОДИРОВАНИЕ)',
+    mtpEnable: 'Включить MTP draft-модель',
+    mtpEnableTip: 'Запускать сервер с --model-draft: черновая модель предсказывает токены, основная проверяет пачкой. Ускорение до 1.5–2× на поддерживаемых моделях.',
+    mtpFileLabel: 'Draft-файл',
+    mtpFileTip: 'GGUF-файл черновой модели из папки моделей. Обычно отдельный маленький файл вида *-MTP.gguf. Режим выбирается сам: *-MTP.gguf — MTP (draft-mtp), обычная маленькая модель — классический draft (draft-simple).',
+    mtpFilePh: 'Выберите draft-файл…',
+    mtpSameAsMain: 'совпадает с основной',
+    mtpNoFileHint: 'Выберите draft-файл, иначе флаг не будет передан.',
+    mtpMaxLabel: 'Draft-max',
+    mtpMaxTip: 'Сколько черновых токенов предсказывать за шаг (--spec-draft-n-max). Больше — быстрее, но промахи дороже. По умолчанию 16.',
+    mmprojSection: 'VISION-ПРОЕКТОР (MMPROJ)',
+    mmprojEnable: 'Включить mmproj',
+    mmprojEnableTip: 'Запускать сервер с --mmproj: проектор для понимания изображений мультимодальными моделями.',
+    mmprojFileLabel: 'mmproj-файл',
+    mmprojFileTip: 'GGUF-файл проектора из папки моделей, обычно вида *mmproj*.gguf.',
+    mmprojFilePh: 'Выберите mmproj-файл…',
+    mmprojAutoBadge: 'авто',
+    mmprojNoFileHint: 'Выберите mmproj-файл, иначе флаг не будет передан.',
+    clearFile: 'Очистить выбор'
+  },
+  prompting: {
+    cardTitle: 'Шаблоны промптов и форматирование',
+    structureSection: 'СТРУКТУРА И СИНТАКСИС ПРОМТА',
+    chatTemplateLabel: 'Шаблон чата (Prompt)',
+    chatTemplateTooltip: 'Формат оборачивания системных инструкций и реплик (Auto, ChatML, Llama-3, DeepSeek, Qwen и т.д.).',
+    chatAuto: 'Авто (Извлечь из GGUF)',
+    stopLabel: 'Стоп-токены',
+    stopTooltip: 'Последовательности символов или токенов, при генерации которых модель немедленно прекращает ответ.',
+  },
+  sampling: {
+    cardTitle: 'Продвинутые сэмплеры локальных LLM',
+    enableLabel: 'Включить расширенные сэмплеры',
+    enableTooltip: 'Активирует современные алгоритмы выборки токенов (Min-P, Dynamic Temperature, XTC, DRY) вместо устаревших методов.',
+    resetLabel: 'Сбросить',
+    resetTooltip: 'Вернуть эталонные значения ролевого сообщества (Min-P 0.05, DYN 0.75–1.25, XTC 0.5/0.1, DRY 0.8/1.75/2).',
+    resetDone: 'Продвинутые сэмплеры сброшены к эталонным значениям',
+    minPSection: 'ДИНАМИЧЕСКОЕ ОТСЕЧЕНИЕ (MIN-P)',
+    minPLabel: 'Min-P',
+    minPTooltip: 'Отсекает токены, чья вероятность меньше чем Min-P * вероятность самого вероятного токена. Значительно превосходит Top-P в современных моделях (рекомендуется 0.05-0.10).',
+    tempSection: 'СГЛАЖИВАНИЕ И ДИНАМИКА ТЕМПЕРАТУРЫ',
+    dynMinLabel: 'Дин. темп. мин.',
+    dynMinTooltip: 'Минимальный порог динамической температуры. Позволяет модели быть точной при ясном контексте.',
+    dynMaxLabel: 'Дин. темп. макс.',
+    dynMaxTooltip: 'Максимальный порог динамической температуры. Позволяет модели проявлять креативность при высокой неопределенности.',
+    xtcSection: 'ЭКСКЛЮЗИВНОЕ ОТСЕЧЕНИЕ (XTC)',
+    xtcProbLabel: 'Вероятность XTC',
+    xtcProbTooltip: 'Вероятность включения отсечения XTC для каждого сгенерированного токена. Устраняет шаблонные банальные фразы.',
+    xtcThreshLabel: 'Порог XTC',
+    xtcThreshTooltip: 'Порог отсечения XTC. Токены с вероятностью выше порога (кроме абсолютного топа) отбрасываются.',
+    drySection: 'СЭМПЛЕР DRY (НЕ ПОВТОРЯЙСЯ)',
+    dryMultLabel: 'Множитель DRY',
+    dryMultTooltip: '0.0 = Отключено. Сила штрафа DRY за повторение ранее встреченных N-грамм и паттернов фраз (рекомендуется 0.8).',
+    dryBaseLabel: 'База DRY',
+    dryBaseTooltip: 'Экспоненциальная база для расчета штрафа DRY в зависимости от длины совпадения (по умолчанию 1.75).',
+    dryLenLabel: 'Допустимая длина DRY',
+    dryLenTooltip: 'Минимальная длина последовательности токенов (N-граммы), начиная с которой активируется штраф DRY (по умолчанию 2).',
+  },
+  engine: {
+    toastTitle: 'llama.cpp Engine',
+    upToDate: 'Движок {key} уже актуален ({ver})',
+    updateTitle: 'Обновить движок llama.cpp',
+    updateMessage: 'Доступна сборка {latest} для «{key}» (установлена {current}). Скачать {asset}{heavy} и заменить бинарники? Сервер должен быть остановлен.',
+    updateMessageHeavy: ' (~250–400 МБ)',
+    updateMessageHeavyCuda: ' (~250 МБ + рантайм ~390 МБ)',
+    companionNote: ' + рантайм {companion}',
+    downloadInstall: 'Скачать и установить',
+    cancel: 'Отмена',
+    updated: 'Движок {key} обновлён до {installed}',
+    failed: 'Обновление не удалось: {msg}',
+    notInstalled: 'Бэкенд «{key}» не установлен. Нажмите «Обновить движок», чтобы скачать сборку llama.cpp под этот бэкенд. Загрузка моделей и бенчмарк заблокированы.',
+    noDevices: 'Бэкенд «{key}» не видит ни одной GPU: llama-server будет работать на CPU. Обновите драйвер (для Vulkan — компонент ICD) или выберите другой бэкенд.',
+    copyDiagnostics: 'Скопировать диагностику',
+    diagnosticsCopied: 'Диагностика скопирована в буфер обмена.',
+    diagnosticsFailed: 'Не удалось скопировать диагностику: {msg}',
+    checkEngine: 'Проверить движок',
+    checkOk: 'Движок {key} установлен ({ver}).',
+  },
+};
+export const enSettingsLlm: SettingsLlmTranslations = {
+  hero: {
+    title: 'LLM Settings',
+    description: 'Configure text generation parameters and local language model execution.',
+    engineLabel: 'Engine',
+  },
+  preset: {
+    label: 'PRESET',
+    toastTitle: 'LLM Presets',
+    saved: 'Preset "{name}" saved',
+    newTitle: 'New LLM Preset',
+    newMessage: 'Enter name for the new preset:',
+    newPlaceholder: 'e.g., Fast Chat 8k',
+    created: 'Preset "{name}" created',
+    cannotRename: 'Cannot rename the Default preset',
+    renameTitle: 'Rename Preset',
+    renameMessage: 'New preset name:',
+    renamedTo: 'Preset renamed to "{name}"',
+    cannotDelete: 'Cannot delete the Default preset',
+    deleteTitle: 'Delete Preset',
+    deleteMessage: 'Are you sure you want to delete preset "{name}"?',
+    confirmDelete: 'Delete',
+    cancel: 'Cancel',
+    deleted: 'Preset "{name}" deleted',
+    applied: 'Applied preset: {name}',
+    saveAria: 'Save',
+    saveTooltip: 'Overwrite the selected preset with current settings',
+    newAria: 'New Preset',
+    newTooltip: 'Save current settings as a new preset',
+    renameAria: 'Rename',
+    renameTooltip: 'Rename the selected preset',
+    deleteAria: 'Delete',
+    deleteTooltip: 'Delete the selected preset',
+  },
+  tabs: {
+    general: 'General',
+    generalHint: 'works for every provider',
+    advanced: 'Advanced',
+    advancedHint: 'local models / power users',
+  },
+  context: {
+    cardTitle: 'Context Window',
+    label: 'Context Size',
+    tooltip: 'History budget for every provider: how many past messages enter the prompt.',
+    unlimited: 'Unlimited',
+  },
+  general: {
+    cardTitle: 'General Generation Parameters',
+    responseControl: 'RESPONSE CONTROL',
+    maxTokensLabel: 'Max Tokens',
+    maxTokensTooltip: 'Max Response Length. Raise this well above the default if you use reasoning/thinking models, since their internal reasoning tokens are also counted against this limit.',
+    reasoningLabel: 'Reasoning Effort',
+    reasoningTooltip: 'Controls how much internal reasoning models may do before answering. Applies to OpenAI o-series/GPT-5, Claude extended thinking, Gemini, Grok, DeepSeek, Qwen and GLM reasoning models. For local models via llama.cpp it sets the server reasoning budget (--reasoning-budget).',
+    reasoningOff: 'Off',
+    reasoningLow: 'Low',
+    reasoningMedium: 'Medium',
+    reasoningHigh: 'High',
+    creativity: 'CREATIVITY & SAMPLING',
+    tempLabel: 'Temperature',
+    temperatureTooltip: '0.0 to 2.0. Higher values make the output more creative.',
+    topPLabel: 'Top-P',
+    topPTooltip: '0.0 to 1.0. Core sampler. Set to 1.0 if using Min-P in Advanced Settings.',
+    penalties: 'REPETITION PENALTIES',
+    freqLabel: 'Frequency Penalty',
+    freqTooltip: '0.0 to 2.0. Penalizes words based on their frequency in the text. Encourages wider vocabulary.',
+    presenceLabel: 'Presence Penalty',
+    presenceTooltip: '0.0 to 2.0. Penalizes words if they appeared at all. Encourages switching topics.',
+  },
+  advancedBanner: "These settings primarily control local models running through llama.cpp. Cloud providers simply ignore the fields they don't support.",
+  hardware: {
+    cardTitle: 'Hardware & Backend',
+    inferenceEngine: 'INFERENCE ENGINE',
+    endpointLabel: 'Server Endpoint',
+    endpointTooltip: 'Local network address and port of the embedded llama.cpp HTTP server.',
+    computeLabel: 'Compute Device',
+    computeTooltip: 'Selection of compute device (GPU or CPU) for local inference.',
+    backendLabel: 'Backend Variant',
+    backendTooltip: 'Graphics backend (Vulkan, CUDA, HIP, SYCL) for hardware acceleration.',
+    updateTooltip: 'Download and install the latest llama.cpp binaries for the selected backend.',
+    checking: 'Checking…',
+    installing: 'Installing…',
+    getLatest: 'Get {latest}',
+    update: 'Update',
+    versionLabel: 'Engine version',
+    versionTooltip: 'Currently installed version of the compiled llama.cpp engine for the selected backend.',
+    versionUnknown: '{key}: version unknown',
+    kvLabel: 'KV Cache Type',
+    kvTooltip: 'Quantize Context Cache to save massive amounts of VRAM on long contexts.',
+    kvF16: 'f16 (Full Precision)',
+    kvQ8: 'q8_0 (8-bit Quantized)',
+    kvQ41: 'q4_1 (4-bit Balanced)',
+    kvQ40: 'q4_0 (4-bit Maximum Saving)',
+    mlockTooltip: 'Lock model in RAM, preventing paging/swapping to disk. On Windows VirtualLock is often unavailable: loading still succeeds, but a warning appears and locking is skipped.',
+    flashTooltip: 'Enable Flash Attention to drastically speed up processing and save VRAM. It is forced on for quantized KV caches; on Vulkan the V cache is kept f16 to avoid upstream artifacts.',
+    thinkLabel: 'Enable Thinking/Reasoning Mode (<think>)',
+    reasoningTooltip: 'For local reasoning models (Qwen3, DeepSeek-R1-Distill, gpt-oss, etc.): the server starts with a reasoning budget and exposes thinking separately from the answer. Requires a server restart (button nearby).',
+    restartTitle: 'Local Server',
+    restartServerBtn: 'Restart server',
+    restartServerTip: 'Stop and start the local server again with current settings (needed after changing the reasoning mode).',
+    restartDone: 'Server restarted with the new settings.',
+    restartFailed: 'Failed to restart server: {err}',
+    deviceLabel: 'Inference GPU',
+    deviceTooltip: 'GPU selection mode. Automatic — use all cards, split by free VRAM. A specific card — only that one (--split-mode none). "All GPUs" — even Tensor Split.',
+    deviceAuto: 'Automatic (all GPUs, by VRAM)',
+    allGpus: 'All GPUs (even Tensor Split)',
+    deviceUndetected: 'No GPUs detected — check drivers. Automatic mode uses all GPUs with a VRAM-based split.',
+    cudaVariantLabel: 'CUDA runtime',
+    cudaVariantTooltip: 'NVIDIA runtime version for the CUDA backend. 12.4 is the proven default (upstream ships 12.8 on Linux), 13.5 is the latest and needs a recent NVIDIA driver. Update downloads both archives: llama + cudart (~650 MB total).',
+    splitLabel: 'Split across GPUs',
+    splitTooltip: 'Per-GPU workload shares, comma-separated, e.g. "60, 40". Empty: for a specific card — only it; for Automatic — split by free VRAM; for "All GPUs" — even split.',
+    splitPlaceholder: '60, 40',
+    splitInvalid: 'Format: positive numbers separated by comma or space (up to 16 values).',
+    splitEven: 'Split evenly',
+    restartNote: 'Applies on next local server start.',
+  },
+  performance: {
+    section: 'PERFORMANCE & MEMORY TUNING',
+    gpuLabel: 'GPU Layers',
+    gpuTooltip: 'How many model layers to offload to GPU. Reduce if running out of VRAM.',
+    moeLabel: 'CPU MoE Layers',
+    moeTooltip: '0 = Disabled. How many Mixture of Experts (MoE) layers to keep in CPU RAM. Essential for huge MoE models. Large values (e.g. 100) move every MoE layer to the CPU: the GPU backend stops accelerating prompt processing and the first reply on a long context can take minutes.',
+    batchLabel: 'Prompt Batch Size',
+    batchTooltip: 'Tokens processed at once. Set to 2048-4096 for massive MoE models to speed up prompt processing.',
+    threadsLabel: 'CPU Threads',
+    threadsTooltip: '0 = Auto. Set to your physical CPU core count for optimal inference speed on CPU.',
+    customLabel: 'Custom Arguments',
+    customTooltip: 'Additional command line arguments passed to the embedded llama-server process.',
+    customPlaceholder: 'Enter additional command-line flags (separated by spaces or newlines)...',
+    customPreviewLabel: 'Parsed Arguments',
+    customNoArgs: 'No custom arguments'
+  },
+  draftVision: {
+    cardTitle: 'MTP Draft & Vision (mmproj)',
+    cardHint: 'Draft model for speculative decoding and projector for multimodal models. Flags are passed to llama-server automatically — no need to hand-write --model-draft and --mmproj anymore.',
+    mtpSection: 'MTP DRAFT MODEL (SPECULATIVE DECODING)',
+    mtpEnable: 'Enable MTP draft model',
+    mtpEnableTip: 'Launch the server with --model-draft: the draft model predicts tokens, the main model verifies them in batches. Up to 1.5–2× faster on supported models.',
+    mtpFileLabel: 'Draft file',
+    mtpFileTip: 'GGUF draft-model file from the models folder. Usually a separate small file like *-MTP.gguf. The mode is picked automatically: *-MTP.gguf runs MTP (draft-mtp), a plain small model runs classic draft (draft-simple).',
+    mtpFilePh: 'Select a draft file…',
+    mtpSameAsMain: 'same as main',
+    mtpNoFileHint: 'Select a draft file, otherwise the flag will not be passed.',
+    mtpMaxLabel: 'Draft max',
+    mtpMaxTip: 'How many draft tokens to predict per step (--spec-draft-n-max). Higher is faster but misses cost more. Default 16.',
+    mmprojSection: 'VISION PROJECTOR (MMPROJ)',
+    mmprojEnable: 'Enable mmproj',
+    mmprojEnableTip: 'Launch the server with --mmproj: projector for image understanding by multimodal models.',
+    mmprojFileLabel: 'mmproj file',
+    mmprojFileTip: 'GGUF projector file from the models folder, usually named like *mmproj*.gguf.',
+    mmprojFilePh: 'Select an mmproj file…',
+    mmprojAutoBadge: 'auto',
+    mmprojNoFileHint: 'Select an mmproj file, otherwise the flag will not be passed.',
+    clearFile: 'Clear selection'
+  },
+  prompting: {
+    cardTitle: 'Prompting & Formatting',
+    structureSection: 'PROMPT STRUCTURE & SYNTAX',
+    chatTemplateLabel: 'Chat Template',
+    chatTemplateTooltip: 'Prompt format template for formatting dialog turns (Auto, ChatML, Llama-3, DeepSeek, Qwen, etc.).',
+    chatAuto: 'Auto (Extract from GGUF)',
+    stopLabel: 'Stop Strings',
+    stopTooltip: 'Sequences or tokens that immediately halt model text generation when produced.',
+  },
+  sampling: {
+    cardTitle: 'Advanced Local LLM Sampling',
+    enableLabel: 'Enable Advanced Sampling',
+    enableTooltip: 'Activates modern token sampling algorithms (Min-P, Dynamic Temperature, XTC, DRY) replacing legacy methods.',
+    resetLabel: 'Reset',
+    resetTooltip: 'Restore roleplay-community reference values (Min-P 0.05, DYN 0.75–1.25, XTC 0.5/0.1, DRY 0.8/1.75/2).',
+    resetDone: 'Advanced samplers reset to reference values',
+    minPSection: 'DYNAMIC TRUNCATION (MIN-P)',
+    minPLabel: 'Min-P',
+    minPTooltip: 'Cuts off tokens whose probability is less than Min-P * probability of top token. Vastly superior to Top-P in modern models (recommended: 0.05-0.10).',
+    tempSection: 'TEMPERATURE SMOOTHING & DYNAMICS',
+    dynMinLabel: 'Dynamic Temp Min',
+    dynMinTooltip: 'Minimum boundary for dynamic temperature. Allows precision on clear contexts.',
+    dynMaxLabel: 'Dynamic Temp Max',
+    dynMaxTooltip: 'Maximum boundary for dynamic temperature. Allows creative flair under uncertain contexts.',
+    xtcSection: 'EXCLUSIVE TRUNCATION (XTC)',
+    xtcProbLabel: 'XTC Probability',
+    xtcProbTooltip: 'Probability of enabling XTC cutoff per generated token. Eliminates cliché robotic phrases.',
+    xtcThreshLabel: 'XTC Threshold',
+    xtcThreshTooltip: 'XTC truncation threshold. Candidates above this threshold are pruned out to encourage novelty.',
+    drySection: "DRY (DON'T REPEAT YOURSELF) SAMPLER",
+    dryMultLabel: 'DRY Multiplier',
+    dryMultTooltip: '0.0 = Disabled. Strength of the DRY penalty against repeating sequence patterns (recommended: 0.8).',
+    dryBaseLabel: 'DRY Base',
+    dryBaseTooltip: 'Exponential base for DRY penalty scaling relative to match length (default: 1.75).',
+    dryLenLabel: 'DRY Allowed Length',
+    dryLenTooltip: 'Minimum token sequence length before DRY penalty triggers (default: 2).',
+  },
+  engine: {
+    toastTitle: 'llama.cpp Engine',
+    upToDate: 'Engine {key} is up to date ({ver})',
+    updateTitle: 'Update llama.cpp engine',
+    updateMessage: 'Build {latest} is available for "{key}" (installed {current}). Download {asset}{heavy} and replace binaries? The server must be stopped.',
+    updateMessageHeavy: ' (~250–400 MB)',
+    updateMessageHeavyCuda: ' (~250 MB + runtime ~390 MB)',
+    companionNote: ' + runtime {companion}',
+    downloadInstall: 'Download & install',
+    cancel: 'Cancel',
+    updated: 'Engine {key} updated to {installed}',
+    failed: 'Update failed: {msg}',
+    notInstalled: 'The "{key}" backend is not installed. Press "Update engine" to download the llama.cpp build for it. Loading models and benchmarking are blocked until then.',
+    noDevices: 'The "{key}" backend sees no GPU: llama-server will run on the CPU. Update the GPU driver (for Vulkan — the ICD component) or select another backend.',
+    copyDiagnostics: 'Copy diagnostics',
+    diagnosticsCopied: 'Diagnostics copied to the clipboard.',
+    diagnosticsFailed: 'Could not copy diagnostics: {msg}',
+    checkEngine: 'Check engine',
+    checkOk: 'Engine {key} is installed ({ver}).',
+  },
+};

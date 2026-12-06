@@ -1,0 +1,7 @@
+@tauri-apps/api — license note (Soul of Waifu v3.0.0)
+Declared: Apache-2.0 OR MIT (license-checker).
+Upstream has no separate LICENSE file; see node_modules/@tauri-apps/api/README.md:44-48:
+  "MIT or MIT/Apache 2.0 where applicable."
+The verbatim MIT and Apache-2.0 texts shipped in this folder
+(three-MIT.txt, pdfjs-Apache-2.0.txt) apply at the user's choice.
+Upstream: https://github.com/tauri-apps/tauri
