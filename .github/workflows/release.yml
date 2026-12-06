@@ -84,7 +84,7 @@ jobs:
           destination=public/vendor/vrm/expressions
           mkdir -p "$destination"
           for emotion in "${emotions[@]}"; do
-            source=".private-assets/mixamo/$emotion.fbx"
+            source=".private-assets/mixamo/expressions/$emotion.fbx"
             if [[ ! -s "$source" || ! -f "$source" || -L "$source" ]]; then
               echo "Missing or invalid Mixamo animation: $emotion.fbx" >&2
               exit 1
