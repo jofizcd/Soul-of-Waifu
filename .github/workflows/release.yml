@@ -26,7 +26,7 @@ jobs:
             platform: windows-x86_64
             installer_glob: 'src-tauri/target/release/bundle/nsis/*-setup.exe'
             updater_glob: 'src-tauri/target/release/bundle/nsis/*-setup.exe'
-          - os: ubuntu-22.04
+          - os: ubuntu-24.04
             bundles: deb,appimage
             config_flag: '--config src-tauri/tauri.linux.conf.json'
             platform: linux-x86_64

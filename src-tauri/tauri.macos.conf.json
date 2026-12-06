@@ -6,7 +6,6 @@
     },
     "resources": [
       "../app/utils/ai_clients/backend/cpu/*",
-      "../app/utils/ai_clients/backend/vulkan/*",
       "../app/utils/ai_clients/backend/version.json",
       "../app/utils/sherpa-onnx-osx-*-shared/*",
       "../assets/backgrounds/*",
