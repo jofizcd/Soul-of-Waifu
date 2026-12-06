@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import {
   copyFileSync,
+  closeSync,
   createWriteStream,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
   readdirSync,
   rmSync,
@@ -22,6 +24,10 @@ const VENDOR_ROOT = join(ROOT, 'app', 'utils');
 const CARGO_CFG = join(SRC_TAURI, '.cargo', 'config.toml');
 const SHERPA_VERSION = '1.13.8';
 const RELEASE_BASE = `https://github.com/k2-fsa/sherpa-onnx/releases/download/v${SHERPA_VERSION}`;
+const systemTar = process.platform === 'win32' && process.env.SystemRoot
+  ? join(process.env.SystemRoot, 'System32', 'tar.exe')
+  : null;
+const tarCommand = systemTar && existsSync(systemTar) ? systemTar : 'tar';
 
 
 function archiveStem(platform, arch) {
@@ -76,7 +82,7 @@ function findLibDir(start, platform) {
 
 function tarAvailable() {
   try {
-    execFileSync('tar', ['--version'], { stdio: 'ignore' });
+    execFileSync(tarCommand, ['--version'], { stdio: 'ignore' });
     return true;
   } catch {
     return false;
@@ -169,7 +175,12 @@ rmSync(stage, { recursive: true, force: true });
 mkdirSync(stage, { recursive: true });
 console.log('extracting …');
 try {
-  execFileSync('tar', ['-xjf', archive, '-C', stage], { stdio: 'inherit' });
+  const archiveFd = openSync(archive, 'r');
+  try {
+    execFileSync(tarCommand, ['-xjf', '-', '-C', stage], { stdio: [archiveFd, 'inherit', 'inherit'] });
+  } finally {
+    closeSync(archiveFd);
+  }
 } catch {
   console.error('extraction failed');
   process.exit(1);
