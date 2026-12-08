@@ -1,4 +1,10 @@
 export interface SettingsAppearanceTranslations {
+  interfaceZoom: {
+    label: string;
+    hint: string;
+    reset: string;
+    error: string;
+  };
   hero: {
     title: string;
     description: string;
@@ -90,6 +96,12 @@ export interface SettingsAppearanceTranslations {
   };
 };
 export const ruSettingsAppearance: SettingsAppearanceTranslations = {
+  interfaceZoom: {
+    label: 'Масштаб интерфейса',
+    hint: 'Масштаб главного окна. Ctrl или ⌘ с + и − меняют масштаб, с 0 возвращают 100%.',
+    reset: 'Вернуть 100%',
+    error: 'Не удалось изменить масштаб окна.',
+  },
   hero: {
     title: 'Внешний вид',
     description: 'Оформление окон, бабблов сообщений, палитры текста и акцентов',
@@ -181,6 +193,12 @@ export const ruSettingsAppearance: SettingsAppearanceTranslations = {
   }
 };
 export const enSettingsAppearance: SettingsAppearanceTranslations = {
+  interfaceZoom: {
+    label: 'Interface zoom',
+    hint: 'Zoom for the main window. Use Ctrl or ⌘ with + or − to adjust, or with 0 to reset to 100%.',
+    reset: 'Reset to 100%',
+    error: 'Could not change the window zoom.',
+  },
   hero: {
     title: 'Interface Appearance',
     description: 'Window frames, chat dialogue typography and interface coloring',

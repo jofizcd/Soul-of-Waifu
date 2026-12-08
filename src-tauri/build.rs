@@ -4,8 +4,10 @@
     #[cfg(target_os = "windows")]
     embed_common_controls_manifest();
     delayload_sherpa();
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
-        link_linux_runtime();
+    match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("linux") => link_linux_runtime(),
+        Ok("macos") => link_macos_runtime(),
+        _ => {}
     }
 }
 #[cfg(target_os = "windows")]
@@ -102,5 +104,16 @@ fn link_linux_runtime() {
         runtime_dir.display().to_string(),
     ] {
         println!("cargo:rustc-link-arg=-Wl,-rpath,{path}");
+    }
+}
+
+fn link_macos_runtime() {
+    let dir = std::path::PathBuf::from(
+        std::env::var_os("SHERPA_ONNX_LIB_DIR").expect("sherpa runtime directory"),
+    );
+    let name = dir.file_name().expect("sherpa runtime directory name").to_string_lossy();
+    println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path/../Resources/_up_/app/utils/{name}");
+    if std::env::var("PROFILE").as_deref() == Ok("debug") {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,{}", dir.display());
     }
 }

@@ -52,7 +52,7 @@ impl GatewayService {
         let client = Self::http_client(10)?;
         match client
             .get(url)
-            .header("User-Agent", "SoulOfWaifu/3.0.0")
+            .header("User-Agent", concat!("SoulOfWaifu/", env!("CARGO_PKG_VERSION")))
             .send()
             .await
         {
@@ -211,7 +211,7 @@ impl GatewayService {
         let net_result = async {
             let resp = client
                 .get(t)
-                .header("User-Agent", "SoulOfWaifu/3.0.0")
+                .header("User-Agent", concat!("SoulOfWaifu/", env!("CARGO_PKG_VERSION")))
                 .send()
                 .await
                 .map_err(|e| format!("Gateway download failed: {}. Check connection.", e))?;

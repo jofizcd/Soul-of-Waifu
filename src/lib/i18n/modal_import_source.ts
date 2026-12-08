@@ -23,13 +23,13 @@ export interface ModalImportSourceTranslations {
 }
 export const ruModalImportSource: ModalImportSourceTranslations = {
   title: 'Импорт карточки персонажа',
-  description: 'Из локального PNG/JSON файла — или сразу по ссылке (chub.ai, RisuAI Realm или прямой .png).',
+  description: 'Из локального PNG/JSON файла — или сразу по ссылке (chub.ai, RisuAI Realm, JannyAI, JanitorAI или прямой .png).',
   fromFile: 'Из файла',
   fromFileSub: 'PNG / JSON',
   fromUrl: 'По ссылке',
-  fromUrlSub: 'chub.ai / Risu / .png',
+  fromUrlSub: 'Chub / Realm / JannyAI / PNG',
   urlPlaceholder: 'https://chub.ai/characters/author/character  (или прямая ссылка на .png)',
-  invalidUrlError: 'Вставьте ссылку на страницу chub.ai, RisuAI Realm или прямую ссылку на .png',
+  invalidUrlError: 'Вставьте ссылку на страницу chub.ai, RisuAI Realm, JannyAI, JanitorAI или прямую ссылку на .png',
   downloadFailedError: 'Не удалось скачать карточку',
   allFolder: 'Все',
   importedCharacterDefault: 'Импортированный персонаж',
@@ -46,13 +46,13 @@ export const ruModalImportSource: ModalImportSourceTranslations = {
 };
 export const enModalImportSource: ModalImportSourceTranslations = {
   title: 'Import Character Card',
-  description: 'From a local PNG/JSON file — or straight from a link (chub.ai, RisuAI Realm or direct .png).',
+  description: 'From a local PNG/JSON file — or straight from a link (chub.ai, RisuAI Realm, JannyAI, JanitorAI or direct .png).',
   fromFile: 'From file',
   fromFileSub: 'PNG / JSON',
   fromUrl: 'From URL',
-  fromUrlSub: 'chub.ai / Risu / .png',
+  fromUrlSub: 'Chub / Realm / JannyAI / PNG',
   urlPlaceholder: 'https://chub.ai/characters/author/character  (or direct .png link)',
-  invalidUrlError: 'Paste a chub.ai page, RisuAI Realm link or direct .png link',
+  invalidUrlError: 'Paste a Chub AI, RisuAI Realm, JannyAI, JanitorAI or direct .png link',
   downloadFailedError: 'Download failed',
   allFolder: 'All',
   importedCharacterDefault: 'Imported Character',

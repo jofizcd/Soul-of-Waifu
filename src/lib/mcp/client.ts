@@ -7,7 +7,7 @@ export interface McpConnectResult {
   tools: McpTool[];
 }
 export const MCP_PROTOCOL_VERSION = '2024-11-05';
-export const MCP_CLIENT_INFO = { name: 'soul-of-waifu', version: '3.0.0' } as const;
+export const MCP_CLIENT_INFO = { name: 'soul-of-waifu', version: '3.0.1' } as const;
 const META_VERSION = 'io.modelcontextprotocol/protocolVersion';
 const META_CLIENT_INFO = 'io.modelcontextprotocol/clientInfo';
 const META_CLIENT_CAPS = 'io.modelcontextprotocol/clientCapabilities';

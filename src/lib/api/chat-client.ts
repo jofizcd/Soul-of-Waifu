@@ -262,19 +262,6 @@ function normBase(url: string, fallback: string): string {
   const raw = (url || '').trim() || fallback;
   return raw.replace(/\/+$/, '');
 }
-function isLocalEndpointUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-    if (host === 'localhost' || host === '0.0.0.0' || host === '::1') return true;
-    if (/^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host)) return true;
-    const m = /^172\.(\d+)\./.exec(host);
-    if (m && Number(m[1]) >= 16 && Number(m[1]) <= 31) return true;
-    return host.endsWith('.local');
-  } catch {
-    return false;
-  }
-}
 function parseStopStrings(raw: string | undefined): string[] | undefined {
   if (!raw) return undefined;
   const unescape = (s: string): string =>
@@ -371,11 +358,13 @@ export function resolveActiveProvider(s: ProviderSettingsSnapshot): ResolvedProv
   }
 
   if (method === 'Open AI') {
-    const key = pickKey(s.apiKeys, ['Open AI', 'openai', 'OPEN_AI_API_TOKEN']);
+    const key = pickKey(s.apiKeys, ['Open AI', 'openai', 'OPEN_AI_API_TOKEN']).trim();
     let ep = normBase(s.baseUrls?.['Open AI'] || '', 'https://api.openai.com/v1');
     if (!/\/v1$/.test(ep) && !/\/chat\/completions$/.test(ep)) ep = `${ep}/v1`;
-    const localEndpoint = isLocalEndpointUrl(ep);
-    if (!key && !localEndpoint) throw new Error('NEEDS_KEY:Open AI');
+    const { hostname } = new URL(ep);
+    if (!key && hostname.toLowerCase().replace(/\.$/, '') === 'api.openai.com') {
+      throw new Error('NEEDS_KEY:Open AI');
+    }
     const model = pickModel(s.models, 'openai', 'gpt-6-luna');
     const extra: Record<string, unknown> = { ...base };
     if (/^(o\d|gpt-[56])/i.test(model)) {

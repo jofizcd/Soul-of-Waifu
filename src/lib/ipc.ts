@@ -478,31 +478,6 @@ export async function downloadChubCard(fullPath: string): Promise<Uint8Array> {
   return new Uint8Array(bytes);
 }
 
-export async function searchChubLorebooks(
-  query: string,
-  page: number = 1,
-  nsfw: boolean = false,
-  sort?: string,
-  topics?: string,
-): Promise<ChubSearchResult> {
-  if (!isTauri()) {
-    return { nodes: [], has_more: false, total_count: 0 };
-  }
-  return await invoke<ChubSearchResult>('search_chub_lorebooks', {
-    query,
-    page,
-    nsfw,
-    sort: sort || null,
-    topics: topics || null,
-  });
-}
-
-export async function downloadChubLorebook(identifier: string): Promise<Uint8Array> {
-  if (!isTauri()) throw new Error('Lorebook download requires desktop Tauri environment');
-  const bytes = await invoke<number[]>('download_chub_lorebook', { identifier });
-  return new Uint8Array(bytes);
-}
-
 export interface BotbooruSearchResult {
   total: number;
   posts: any[];
@@ -631,6 +606,31 @@ export async function downloadGatewayBytes(url: string): Promise<Uint8Array> {
   if (!isTauri()) throw new Error('Gateway download requires desktop Tauri environment');
   const bytes = await invoke<number[]>('download_gateway_bytes', { url });
   return new Uint8Array(bytes);
+}
+export interface CharaVaultCard {
+  folder: string;
+  file: string;
+  name: string;
+  creator?: string;
+  description_preview?: string;
+  tags?: string[];
+  nsfw?: boolean;
+}
+
+export interface CharaVaultLorebook {
+  id: number;
+  name: string;
+  creator?: string;
+  description?: string;
+  topics?: string[];
+  entry_count?: number;
+  nsfw?: boolean | number;
+}
+
+export async function searchCharaVault(lorebooks: boolean, query: string, offset: number) {
+  return invoke<{ total: number; results?: CharaVaultCard[]; lorebooks?: CharaVaultLorebook[] }>(
+    'search_charavault', { lorebooks, query, offset },
+  );
 }
 
 

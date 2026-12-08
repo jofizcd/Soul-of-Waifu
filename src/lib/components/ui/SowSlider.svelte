@@ -19,6 +19,7 @@
     class: className = '',
     id = '',
     onChange,
+    onCommit,
     onchange,
     oninput
   }: {
@@ -38,6 +39,7 @@
     class?: string;
     id?: string;
     onChange?: (val: number) => void;
+    onCommit?: (val: number) => void;
     onchange?: (val: number) => void;
     oninput?: (val: number) => void;
   } = $props();
@@ -84,6 +86,7 @@
     }
     value = val;
     notifyChange(val);
+    onCommit?.(val);
   }
   function handleNumberInput(e: Event) {
     const raw = (e.target as HTMLInputElement).value;
@@ -133,6 +136,7 @@
       {step}
       {disabled}
       {value}
+      aria-valuetext={formatDisplay ? displayText : undefined}
       oninput={handleSliderInput}
       onchange={handleSliderChange}
       style="background: linear-gradient(to right, {gradientColors} {percent}%, rgba(255, 255, 255, 0.1) {percent}%, rgba(255, 255, 255, 0.1) 100%);"
@@ -158,6 +162,7 @@
             value = clamped;
             if (oninput) oninput(clamped);
             notifyChange(clamped);
+            onCommit?.(clamped);
           }
         }}
         class="h-9"

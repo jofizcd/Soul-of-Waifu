@@ -14,7 +14,8 @@
   import WizardOverlay from './lib/components/wizard/WizardOverlay.svelte';
   import { wizardStore } from './lib/stores/wizard.svelte';
   import { updater } from './lib/stores/updater.svelte';
-  import { getConsentStatus } from './lib/ipc';
+  import { getConsentStatus, isTauri } from './lib/ipc';
+  import { interfaceZoom } from './lib/stores/interface-zoom.svelte';
   import SowInputDialog from './lib/components/common/SowInputDialog.svelte';
   import SowSelectDialog from './lib/components/common/SowSelectDialog.svelte';
   import { isMainWindow, isOverlayWindow } from './lib/window-role';
@@ -90,6 +91,12 @@
     } catch {}
   }
   onMount(() => {
+    const zoomEnabled = isMainWindow() && isTauri();
+    const onZoomShortcut = (event: KeyboardEvent) => interfaceZoom.handleShortcut(event);
+    if (zoomEnabled) {
+      void interfaceZoom.apply();
+      window.addEventListener('keydown', onZoomShortcut, true);
+    }
     if (!isTransparentOverlay) {
       theme.applyTheme();
     }
@@ -134,6 +141,7 @@ const blockContextMenu = (e: MouseEvent) => {
     };
     window.addEventListener('hashchange', updateHash);
     return () => {
+      if (zoomEnabled) window.removeEventListener('keydown', onZoomShortcut, true);
       window.removeEventListener('hashchange', updateHash);
       window.removeEventListener('contextmenu', blockContextMenu, true);
     };

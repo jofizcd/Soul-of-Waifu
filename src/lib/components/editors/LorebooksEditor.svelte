@@ -475,7 +475,7 @@
     syncCurrentEntryToMemory();
     const data = {
       name: bookName,
-      description: 'Exported from Soul of Waifu v3.0.0',
+      description: 'Exported from Soul of Waifu v3.0.1',
       scan_depth: bookDepth,
       recursive_scanning: bookRecursive,
       recursion_depth: bookRecursionDepth,

@@ -1,6 +1,7 @@
 <script lang="ts">
   import SowModal from '../common/SowModal.svelte';
   import { dialogStore } from '../../stores/dialog.svelte';
+  import { sow_toast } from '../../stores/toast.svelte';
   import { i18n } from '../../i18n/translations.svelte';
   import { ruModalImportSource, enModalImportSource } from '../../i18n/modal_import_source';
   import { isAllFolder, normalizeFolderName } from '../../i18n/chat-folders';
@@ -62,16 +63,16 @@
     }
     urlError = '';
     const url = urlText.trim();
+    const folder = targetFolder;
     dialogStore.openModal('provider_picker', {
-      pendingImport: (provider: string) => importFromUrl(url, provider),
+      pendingImport: (provider: string) => importFromUrl(url, provider, folder),
     });
   }
-  async function importFromUrl(url: string, provider: string) {
+  async function importFromUrl(url: string, provider: string, folder: string) {
     busy = true;
     try {
       const { charactersStore } = await import('../../stores/characters.svelte');
       const { chatStore } = await import('../../stores/chat.svelte');
-      const { sow_toast } = await import('../../stores/toast.svelte');
       const { importCardFromUrl, isTauri } = await import('../../ipc');
       if (!isTauri()) {
         sow_toast(
@@ -95,7 +96,7 @@
         '';
       const finalName = await charactersStore.importParsedCard(parsedPkg, avatar, charName);
       chatStore.characters = charactersStore.characters;
-      const target = normalizeFolderName(targetFolder);
+      const target = normalizeFolderName(folder);
       if (!isAllFolder(target)) {
         const item = charactersStore.characters.find((c) => c.id === finalName || c.name === finalName);
         chatStore.setCharacterFolder(item?.id || finalName, target);
@@ -111,6 +112,7 @@
       source = 'file';
     } catch (err) {
       urlError = String(err ?? t.downloadFailedError);
+      sow_toast(urlError, t.toasts.importTitle, 'error');
     } finally {
       busy = false;
     }

@@ -1,10 +1,9 @@
-export type CardUrlKind = 'direct-png' | 'risu' | 'chub' | 'chub-fallback' | 'botbooru';
+export type CardUrlKind = 'direct-png' | 'risu' | 'janny' | 'chub' | 'chub-fallback' | 'botbooru';
 export interface ParsedCardUrl {
   kind: CardUrlKind;
   downloadUrl: string;
   fullPath?: string;
 }
-const PNG_SIG = 'https://realm.risuai.net/api/v1/download/png-v2';
 function ensureScheme(raw: string): string {
   const t = (raw || '').trim();
   if (!t) return t;
@@ -52,16 +51,17 @@ export function parseCardUrl(input: string): ParsedCardUrl | null {
     }
   }
 
-  if (host.includes('risuai') || host.includes('realm.risuai')) {
-    const idx = parts.findIndex((p) => p.toLowerCase() === 'character');
-    if (idx >= 0 && parts[idx + 1]) {
-      const cardId = parts[idx + 1].split('?')[0];
-      return {
-        kind: 'risu',
-        downloadUrl: `${PNG_SIG}/${encodeURIComponent(cardId)}?access_token=guest&non_commercial=true`,
-      };
-    }
-    return null;
+  if (host === 'realm.risuai.net') {
+    const id = parts[0] === 'character' && parts.length === 2 ? parts[1] : '';
+    return /^(?:[a-f0-9]{64}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(id)
+      ? { kind: 'risu', downloadUrl: `https://realm.risuai.net/api/v1/download/png-v3/${id}` }
+      : null;
+  }
+
+  if (['jannyai.com', 'www.jannyai.com', 'janitorai.com', 'www.janitorai.com'].includes(host)) {
+    const character = /^(?:character|characters)$/i.test(parts[0] ?? '') ? parts[1] : '';
+    const id = character?.match(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?=$|[_-])/i)?.[0];
+    return id ? { kind: 'janny', downloadUrl: normalized } : null;
   }
 
   if (host.includes('chub')) {

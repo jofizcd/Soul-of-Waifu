@@ -143,6 +143,25 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: pnpm tauri build --bundles ${{ matrix.bundles }} ${{ matrix.config_flag }}
 
+      - name: Verify macOS Sherpa runtime
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apps=(src-tauri/target/release/bundle/macos/*.app)
+          test "${#apps[@]}" -eq 1
+          app="${apps[0]}"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          if [[ "$RUNNER_ARCH" == ARM64 ]]; then
+            runtime=sherpa-onnx-osx-arm64-shared
+          else
+            runtime=sherpa-onnx-osx-x64-shared
+          fi
+          resource="_up_/app/utils/$runtime"
+          test -s "$app/Contents/Resources/$resource/libsherpa-onnx-c-api.dylib"
+          otool -l "$app/Contents/MacOS/$executable" \
+            | grep -F "path @executable_path/../Resources/$resource (offset "
+
       - name: Upload manual build artifacts
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4

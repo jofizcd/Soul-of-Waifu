@@ -1,7 +1,7 @@
 {
   "name": "soul-of-waifu",
   "private": true,
-  "version": "3.0.0",
+  "version": "3.0.1",
   "license": "SEE LICENSE IN docs/EULA.txt",
   "type": "module",
   "scripts": {

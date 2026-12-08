@@ -80,36 +80,6 @@ pub async fn download_chub_card(full_path: String) -> Result<Vec<u8>, String> {
     res
 }
 #[tauri::command]
-pub async fn search_chub_lorebooks(
-    query: String,
-    page: u32,
-    nsfw: bool,
-    sort: Option<String>,
-    topics: Option<String>,
-) -> Result<ChubSearchResult, String> {
-    AppLogger::info("cards", &format!("Chub lorebook search started ({} chars, page {}).", query.chars().count(), page));
-    let res = CardsService::search_chub_lorebooks(
-        &query,
-        page,
-        nsfw,
-        &sort.unwrap_or_default(),
-        &topics.unwrap_or_default(),
-    )
-    .await;
-    AppLogger::op_err("cards", &res.as_ref().map(|_| ()));
-    res
-}
-#[tauri::command]
-pub async fn download_chub_lorebook(identifier: String) -> Result<Vec<u8>, String> {
-    let res = CardsService::download_chub_lorebook(&identifier).await;
-    AppLogger::op_end(
-        "cards",
-        &res.as_ref().map(|b| b.len()),
-        |n| format!("Chub lorebook downloaded ({} bytes).", n),
-    );
-    res
-}
-#[tauri::command]
 pub async fn search_botbooru_lorebooks(
     query: String,
     page: u32,
