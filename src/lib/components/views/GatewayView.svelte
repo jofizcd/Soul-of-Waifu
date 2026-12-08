@@ -11,8 +11,6 @@
   import {
     searchChubCards,
     downloadChubCard,
-    searchChubLorebooks,
-    downloadChubLorebook,
     searchBotbooruCards,
     downloadBotbooruCard,
     searchBotbooruLorebooks,
@@ -29,6 +27,7 @@
   import { i18n } from '../../i18n/translations.svelte';
   import SowSelect from '../ui/SowSelect.svelte';
   import EditorNavItem from '../ui/EditorNavItem.svelte';
+  import CharaVaultCatalog from './CharaVaultCatalog.svelte';
   import type {
     SoulRegistryEntry,
     SharedLorebookEntry,
@@ -45,10 +44,13 @@
     RefreshCw,
     Compass,
   } from 'lucide-svelte';
-  type GatewayTab = 'soul' | 'chub' | 'chubLore' | 'botbooru' | 'botbooruLore' | 'lore' | 'scenes';
+  type GatewayTab = 'soul' | 'chub' | 'botbooru' | 'botbooruLore' | 'charavault' | 'charavaultLore' | 'lore' | 'scenes';
   let activeTab = $state<GatewayTab>('soul');
+  const isCharaVault = $derived(activeTab === 'charavault' || activeTab === 'charavaultLore');
+  let charaVaultQuery = $state('');
   const soulIconSrc = $derived(resolveAvatarUrl('app/gui/icons/logotype.png') || '/icons/logotype.png');
   const botbooruIconSrc = $derived(resolveAvatarUrl('app/gui/icons/botbooru_icon.png'));
+  const charavaultIconSrc = $derived(resolveAvatarUrl('app/gui/icons/charavault_icon.png'));
   const chubaiIconSrc = $derived(resolveAvatarUrl('app/gui/icons/chubai_icon.png'));
   let searchQuery = $state('');
   let nsfwEnabled = $state(
@@ -118,8 +120,6 @@
     'favorites',
     'random',
   ];
-  let selectedChubLoreTag = $state('');
-  let selectedChubLoreSort = $state('popular');
   let selectedBotbooruLoreSort = $state('popular');
   const botbooruLoreSortOptions = ['popular', 'new', 'views', 'favorites'];
   let soulEntries = $state<SoulRegistryEntry[]>([]);
@@ -303,13 +303,13 @@
   }
   function switchTab(tab: GatewayTab) {
     activeTab = tab;
+    if (tab === 'charavault' || tab === 'charavaultLore') charaVaultQuery = searchQuery.trim();
     soulVisible = PAGE_SIZE;
     loreVisible = PAGE_SIZE;
     sceneVisible = PAGE_SIZE;
     if (contentScroll) contentScroll.scrollTop = 0;
     if (tab === 'soul' && soulEntries.length === 0 && !soulLoading && !soulError) void loadSoul();
     if (tab === 'chub' && !chubSearched && !isChubLoading) void performChubSearch();
-    if (tab === 'chubLore' && !chubLoreSearched && !isChubLoreLoading) void performChubLoreSearch();
     if (tab === 'botbooru' && !botbooruSearched && !isBotbooruLoading) void performBotbooruSearch();
     if (tab === 'botbooruLore' && !botbooruLoreSearched && !isBotbooruLoreLoading) void performBotbooruLoreSearch();
     if (tab === 'lore' && loreEntries.length === 0 && !loreLoading && !loreError) void loadLore();
@@ -366,8 +366,6 @@
       if (el.scrollTop + el.clientHeight < el.scrollHeight - SCROLL_THRESHOLD) return;
       if (activeTab === 'chub') {
         if (!isChubLoading && !isChubLoadingMore && chubHasMore) void loadMoreChub();
-      } else if (activeTab === 'chubLore') {
-        if (!isChubLoreLoading && !isChubLoreLoadingMore && chubLoreHasMore) void loadMoreChubLore();
       } else if (activeTab === 'botbooru') {
         if (!isBotbooruLoading && !isBotbooruLoadingMore && botbooruHasMore) void loadMoreBotbooru();
       } else if (activeTab === 'botbooruLore') {
@@ -454,19 +452,19 @@
       bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71
     );
   }
-  function downloadSoulCard(entry: SoulRegistryEntry) {
+  function downloadSoulCard(entry: SoulRegistryEntry, source = 'Soul Gateway') {
     const key = entry.download_url;
     if (busyDownloads[key]) return;
     dialogStore.openModal('provider_picker', {
       charId: entry.name,
       charName: entry.name,
-      pendingImport: (provider: string) => runSoulCardDownload(entry, provider),
+      pendingImport: (provider: string) => runSoulCardDownload(entry, provider, source),
     });
   }
-  async function runSoulCardDownload(entry: SoulRegistryEntry, provider: string) {
+  async function runSoulCardDownload(entry: SoulRegistryEntry, provider: string, source: string) {
     const key = entry.download_url;
     busyDownloads[key] = true;
-    sow_toast(i18n.t.gateway.soulToastLoading.replace('{name}', entry.name), 'Soul Gateway', 'info');
+    sow_toast(i18n.t.gateway.soulToastLoading.replace('{name}', entry.name), source, 'info');
     try {
       const bytes = await downloadGatewayBytes(entry.download_url);
       if (!isPng(bytes)) throw new Error('IMPORT_URL_NOT_CARD');
@@ -475,10 +473,10 @@
       const finalName = await charactersStore.importParsedCard(parsed, bytesToDataUrl(bytes), charName);
       chatStore.characters = charactersStore.characters;
       await applyProvider(finalName, provider);
-      sow_toast(i18n.t.gateway.soulToastDone.replace('{name}', finalName), 'Soul Gateway', 'success');
+      sow_toast(i18n.t.gateway.soulToastDone.replace('{name}', finalName), source, 'success');
     } catch (err) {
       console.error('Soul Gateway download error:', err);
-      sow_toast(`${i18n.t.gateway.soulToastFail}: ${err}`, 'Soul Gateway', 'error');
+      sow_toast(`${i18n.t.gateway.soulToastFail}: ${err}`, source, 'error');
     } finally {
       busyDownloads[key] = false;
     }
@@ -490,20 +488,23 @@
     return `${base}_${i}`;
   }
   async function downloadLorebookEntry(entry: SharedLorebookEntry) {
+    const source = entry.download_url.startsWith('https://charavault.net/') ? 'CharaVault' : 'SoW Lorebooks';
     const key = entry.download_url;
     if (busyDownloads[key]) return;
     busyDownloads[key] = true;
-    sow_toast(i18n.t.gateway.loreToastLoading.replace('{name}', entry.name), 'SoW Lorebooks', 'info');
+    sow_toast(i18n.t.gateway.loreToastLoading.replace('{name}', entry.name), source, 'info');
     try {
       const bytes = await downloadGatewayBytes(entry.download_url);
-      const loreData = JSON.parse(new TextDecoder().decode(bytes));
+      const payload = JSON.parse(new TextDecoder().decode(bytes));
+      const loreData = source === 'CharaVault' ? normalizeExternalLorebookData(payload) : payload;
+      if (source === 'CharaVault' && !Array.isArray(loreData?.entries)) throw new Error('Invalid CharaVault lorebook');
       const existing = settingsStore.userData?.lorebooks || {};
       const name = dedupName(entry.name, (n) => n in existing);
       settingsStore.saveLorebook(name, { name, ...loreData });
-      sow_toast(i18n.t.gateway.loreToastDone.replace('{name}', name), 'SoW Lorebooks', 'success');
+      sow_toast(i18n.t.gateway.loreToastDone.replace('{name}', name), source, 'success');
     } catch (err) {
       console.error('Lorebook download error:', err);
-      sow_toast(`${i18n.t.gateway.loreToastFail}: ${err}`, 'SoW Lorebooks', 'error');
+      sow_toast(`${i18n.t.gateway.loreToastFail}: ${err}`, source, 'error');
     } finally {
       busyDownloads[key] = false;
     }
@@ -548,10 +549,8 @@
       firstMessage: 'Hello!',
     };
   }
-  type ExternalLoreSource = 'chub' | 'botbooru';
   interface LoreDetailEntry extends SharedLorebookEntry {
-    source?: ExternalLoreSource;
-    external_id?: string | number;
+    source?: 'botbooru';
     external_number?: number;
   }
   interface LoreDetail { entry: LoreDetailEntry; data: any; }
@@ -584,7 +583,6 @@
       localStorage.setItem('sow_hub_nsfw', String(nsfwEnabled));
     }
     if (activeTab === 'chub') void performChubSearch();
-    if (activeTab === 'chubLore') void performChubLoreSearch();
   }
   async function performChubSearch() {
     if (!isTauri()) {
@@ -815,14 +813,6 @@
       busyDownloads[key] = false;
     }
   }
-  let liveChubLorebooks = $state<any[]>([]);
-  let isChubLoreLoading = $state(false);
-  let isChubLoreLoadingMore = $state(false);
-  let chubLoreSearched = $state(false);
-  let chubLoreError = $state('');
-  let chubLoreTotal = $state(0);
-  let chubLorePage = $state(1);
-  let chubLoreHasMore = $state(false);
   let liveBotbooruLorebooks = $state<any[]>([]);
   let isBotbooruLoreLoading = $state(false);
   let isBotbooruLoreLoadingMore = $state(false);
@@ -837,45 +827,8 @@
     if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
     return String(n);
   }
-  function chubLoreCreator(fullPath: string): string {
-    const parts = (fullPath || '').split('/').filter(Boolean);
-    if (parts.length >= 2 && parts[0].toLowerCase() === 'lorebooks') return parts[1];
-    return parts[0] || 'Chub AI';
-  }
-  function catalogDescription(raw: string, fallback: string): string {
-    const text = (raw || '').trim();
-    if (!text) return fallback;
-    if (text.toLowerCase() === "creator's notes go here.") return fallback;
-    return text;
-  }
-  function chubLoreKey(book: any): string {
-    return `chubLore:${book.chub_id ?? book.external_id ?? book.id ?? book.full_path ?? book.name}`;
-  }
   function botbooruLoreKey(book: any): string {
     return `botbooruLore:${book.botbooru_number ?? book.external_number ?? book.id ?? book.name}`;
-  }
-  function mapChubLorebookNode(n: any) {
-    const fullPath = n.full_path || '';
-    const topics = Array.isArray(n.topics)
-      ? n.topics
-          .filter((t: any) => typeof t === 'string' && t.trim())
-          .map((t: string) => t.trim())
-      : [];
-    return {
-      id: String(n.id ?? fullPath),
-      chub_id: n.id ?? fullPath,
-      full_path: fullPath,
-      name: n.name || i18n.t.gateway.loreUntitled,
-      creator: chubLoreCreator(fullPath),
-      stars: n.star_count > 0 ? compactNumber(n.star_count) : '',
-      downloads: n.download_count > 0 ? compactNumber(n.download_count) : '',
-      likes: n.n_favorites || 0,
-      tokens: n.n_tokens || 0,
-      description:
-        catalogDescription(n.description || n.tagline || '', i18n.t.gateway.chubLoreTaglineDefault),
-      tags: topics.slice(0, 6),
-      kind: 'chubLore',
-    };
   }
   function mapBotbooruLorebookItem(p: any) {
     const keys = Array.isArray(p.top_keys)
@@ -900,68 +853,6 @@
       rating: p.content_rating || '',
       kind: 'botbooruLore',
     };
-  }
-  async function performChubLoreSearch() {
-    if (!isTauri()) {
-      chubLoreError = i18n.t.gateway.chubLoreDesktopOnly;
-      chubLoreSearched = true;
-      sow_toast(chubLoreError, 'Chub AI Lorebooks', 'info');
-      return;
-    }
-    isChubLoreLoading = true;
-    chubLoreSearched = true;
-    chubLoreError = '';
-    try {
-      const res = await searchChubLorebooks(
-        searchQuery.trim(),
-        1,
-        nsfwEnabled,
-        chubSortApi(selectedChubLoreSort),
-        selectedChubLoreTag.trim(),
-      );
-      chubLorePage = 1;
-      chubLoreTotal = res?.total_count || 0;
-      chubLoreHasMore = !!res?.has_more;
-      liveChubLorebooks = (res?.nodes || []).map(mapChubLorebookNode);
-      if (liveChubLorebooks.length === 0) {
-        chubLoreError = i18n.t.gateway.chubLoreNoneFound;
-      }
-    } catch (err) {
-      console.error('Chub lorebook search error:', err);
-      chubLoreError = `${i18n.t.gateway.chubLoreSearchFail}: ${err}. ${i18n.t.gateway.chubLoreNetHint}`;
-      liveChubLorebooks = [];
-      chubLoreHasMore = false;
-      sow_toast(chubLoreError, 'Chub AI Lorebooks', 'error');
-    } finally {
-      isChubLoreLoading = false;
-    }
-  }
-  async function loadMoreChubLore() {
-    if (isChubLoreLoading || isChubLoreLoadingMore || !chubLoreHasMore) return;
-    isChubLoreLoadingMore = true;
-    try {
-      const res = await searchChubLorebooks(
-        searchQuery.trim(),
-        chubLorePage + 1,
-        nsfwEnabled,
-        chubSortApi(selectedChubLoreSort),
-        selectedChubLoreTag.trim(),
-      );
-      const more = (res?.nodes || []).map(mapChubLorebookNode);
-      const known = new Set(liveChubLorebooks.map((b) => b.full_path || b.id));
-      liveChubLorebooks = [
-        ...liveChubLorebooks,
-        ...more.filter((b) => !known.has(b.full_path || b.id)),
-      ];
-      chubLorePage += 1;
-      chubLoreTotal = res?.total_count || chubLoreTotal;
-      chubLoreHasMore = !!res?.has_more;
-    } catch (err) {
-      console.error('Chub lorebook load-more error:', err);
-      sow_toast(`${i18n.t.gateway.chubLoreMoreFail}: ${err}`, 'Chub AI Lorebooks', 'error');
-    } finally {
-      isChubLoreLoadingMore = false;
-    }
   }
   async function performBotbooruLoreSearch() {
     if (!isTauri()) {
@@ -1023,47 +914,6 @@
       isBotbooruLoreLoadingMore = false;
     }
   }
-  async function downloadChubLorebookEntry(book: any) {
-    const key = chubLoreKey(book);
-    if (busyDownloads[key]) return;
-    const identifier = String(
-      book.chub_id ?? book.external_id ?? book.id ?? book.full_path ?? '',
-    ).trim();
-    if (!identifier) {
-      sow_toast(i18n.t.gateway.chubLoreToastFail, 'Chub AI Lorebooks', 'error');
-      return;
-    }
-    busyDownloads[key] = true;
-    sow_toast(
-      i18n.t.gateway.chubLoreToastLoading.replace('{name}', book.name),
-      'Chub AI Lorebooks',
-      'info',
-    );
-    try {
-      const bytes = await downloadChubLorebook(identifier);
-      const loreData = normalizeExternalLorebookData(JSON.parse(new TextDecoder().decode(bytes)));
-      const existing = settingsStore.userData?.lorebooks || {};
-      const name = dedupName(
-        externalLorebookName(book, loreData),
-        (n) => n in existing,
-      );
-      settingsStore.saveLorebook(name, { ...loreData, name });
-      sow_toast(
-        i18n.t.gateway.chubLoreToastDone.replace('{name}', name),
-        'Chub AI Lorebooks',
-        'success',
-      );
-    } catch (err) {
-      console.error('Chub lorebook download error:', err);
-      sow_toast(
-        `${i18n.t.gateway.chubLoreToastFail}: ${err}`,
-        'Chub AI Lorebooks',
-        'error',
-      );
-    } finally {
-      busyDownloads[key] = false;
-    }
-  }
   async function downloadBotbooruLorebookEntry(book: any) {
     const key = botbooruLoreKey(book);
     if (busyDownloads[key]) return;
@@ -1103,39 +953,31 @@
       busyDownloads[key] = false;
     }
   }
-  async function openExternalLoreDetail(book: any, source: ExternalLoreSource) {
-    const key = source === 'chub' ? chubLoreKey(book) : botbooruLoreKey(book);
+  async function openBotbooruLoreDetail(book: any) {
+    const key = botbooruLoreKey(book);
     if (detailLoading) return;
     detailLoading = key;
     try {
-      const bytes =
-        source === 'chub'
-          ? await downloadChubLorebook(
-              String(book.chub_id ?? book.id ?? book.full_path ?? ''),
-            )
-          : await downloadBotbooruLorebook(
-              book.botbooru_number ?? book.id,
-            );
+      const bytes = await downloadBotbooruLorebook(book.botbooru_number ?? book.id);
       const data = normalizeExternalLorebookData(JSON.parse(new TextDecoder().decode(bytes)));
       const rows = loreEntriesOf(data);
       loreDetail = {
         entry: {
           name: externalLorebookName(book, data),
-          author: book.creator || (source === 'chub' ? 'Chub AI' : 'Botbooru'),
+          author: book.creator || 'Botbooru',
           description: data.description || book.description || '',
           entry_count: rows.length,
           download_url: key,
-          source,
-          external_id: book.chub_id ?? book.id,
+          source: 'botbooru',
           external_number: book.botbooru_number,
         },
         data,
       };
     } catch (err) {
-      console.error(`${source} lorebook preview error:`, err);
+      console.error('Botbooru lorebook preview error:', err);
       sow_toast(
-        `${source === 'chub' ? i18n.t.gateway.chubLoreOpenFail : i18n.t.gateway.botbooruLoreOpenFail}: ${err}`,
-        source === 'chub' ? 'Chub AI Lorebooks' : 'Botbooru Lorebooks',
+        `${i18n.t.gateway.botbooruLoreOpenFail}: ${err}`,
+        'Botbooru Lorebooks',
         'error',
       );
     } finally {
@@ -1184,35 +1026,6 @@
           <ShieldAlert class="w-3.5 h-3.5 shrink-0" />
           <span class="whitespace-nowrap">NSFW {nsfwEnabled ? i18n.t.gateway.nsfwOn : i18n.t.gateway.nsfwOff}</span>
         </button>
-      {:else if activeTab === 'chubLore'}
-        <div class="w-36">
-          <SowSelect
-            bind:value={selectedChubLoreTag}
-            options={tagsList.map((tag) => ({ value: tag, label: tag === '' ? i18n.t.gateway.tagAll : tag }))}
-            onchange={(newTag) => {
-              selectedChubLoreTag = newTag;
-              void performChubLoreSearch();
-            }}
-          />
-        </div>
-        <div class="w-40">
-          <SowSelect
-            bind:value={selectedChubLoreSort}
-            options={sortOptions.map((sort) => ({ value: sort, label: chubSortLabel(sort) }))}
-            onchange={(newSort) => {
-              selectedChubLoreSort = newSort;
-              void performChubLoreSearch();
-            }}
-          />
-        </div>
-        <button
-          onclick={toggleNsfw}
-          class="h-9 px-3 rounded-xl border text-xs font-bold transition-colors duration-150 cursor-pointer flex items-center gap-1.5 shrink-0
-                 {nsfwEnabled ? 'bg-rose-500/20 text-rose-400 border-rose-500/40' : 'bg-white/5 text-white/50 border-[var(--glass-border)]'}"
-        >
-          <ShieldAlert class="w-3.5 h-3.5 shrink-0" />
-          <span class="whitespace-nowrap">NSFW {nsfwEnabled ? i18n.t.gateway.nsfwOn : i18n.t.gateway.nsfwOff}</span>
-        </button>
       {:else if activeTab === 'botbooru'}
         <div class="w-36">
           <SowSelect
@@ -1250,14 +1063,15 @@
         bind:value={searchQuery}
         onsubmit={() => {
           if (activeTab === 'chub') void performChubSearch();
-          if (activeTab === 'chubLore') void performChubLoreSearch();
           if (activeTab === 'botbooru') void performBotbooruSearch();
           if (activeTab === 'botbooruLore') void performBotbooruLoreSearch();
+          if (isCharaVault) charaVaultQuery = searchQuery.trim();
         }}
-        placeholder={activeTab === 'chub'
+        onclear={() => { if (isCharaVault) charaVaultQuery = ''; }}
+        placeholder={isCharaVault
+          ? i18n.t.gateway.charaVaultSearchPh
+          : activeTab === 'chub'
           ? i18n.t.gateway.chubSearchPh
-          : activeTab === 'chubLore'
-            ? i18n.t.gateway.chubLoreSearchPh
             : activeTab === 'botbooru'
               ? i18n.t.gateway.botbooruSearchPh
               : activeTab === 'botbooruLore'
@@ -1270,11 +1084,12 @@
   <div class="flex-1 flex min-h-0 overflow-hidden">
     <aside class="w-60 p-3 border-r border-[var(--glass-border)] bg-black/20 flex flex-col gap-1 shrink-0 overflow-y-auto no-scrollbar scrollbar-none">
       <EditorNavItem title="Soul Gateway" subtitle={i18n.t.gateway.railSoul} imageSrc={soulIconSrc} active={activeTab === 'soul'} onclick={() => switchTab('soul')} />
+      <EditorNavItem title="SoW Lorebooks" subtitle={i18n.t.gateway.railLore} icon={BookOpen} iconClass="text-purple-400" active={activeTab === 'lore'} onclick={() => switchTab('lore')} />
       <EditorNavItem title="Chub AI" subtitle={i18n.t.gateway.railChub} imageSrc={chubaiIconSrc} icon={Globe} iconClass="text-sky-400" active={activeTab === 'chub'} onclick={() => switchTab('chub')} />
-      <EditorNavItem title="Chub AI Lorebooks" subtitle={i18n.t.gateway.railChubLore} icon={BookOpen} iconClass="text-[var(--accent-bright)]" active={activeTab === 'chubLore'} onclick={() => switchTab('chubLore')} />
       <EditorNavItem title="Botbooru" subtitle={i18n.t.gateway.railBotbooru} imageSrc={botbooruIconSrc} icon={Compass} iconClass="text-emerald-400" active={activeTab === 'botbooru'} onclick={() => switchTab('botbooru')} />
       <EditorNavItem title="Botbooru Lorebooks" subtitle={i18n.t.gateway.railBotbooruLore} icon={BookOpen} iconClass="text-[var(--accent-bright)]" active={activeTab === 'botbooruLore'} onclick={() => switchTab('botbooruLore')} />
-      <EditorNavItem title="SoW Lorebooks" subtitle={i18n.t.gateway.railLore} icon={BookOpen} iconClass="text-purple-400" active={activeTab === 'lore'} onclick={() => switchTab('lore')} />
+      <EditorNavItem title="CharaVault" subtitle={i18n.t.gateway.railCharaVault} imageSrc={charavaultIconSrc} icon={Globe} iconClass="text-sky-400" active={activeTab === 'charavault'} onclick={() => switchTab('charavault')} />
+      <EditorNavItem title="CharaVault Lorebooks" subtitle={i18n.t.gateway.railCharaVaultLore} icon={BookOpen} iconClass="text-[var(--accent-bright)]" active={activeTab === 'charavaultLore'} onclick={() => switchTab('charavaultLore')} />
       <EditorNavItem title="Soul Stage" subtitle={i18n.t.gateway.railScenes} icon={Dices} iconClass="text-amber-300" active={activeTab === 'scenes'} onclick={() => switchTab('scenes')} />
     </aside>
     <main
@@ -1282,6 +1097,15 @@
       onscroll={handleContentScroll}
       class="flex-1 p-6 overflow-y-auto min-w-0 [scrollbar-gutter:stable]"
     >
+      {#if isCharaVault}
+        <CharaVaultCatalog lorebooks={activeTab === 'charavaultLore'} query={charaVaultQuery} scrollRoot={contentScroll} {busyDownloads}
+          onPreview={(entry) => activeTab === 'charavaultLore'
+            ? void openLoreDetail(entry)
+            : void openCardDetail({ ...entry, creator: entry.author, kind: 'charavault' })}
+          onImport={(entry) => activeTab === 'charavaultLore'
+            ? void downloadLorebookEntry(entry)
+            : downloadSoulCard(entry, 'CharaVault')} />
+      {/if}
       {#if activeTab === 'soul'}
         <div class="flex items-center justify-between gap-3 mb-4 flex-wrap">
           <div class="flex items-center gap-2 text-xs text-white/50 min-w-0">
@@ -1478,98 +1302,6 @@
         </div>
         {/if}
       {/if}
-      {#if activeTab === 'chubLore'}
-        {#if chubLoreTotal > 0 && liveChubLorebooks.length > 0}
-          <div class="flex items-center gap-2 text-xs text-white/50 mb-4">
-            <BookOpen class="w-3.5 h-3.5 text-[var(--accent-bright)] shrink-0" />
-            <span>{i18n.t.gateway.chubLoreFound.replace('{t}', String(chubLoreTotal)).replace('{s}', String(liveChubLorebooks.length))}</span>
-          </div>
-        {/if}
-        {#if liveChubLorebooks.length > 0}
-          <div class="grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-5">
-            {#each liveChubLorebooks as book (book.id)}
-              {@const busy = !!busyDownloads[chubLoreKey(book)]}
-              {@const previewing = detailLoading === chubLoreKey(book)}
-              <div
-                class="rounded-2xl p-4 flex flex-col gap-2.5 border border-white/10 hover:border-[var(--accent)] hover:-translate-y-0.5 hover:shadow-[0_14px_30px_rgba(0,0,0,0.35)] bg-white/[0.02] transition-all duration-200 ease-out cursor-pointer w-full max-w-[300px] h-[330px]"
-                onclick={() => void openExternalLoreDetail(book, 'chub')}
-                role="button"
-                tabindex="0"
-                onkeydown={(e) => { if (e.key === 'Enter') void openExternalLoreDetail(book, 'chub'); }}
-              >
-                <div class="flex flex-col min-w-0 shrink-0">
-                  <span class="text-sm font-bold text-white leading-snug line-clamp-2">{book.name}</span>
-                  <span class="text-[11px] text-[var(--accent-bright)]/70 truncate">by {book.creator}{previewing ? ` • ${i18n.t.gateway.opening}` : ''}</span>
-                </div>
-                <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 shrink-0 h-[22px] overflow-hidden">
-                  {#each book.tags.slice(0, 3) as tag}
-                    <span class="text-[10px] font-bold text-[var(--accent-bright)]/80 truncate max-w-[120px]">#{tag}</span>
-                  {/each}
-                </div>
-                <div class="h-px bg-white/10 shrink-0"></div>
-                <p class="text-xs text-white/50 leading-relaxed line-clamp-4 flex-1 min-h-0 overflow-hidden">{book.description}</p>
-                <div class="flex items-center gap-2.5 text-[11px] font-mono shrink-0 min-h-[1.25em]">
-                  {#if book.stars}
-                    <span class="text-[var(--accent-bright)] flex items-center gap-1" use:tooltip={{ text: i18n.t.gateway.favoritesHint, position: 'top' }}>
-                      <Star class="w-3 h-3" /> {book.stars}
-                    </span>
-                  {/if}
-                  {#if book.tokens > 0}<span class="text-white/45">⚙ {compactNumber(book.tokens)}</span>{/if}
-                </div>
-                <button
-                  type="button"
-                  onclick={(e) => { e.stopPropagation(); void downloadChubLorebookEntry(book); }}
-                  disabled={busy}
-                  class="w-full h-9 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors duration-150 border disabled:opacity-50 bg-[var(--accent)] border-transparent text-[var(--accent-foreground)] hover:brightness-110 shrink-0"
-                >
-                  <Download class="w-3.5 h-3.5 {busy ? 'animate-pulse' : ''}" />
-                  <span>{busy ? i18n.t.gateway.downloading : i18n.t.gateway.loreToLib}</span>
-                </button>
-              </div>
-            {/each}
-          </div>
-          {#if isChubLoreLoadingMore}
-            <div class="flex items-center justify-center gap-2 py-6 text-xs text-white/40">
-              <span class="w-4 h-4 rounded-full border-2 border-white/20 border-t-white/60 animate-spin"></span>
-              <span>{i18n.t.gateway.chubLoreLoadMore}</span>
-            </div>
-          {:else if chubLoreHasMore}
-            <button
-              type="button"
-              onclick={() => void loadMoreChubLore()}
-              class="mx-auto mt-2 mb-4 block px-5 h-9 rounded-xl text-xs font-bold bg-white/5 hover:bg-white/10 border border-white/10 text-white/70 hover:text-white transition-colors duration-150 cursor-pointer"
-            >
-              {i18n.t.gateway.chubLoreShowMore}
-            </button>
-          {:else if liveChubLorebooks.length > 0}
-            <div class="text-center py-6 text-xs text-white/30">{i18n.t.gateway.chubLoreAllShown.replace('{s}', String(liveChubLorebooks.length)).replace('{t}', String(chubLoreTotal || liveChubLorebooks.length))}</div>
-          {/if}
-        {:else}
-          <div class="h-full min-h-[300px] flex flex-col items-center justify-center text-center px-4 gap-3">
-            {#if isChubLoreLoading}
-              <p class="text-sm text-white/60">{i18n.t.gateway.chubLoreSearching}</p>
-            {:else if !chubLoreSearched}
-              <BookOpen class="w-10 h-10 text-white/20" />
-              <p class="text-sm font-bold text-white">{i18n.t.gateway.chubLorePrompt}</p>
-              <p class="text-xs text-white/50 max-w-[420px]">{i18n.t.gateway.chubLorePromptHint}</p>
-              {#if !isTauri()}
-                <p class="text-[11px] text-amber-400/90 max-w-[420px]">{i18n.t.gateway.chubLoreBrowserWarn}</p>
-              {/if}
-            {:else}
-              <Search class="w-10 h-10 text-white/20" />
-              <p class="text-sm font-bold text-white">{i18n.t.gateway.empty}</p>
-              <p class="text-xs text-white/50 max-w-[460px]">{chubLoreError || i18n.t.gateway.chubLoreEmptyFallback}</p>
-              <button
-                type="button"
-                onclick={() => void performChubLoreSearch()}
-                class="mt-1 px-4 py-2 rounded-xl glass-button-primary text-xs font-bold cursor-pointer"
-              >
-                {i18n.t.gateway.retry}
-              </button>
-            {/if}
-          </div>
-        {/if}
-      {/if}
       {#if activeTab === 'botbooru'}
         {#if botbooruTotal > 0 && liveBotbooruCards.length > 0}
           <div class="flex items-center gap-2 text-xs text-white/50 mb-4">
@@ -1678,10 +1410,10 @@
               {@const previewing = detailLoading === botbooruLoreKey(book)}
               <div
                 class="rounded-2xl p-4 flex flex-col gap-2.5 border border-white/10 hover:border-[var(--accent)] hover:-translate-y-0.5 hover:shadow-[0_14px_30px_rgba(0,0,0,0.35)] bg-white/[0.02] transition-all duration-200 ease-out cursor-pointer w-full max-w-[300px] h-[330px]"
-                onclick={() => void openExternalLoreDetail(book, 'botbooru')}
+                onclick={() => void openBotbooruLoreDetail(book)}
                 role="button"
                 tabindex="0"
-                onkeydown={(e) => { if (e.key === 'Enter') void openExternalLoreDetail(book, 'botbooru'); }}
+                onkeydown={(e) => { if (e.key === 'Enter') void openBotbooruLoreDetail(book); }}
               >
                 <div class="flex flex-col min-w-0 shrink-0">
                   <span class="text-sm font-bold text-white leading-snug line-clamp-2">{book.name}</span>
@@ -1809,13 +1541,13 @@
               {@const busy = !!busyDownloads[pack.download_url]}
               {@const previewing = detailLoading === pack.download_url}
               <div
-                class="rounded-2xl p-4 flex flex-col gap-2.5 border border-white/10 hover:border-[var(--accent)] hover:-translate-y-0.5 hover:shadow-[0_14px_30px_rgba(0,0,0,0.35)] bg-white/[0.02] transition-all duration-200 ease-out cursor-pointer w-full max-w-[300px] h-[300px]"
+                class="rounded-2xl p-4 flex flex-col gap-2.5 border border-white/10 hover:border-[var(--accent)] hover:-translate-y-0.5 hover:shadow-[0_14px_30px_rgba(0,0,0,0.35)] bg-white/[0.02] transition-all duration-200 ease-out cursor-pointer w-full max-w-[300px] h-[330px]"
                 onclick={() => void openLoreDetail(pack)}
                 role="button"
                 tabindex="0"
                 onkeydown={(e) => { if (e.key === 'Enter') void openLoreDetail(pack); }}
               >
-                <div class="flex flex-col min-w-0 flex-1 shrink-0">
+                <div class="flex flex-col min-w-0 shrink-0">
                   <span class="text-sm font-bold text-white leading-snug line-clamp-2">{pack.name}</span>
                   <span class="text-[11px] text-white/40 truncate">by {pack.author || 'SoulOfWaifu'}{previewing ? ` • ${i18n.t.gateway.opening}` : ''}</span>
                 </div>
@@ -1901,13 +1633,13 @@
               {@const busy = !!busyDownloads[sc.download_url]}
               {@const previewing = detailLoading === sc.download_url}
               <div
-                class="rounded-2xl p-4 flex flex-col gap-2.5 border border-white/10 hover:border-[var(--accent)] hover:-translate-y-0.5 hover:shadow-[0_14px_30px_rgba(0,0,0,0.35)] bg-white/[0.02] transition-all duration-200 ease-out cursor-pointer w-full max-w-[300px] h-[300px]"
+                class="rounded-2xl p-4 flex flex-col gap-2.5 border border-white/10 hover:border-[var(--accent)] hover:-translate-y-0.5 hover:shadow-[0_14px_30px_rgba(0,0,0,0.35)] bg-white/[0.02] transition-all duration-200 ease-out cursor-pointer w-full max-w-[300px] h-[330px]"
                 onclick={() => void openSceneDetail(sc)}
                 role="button"
                 tabindex="0"
                 onkeydown={(e) => { if (e.key === 'Enter') void openSceneDetail(sc); }}
               >
-                <div class="flex flex-col min-w-0 flex-1 shrink-0">
+                <div class="flex flex-col min-w-0 shrink-0">
                   <span class="text-sm font-bold text-white leading-snug line-clamp-2">{sc.title}</span>
                   <span class="text-[11px] text-white/40 truncate">by {sc.author || 'SoulOfWaifu'}{previewing ? ` • ${i18n.t.gateway.opening}` : ''}</span>
                 </div>
@@ -1978,8 +1710,7 @@
             onclick={() => {
               const e = loreDetail!.entry;
               loreDetail = null;
-              if (e.source === 'chub') void downloadChubLorebookEntry(e);
-              else if (e.source === 'botbooru') void downloadBotbooruLorebookEntry(e);
+              if (e.source === 'botbooru') void downloadBotbooruLorebookEntry(e);
               else void downloadLorebookEntry(e);
             }}
             class="px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors duration-150 border bg-[var(--accent)] border-transparent text-[var(--accent-foreground)] hover:brightness-110"

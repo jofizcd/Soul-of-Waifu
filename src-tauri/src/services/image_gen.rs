@@ -424,7 +424,7 @@ impl ImageGeneratorService {
     fn client() -> Result<reqwest::Client, String> {
         reqwest::Client::builder()
             .timeout(TIMEOUT_LOCAL)
-            .user_agent("SoulOfWaifu/3.0.0 ImageGen")
+            .user_agent(concat!("SoulOfWaifu/", env!("CARGO_PKG_VERSION"), " ImageGen"))
             .build()
             .map_err(|e| format!("IMAGE_CLIENT_FAILED: {e}"))
     }
@@ -1135,7 +1135,7 @@ impl ImageGeneratorService {
             .map_err(|e| e.to_string())?;
         let mut resp = client
             .get(t)
-            .header("User-Agent", "SoulOfWaifu/3.0.0")
+            .header("User-Agent", concat!("SoulOfWaifu/", env!("CARGO_PKG_VERSION")))
             .header("Accept", "image/*")
             .send()
             .await

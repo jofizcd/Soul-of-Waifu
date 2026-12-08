@@ -254,7 +254,7 @@ impl CardsService {
                 .get("character_version")
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string())
-                .or_else(|| Some("3.0.0".to_string())),
+                .or_else(|| Some(env!("CARGO_PKG_VERSION").to_string())),
             system_prompt: shard
                 .extra
                 .get("system_prompt")
@@ -584,7 +584,7 @@ impl CardsService {
             .map_err(|e| e.to_string())?;
         let resp = client
             .get(&url)
-            .header("User-Agent", "SoulOfWaifu/3.0.0")
+            .header("User-Agent", concat!("SoulOfWaifu/", env!("CARGO_PKG_VERSION")))
             .send()
             .await
             .map_err(|e| format!("Chub search request failed: {}. Check connection.", e))?;
@@ -699,143 +699,6 @@ impl CardsService {
             total_count: total,
         }
     }
-    pub fn build_chub_lorebook_search_url(
-        query: &str,
-        page: u32,
-        nsfw: bool,
-        sort: &str,
-        topics: &str,
-    ) -> String {
-        const FIRST: u32 = 50;
-        let mut sort_api = Self::map_chub_sort(sort);
-        if !query.trim().is_empty() && sort_api == "trending" {
-            sort_api = "default";
-        }
-        let page = page.max(1);
-        let mut url = format!(
-            "https://gateway.chub.ai/search?first={}&page={}&namespace=lorebooks&search={}&include_forks=true&nsfw={}&nsfw_only=false&nsfl=false&asc=false&sort={}&inclusive_or=false&recommended_verified=false&venus=true&count=true",
-            FIRST,
-            page,
-            urlencoding(query),
-            if nsfw { "true" } else { "false" },
-            sort_api,
-        );
-        let t = topics.trim();
-        if !t.is_empty() && !t.eq_ignore_ascii_case("все теги") && !t.eq_ignore_ascii_case("all") {
-            url.push_str(&format!("&topics={}", urlencoding(&t.to_lowercase())));
-        }
-        url
-    }
-    pub async fn search_chub_lorebooks(
-        query: &str,
-        page: u32,
-        nsfw: bool,
-        sort: &str,
-        topics: &str,
-    ) -> Result<ChubSearchResult, String> {
-        const FIRST: u32 = 50;
-        let page = page.max(1);
-        let url = Self::build_chub_lorebook_search_url(query, page, nsfw, sort, topics);
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(12))
-            .build()
-            .map_err(|e| e.to_string())?;
-        let resp = client
-            .get(&url)
-            .header("User-Agent", "SoulOfWaifu/3.0.0")
-            .send()
-            .await
-            .map_err(|e| format!("Chub lorebook search request failed: {}. Check connection.", e))?;
-        if !resp.status().is_success() {
-            return Err(format!("Chub lorebook search returned status {}", resp.status()));
-        }
-        let json_val: serde_json::Value = resp
-            .json()
-            .await
-            .map_err(|e| format!("Failed to parse Chub lorebook response: {}", e))?;
-        Ok(Self::parse_chub_search_value(&json_val, page, FIRST))
-    }
-    pub async fn download_chub_lorebook(identifier: &str) -> Result<Vec<u8>, String> {
-        let ident = identifier.trim();
-        if ident.is_empty() {
-            return Err("Chub lorebook identifier is empty".to_string());
-        }
-        let url = format!(
-            "https://api.chub.ai/api/lorebooks/{}?full=true",
-            Self::encode_url_segment(ident)
-        );
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(30))
-            .build()
-            .map_err(|e| e.to_string())?;
-        let resp = client
-            .get(&url)
-            .header("User-Agent", "SoulOfWaifu/3.0.0")
-            .send()
-            .await
-            .map_err(|e| format!("Chub lorebook request failed: {}. Check connection.", e))?;
-        if !resp.status().is_success() {
-            return Err(format!("Chub lorebook returned status {}", resp.status()));
-        }
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| format!("Failed to read Chub lorebook: {}", e))?;
-        if bytes.len() > 50 * 1024 * 1024 {
-            return Err("Chub lorebook is too large (max 50 MB).".to_string());
-        }
-        let json_val: serde_json::Value = serde_json::from_slice(&bytes)
-            .map_err(|e| format!("Failed to parse Chub lorebook: {}", e))?;
-        let node = json_val.get("node").unwrap_or(&json_val);
-        let def = node.get("definition").unwrap_or(node);
-        let mut book = def
-            .get("embedded_lorebook")
-            .or_else(|| def.get("character_book"))
-            .or_else(|| def.get("characterBook"))
-            .or_else(|| node.get("embedded_lorebook"))
-            .or_else(|| node.get("character_book"))
-            .cloned()
-            .ok_or_else(|| "Chub lorebook has no embedded book data".to_string())?;
-        let has_entries = book
-            .get("entries")
-            .map(|entries| match entries {
-                serde_json::Value::Array(list) => !list.is_empty(),
-                serde_json::Value::Object(map) => !map.is_empty(),
-                _ => false,
-            })
-            .unwrap_or(false);
-        if !has_entries {
-            return Err("Chub lorebook has no entries".to_string());
-        }
-        let embedded_name = book
-            .get("name")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim();
-        let name_missing =
-            embedded_name.is_empty() || embedded_name.eq_ignore_ascii_case("exported");
-        if name_missing {
-            let name = node
-                .get("name")
-                .and_then(|v| v.as_str())
-                .unwrap_or("Chub Lorebook");
-            book["name"] = serde_json::Value::String(name.to_string());
-        }
-        let desc_missing = book
-            .get("description")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .is_none();
-        if desc_missing {
-            let desc = node
-                .get("description")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            book["description"] = serde_json::Value::String(desc.to_string());
-        }
-        serde_json::to_vec(&book).map_err(|e| format!("Failed to serialize Chub lorebook: {}", e))
-    }
     pub fn map_botbooru_sort(sort: &str) -> &'static str {
         match sort.trim().to_lowercase().as_str() {
             "views" | "просмотры" => "views",
@@ -900,7 +763,7 @@ impl CardsService {
             .map_err(|e| e.to_string())?;
         let resp = client
             .get(&url)
-            .header("User-Agent", "SoulOfWaifu/3.0.0")
+            .header("User-Agent", concat!("SoulOfWaifu/", env!("CARGO_PKG_VERSION")))
             .send()
             .await
             .map_err(|e| format!("Botbooru search request failed: {}. Check connection.", e))?;
@@ -947,7 +810,7 @@ impl CardsService {
             .map_err(|e| e.to_string())?;
         let resp = client
             .get(&url)
-            .header("User-Agent", "SoulOfWaifu/3.0.0")
+            .header("User-Agent", concat!("SoulOfWaifu/", env!("CARGO_PKG_VERSION")))
             .send()
             .await
             .map_err(|e| format!("Botbooru lorebook search request failed: {}. Check connection.", e))?;
@@ -971,7 +834,7 @@ impl CardsService {
             .map_err(|e| e.to_string())?;
         let resp = client
             .get(&url)
-            .header("User-Agent", "SoulOfWaifu/3.0.0")
+            .header("User-Agent", concat!("SoulOfWaifu/", env!("CARGO_PKG_VERSION")))
             .send()
             .await
             .map_err(|e| format!("Botbooru lorebook download failed: {}. Check connection.", e))?;
@@ -1007,7 +870,7 @@ impl CardsService {
         );
         let resp = client
             .get(&card_url)
-            .header("User-Agent", "SoulOfWaifu/3.0.0")
+            .header("User-Agent", concat!("SoulOfWaifu/", env!("CARGO_PKG_VERSION")))
             .send()
             .await;
         if let Ok(res) = resp {
@@ -1020,7 +883,7 @@ impl CardsService {
         let def_url = format!("https://api.chub.ai/api/characters/{}?full=true", Self::encode_url_segment(full_path));
         let def_resp = client
             .get(&def_url)
-            .header("User-Agent", "SoulOfWaifu/3.0.0")
+            .header("User-Agent", concat!("SoulOfWaifu/", env!("CARGO_PKG_VERSION")))
             .send()
             .await
             .map_err(|e| format!("Failed to fetch Chub card definition: {}", e))?;
@@ -1097,7 +960,7 @@ impl CardsService {
                 first_mes: first_mes.to_string(),
                 mes_example: mes_example.to_string(),
                 creator_notes,
-                character_version: Some("3.0.0".to_string()),
+                character_version: Some(env!("CARGO_PKG_VERSION").to_string()),
                 system_prompt,
                 post_history_instructions,
                 tags,
@@ -1156,10 +1019,7 @@ impl CardsService {
         } else {
             "/"
         };
-        let (path_no_q, _) = match path_full.split_once('?') {
-            Some((p, _)) => (p, true),
-            None => (path_full, false),
-        };
+        let path_no_q = path_full.split(['?', '#']).next()?;
         if path_no_q.to_lowercase().ends_with(".png") {
             return Some(("direct-png".to_string(), normalized, None));
         }
@@ -1184,17 +1044,33 @@ impl CardsService {
                 }
             }
         }
-        if host.contains("risuai") || host.contains("realm.risuai") {
-            let idx = parts.iter().position(|p| p.eq_ignore_ascii_case("character"))?;
-            let card_id = parts.get(idx + 1)?;
-            if card_id.is_empty() {
+        if host == "realm.risuai.net" {
+            let ["character", card_id] = parts.as_slice() else { return None };
+            if uuid::Uuid::parse_str(card_id).is_err()
+                && !(card_id.len() == 64 && card_id.bytes().all(|b| b.is_ascii_hexdigit()))
+            {
                 return None;
             }
             let dl = format!(
-                "https://realm.risuai.net/api/v1/download/png-v2/{}?access_token=guest&non_commercial=true",
+                "https://realm.risuai.net/api/v1/download/png-v3/{}",
                 card_id
             );
             return Some(("risu".to_string(), dl, None));
+        }
+        if matches!(host.as_str(), "jannyai.com" | "www.jannyai.com" | "janitorai.com" | "www.janitorai.com") {
+            let [route, slug, ..] = parts.as_slice() else { return None };
+            if !matches!(*route, "character" | "characters") {
+                return None;
+            }
+            let id = uuid::Uuid::parse_str(slug.get(..36)?).ok()?;
+            if !matches!(slug.as_bytes().get(36), None | Some(b'_' | b'-')) {
+                return None;
+            }
+            return Some((
+                "janny".to_string(),
+                "https://api.jannyai.com/api/v1/download".to_string(),
+                Some(id.to_string()),
+            ));
         }
         if host.contains("chub") {
             let full: Option<String> = {
@@ -1241,7 +1117,7 @@ impl CardsService {
     pub async fn import_card_from_url(url: &str) -> Result<serde_json::Value, String> {
         let (kind, download_url, full_path) =
             Self::parse_card_url(url).ok_or_else(|| {
-                "IMPORT_URL_UNSUPPORTED: use a chub.ai character page, RisuAI Realm link or direct .png link.".to_string()
+                "IMPORT_URL_UNSUPPORTED: use a Chub AI, RisuAI Realm, JannyAI or JanitorAI character link, or a direct PNG link.".to_string()
             })?;
 
         let url_lower = download_url.to_lowercase();
@@ -1271,26 +1147,40 @@ impl CardsService {
                 .timeout(std::time::Duration::from_secs(30))
                 .build()
                 .map_err(|e| e.to_string())?;
-            let resp = client
-                .get(&download_url)
-                .header("User-Agent", "SoulOfWaifu/3.0.0")
-                .send()
-                .await
-                .map_err(|e| format!("Card download failed: {}. Check the link and connection.", e))?;
+            let mut resp = if kind == "janny" {
+                let ticket: serde_json::Value = client.post(&download_url)
+                    .json(&serde_json::json!({ "characterId": full_path }))
+                    .send().await
+                    .map_err(|e| format!("JannyAI request failed: {e}"))?
+                    .error_for_status()
+                    .map_err(|e| format!("JannyAI rejected the download: {e}"))?
+                    .json().await
+                    .map_err(|e| format!("Invalid JannyAI response: {e}"))?;
+                let url = ticket["downloadUrl"].as_str()
+                    .filter(|_| ticket["status"].as_str() == Some("ok"))
+                    .ok_or("JannyAI does not have a downloadable copy of this character.")?;
+                Self::fetch_janny_png(url).await?
+            } else {
+                client.get(&download_url)
+                    .header("User-Agent", concat!("SoulOfWaifu/", env!("CARGO_PKG_VERSION")))
+                    .send().await
+                    .map_err(|e| format!("Card download failed: {e}. Check the link and connection."))?
+            };
             if !resp.status().is_success() {
-                return Err(format!("Card download returned HTTP {}.", resp.status()));
+                let source = if kind == "risu" { "RisuAI Realm" } else if kind == "janny" { "JannyAI" } else { "Card host" };
+                return Err(format!("{source} download returned HTTP {}.", resp.status()));
             }
             if let Some(len) = resp.content_length() {
                 if len > 50 * 1024 * 1024 {
                     return Err("Card file is too large (max 50 MB).".to_string());
                 }
             }
-            let bytes = resp
-                .bytes()
-                .await
-                .map_err(|e| format!("Card download failed: {}", e))?;
-            if bytes.len() > 50 * 1024 * 1024 {
-                return Err("Card file is too large (max 50 MB).".to_string());
+            let mut bytes = Vec::new();
+            while let Some(chunk) = resp.chunk().await.map_err(|e| format!("Card download failed: {e}"))? {
+                if bytes.len() + chunk.len() > 50 * 1024 * 1024 {
+                    return Err("Card file is too large (max 50 MB).".to_string());
+                }
+                bytes.extend_from_slice(&chunk);
             }
             const PNG_SIG: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
             if bytes.len() < 8 || &bytes[0..8] != PNG_SIG {
@@ -1298,7 +1188,7 @@ impl CardsService {
                     "IMPORT_URL_NOT_CARD: link did not return a card (PNG with embedded data expected).".to_string(),
                 );
             }
-            bytes.to_vec()
+            bytes
         };
         let tmp_rel = format!(
             "app/data/sandbox/card_import_{}.png",
@@ -1307,10 +1197,11 @@ impl CardsService {
         let tmp_path = PathResolver::resolve_write(&tmp_rel);
         PathResolver::ensure_parent_dir(&tmp_path).map_err(|e| e.to_string())?;
         std::fs::write(&tmp_path, &png_bytes).map_err(|e| e.to_string())?;
-        let mut imported = Self::import_png_card(
+        let imported = Self::import_png_card(
             &tmp_path.to_string_lossy().replace('\\', "/"),
-        )?;
+        );
         let _ = std::fs::remove_file(&tmp_path);
+        let mut imported = imported?;
         if let Some((av_rel, data_url)) = chub_avatar {
             imported["character_avatar"] = serde_json::Value::String(av_rel.clone());
             imported["avatar_data_url"] = serde_json::Value::String(data_url.clone());
@@ -1320,6 +1211,47 @@ impl CardsService {
             }
         }
         Ok(imported)
+    }
+    async fn fetch_janny_png(raw_url: &str) -> Result<reqwest::Response, String> {
+        let mut url = reqwest::Url::parse(raw_url).map_err(|_| "Invalid JannyAI file URL")?;
+        for _ in 0..5 {
+            let host = url.domain().filter(|host| host.contains('.'))
+                .filter(|_| url.scheme() == "https" && url.port_or_known_default() == Some(443)
+                    && url.username().is_empty() && url.password().is_none())
+                .ok_or("Invalid JannyAI file host")?;
+            let addresses: Vec<_> = tokio::time::timeout(
+                std::time::Duration::from_secs(5), tokio::net::lookup_host((host, 443))
+            ).await.map_err(|_| "JannyAI file host lookup timed out")?
+                .map_err(|_| "Could not resolve JannyAI file host")?.collect();
+            if addresses.is_empty() || addresses.iter().any(|addr| match addr.ip() {
+                std::net::IpAddr::V4(ip) => {
+                    let [a, b, _, _] = ip.octets();
+                    ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_documentation()
+                        || a == 0 || a >= 224 || (a == 100 && (64..=127).contains(&b))
+                        || (a == 192 && b == 0) || (a == 198 && (b == 18 || b == 19))
+                }
+                std::net::IpAddr::V6(ip) => {
+                    let [a, b, ..] = ip.segments();
+                    a & 0xe000 != 0x2000 || a == 0x2002 || (a == 0x2001 && (b < 0x0200 || b == 0x0db8))
+                }
+            }) {
+                return Err("JannyAI file host resolved to a restricted address".to_string());
+            }
+            let response = reqwest::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .resolve_to_addrs(host, &addresses)
+                .timeout(std::time::Duration::from_secs(30))
+                .build().map_err(|e| e.to_string())?
+                .get(url.clone()).send().await.map_err(|e| format!("JannyAI file download failed: {}", e.without_url()))?;
+            if !response.status().is_redirection() {
+                return Ok(response);
+            }
+            let location = response.headers().get(reqwest::header::LOCATION)
+                .and_then(|value| value.to_str().ok()).ok_or("Invalid JannyAI file redirect")?;
+            url = url.join(location).map_err(|_| "Invalid JannyAI file redirect")?;
+        }
+        Err("Too many JannyAI file redirects".to_string())
     }
 }
 fn urlencoding(input: &str) -> String {

@@ -126,9 +126,12 @@
     const primary = getActiveWebUrl();
     return out.filter((u) => u !== primary);
   }
+  const hasLanAddress = $derived(
+    !!settingsStore.webServerStatus.local_ip && settingsStore.webServerStatus.local_ip !== '127.0.0.1'
+  );
   let qrDataUrl = $state('');
   $effect(() => {
-    if (!settingsStore.modules.isWebServerRunning) {
+    if (!settingsStore.modules.isWebServerRunning || !hasLanAddress) {
       qrDataUrl = '';
       return;
     }
@@ -152,8 +155,8 @@
   });
   async function handleOpenBrowser() {
     if (!settingsStore.modules.isWebServerRunning) return;
-    const url = getActiveWebUrl();
-    await openInBrowser(url);
+    const { port, token } = settingsStore.webServerStatus;
+    await openInBrowser(buildWebLink('127.0.0.1', port || 8000, token));
     sow_toast(
       i18n.t.settings.modules.toast.openingBrowser,
       i18n.t.settings.modules.toast.webBridgeTitle,
@@ -161,7 +164,7 @@
     );
   }
   function handleCopyMobileLink() {
-    if (!settingsStore.modules.isWebServerRunning) return;
+    if (!settingsStore.modules.isWebServerRunning || !hasLanAddress) return;
     const link = getActiveWebUrl();
     navigator.clipboard?.writeText(link);
     isCopied = true;
@@ -313,7 +316,7 @@
         <button
           type="button"
           onclick={handleCopyMobileLink}
-          disabled={!settingsStore.modules.isWebServerRunning}
+          disabled={!settingsStore.modules.isWebServerRunning || !hasLanAddress}
           class="h-10 px-4 rounded-xl bg-white/5 hover:bg-white/10 disabled:bg-white/[0.02] border border-white/10 disabled:border-white/5 text-white/80 hover:text-white disabled:text-white/20 text-xs font-semibold transition-all cursor-pointer disabled:cursor-not-allowed flex items-center gap-2 shrink-0"
         >
           {#if isCopied}

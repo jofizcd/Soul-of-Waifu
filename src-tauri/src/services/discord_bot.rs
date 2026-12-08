@@ -225,7 +225,7 @@ impl DiscordBotService {
         let resp = match client
             .get(&url)
             .header("Authorization", format!("Bot {}", token))
-            .header("User-Agent", "DiscordBot (https://github.com/jofizcd/Soul-of-Waifu, 3.0.0)")
+            .header("User-Agent", concat!("DiscordBot (https://github.com/jofizcd/Soul-of-Waifu, ", env!("CARGO_PKG_VERSION"), ")"))
             .send()
             .await
         {
@@ -279,7 +279,7 @@ impl DiscordBotService {
         let resp = client
             .get(&url)
             .header("Authorization", format!("Bot {}", token))
-            .header("User-Agent", "DiscordBot (https://github.com/jofizcd/Soul-of-Waifu, 3.0.0)")
+            .header("User-Agent", concat!("DiscordBot (https://github.com/jofizcd/Soul-of-Waifu, ", env!("CARGO_PKG_VERSION"), ")"))
             .send()
             .await
             .map_err(|e| e.to_string())?;
@@ -316,7 +316,7 @@ impl DiscordBotService {
         let resp = client
             .get(&url)
             .header("Authorization", format!("Bot {}", token))
-            .header("User-Agent", "DiscordBot (https://github.com/jofizcd/Soul-of-Waifu, 3.0.0)")
+            .header("User-Agent", concat!("DiscordBot (https://github.com/jofizcd/Soul-of-Waifu, ", env!("CARGO_PKG_VERSION"), ")"))
             .send()
             .await
             .map_err(|e| e.to_string())?;
@@ -360,7 +360,7 @@ impl DiscordBotService {
         let resp = client
             .post(&url)
             .header("Authorization", format!("Bot {}", token))
-            .header("User-Agent", "DiscordBot (https://github.com/jofizcd/Soul-of-Waifu, 3.0.0)")
+            .header("User-Agent", concat!("DiscordBot (https://github.com/jofizcd/Soul-of-Waifu, ", env!("CARGO_PKG_VERSION"), ")"))
             .json(&payload)
             .send()
             .await
@@ -391,7 +391,7 @@ impl DiscordBotService {
         let resp = client
             .post(&url)
             .header("Authorization", format!("Bot {}", token))
-            .header("User-Agent", "DiscordBot (https://github.com/jofizcd/Soul-of-Waifu, 3.0.0)")
+            .header("User-Agent", concat!("DiscordBot (https://github.com/jofizcd/Soul-of-Waifu, ", env!("CARGO_PKG_VERSION"), ")"))
             .json(&payload)
             .send()
             .await
@@ -402,7 +402,7 @@ impl DiscordBotService {
                 if let Ok(f_resp) = client
                     .post(&url)
                     .header("Authorization", format!("Bot {}", token))
-                    .header("User-Agent", "DiscordBot (https://github.com/jofizcd/Soul-of-Waifu, 3.0.0)")
+                    .header("User-Agent", concat!("DiscordBot (https://github.com/jofizcd/Soul-of-Waifu, ", env!("CARGO_PKG_VERSION"), ")"))
                     .json(&fallback_payload)
                     .send()
                     .await
@@ -427,7 +427,7 @@ impl DiscordBotService {
         let payload = json!({ "content": content });
         let resp = client
             .patch(&url)
-            .header("User-Agent", "DiscordBot (https://github.com/jofizcd/Soul-of-Waifu, 3.0.0)")
+            .header("User-Agent", concat!("DiscordBot (https://github.com/jofizcd/Soul-of-Waifu, ", env!("CARGO_PKG_VERSION"), ")"))
             .json(&payload)
             .send()
             .await
@@ -445,7 +445,7 @@ impl DiscordBotService {
         let resp = client
             .patch(&url)
             .header("Authorization", format!("Bot {}", token))
-            .header("User-Agent", "DiscordBot (https://github.com/jofizcd/Soul-of-Waifu, 3.0.0)")
+            .header("User-Agent", concat!("DiscordBot (https://github.com/jofizcd/Soul-of-Waifu, ", env!("CARGO_PKG_VERSION"), ")"))
             .json(&payload)
             .send()
             .await
@@ -462,7 +462,7 @@ impl DiscordBotService {
         let _ = client
             .post(&url)
             .header("Authorization", format!("Bot {}", token))
-            .header("User-Agent", "DiscordBot (https://github.com/jofizcd/Soul-of-Waifu, 3.0.0)")
+            .header("User-Agent", concat!("DiscordBot (https://github.com/jofizcd/Soul-of-Waifu, ", env!("CARGO_PKG_VERSION"), ")"))
             .send()
             .await;
     }
@@ -510,7 +510,7 @@ impl DiscordBotService {
         let resp = client
             .put(&url)
             .header("Authorization", format!("Bot {}", token))
-            .header("User-Agent", "DiscordBot (https://github.com/jofizcd/Soul-of-Waifu, 3.0.0)")
+            .header("User-Agent", concat!("DiscordBot (https://github.com/jofizcd/Soul-of-Waifu, ", env!("CARGO_PKG_VERSION"), ")"))
             .json(&commands)
             .send()
             .await
@@ -586,7 +586,7 @@ impl DiscordBotService {
         let resp = match client
             .get(&url)
             .header("Authorization", format!("Bot {}", token))
-            .header("User-Agent", "DiscordBot (https://github.com/jofizcd/Soul-of-Waifu, 3.0.0)")
+            .header("User-Agent", concat!("DiscordBot (https://github.com/jofizcd/Soul-of-Waifu, ", env!("CARGO_PKG_VERSION"), ")"))
             .send()
             .await
         {

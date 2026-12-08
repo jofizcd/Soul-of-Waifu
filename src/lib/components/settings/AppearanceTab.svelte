@@ -13,6 +13,8 @@
     type ChatBubblePreset
   } from '../../stores/theme.svelte';
   import { i18n } from '../../i18n/translations.svelte';
+  import { isTauri } from '../../ipc';
+  import { DEFAULT_INTERFACE_ZOOM, INTERFACE_ZOOM_LEVELS, interfaceZoom } from '../../stores/interface-zoom.svelte';
   import { renderChatMarkdown } from '../../utils/markdown';
   import { nav } from '../../stores/navigation.svelte';
   import { sow_toast } from '../../stores/toast.svelte';
@@ -125,6 +127,43 @@
     title={i18n.t.settings.appearance.hero.title}
     description={i18n.t.settings.appearance.hero.description}
   />
+  {#if isTauri()}
+    <SettingsCard>
+      <SettingsRow forId="interface-zoom">
+        {#snippet label()}{i18n.t.settings.appearance.interfaceZoom.label}{/snippet}
+        {#snippet control()}
+          <div class="flex flex-col items-start gap-2 sm:flex-row sm:items-center">
+            <SowSlider
+              id="interface-zoom"
+              min={0}
+              max={INTERFACE_ZOOM_LEVELS.length - 1}
+              step={1}
+              value={INTERFACE_ZOOM_LEVELS.indexOf(interfaceZoom.percent)}
+              showInput={false}
+              formatDisplay={(index) => `${INTERFACE_ZOOM_LEVELS[index]}%`}
+              onCommit={(index) => interfaceZoom.set(INTERFACE_ZOOM_LEVELS[index])}
+              class="min-w-0 flex-1"
+            />
+            <button
+              type="button"
+              onclick={() => interfaceZoom.set(DEFAULT_INTERFACE_ZOOM)}
+              disabled={interfaceZoom.percent === DEFAULT_INTERFACE_ZOOM}
+              class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-white/15 px-2.5 text-xs text-white/85 hover:bg-white/10 disabled:opacity-40"
+            >
+              <RotateCcw class="h-3.5 w-3.5" />
+              {i18n.t.settings.appearance.interfaceZoom.reset}
+            </button>
+          </div>
+        {/snippet}
+        {#snippet hint()}
+          <p class="text-xs text-white/55">{i18n.t.settings.appearance.interfaceZoom.hint}</p>
+          {#if interfaceZoom.failed}
+            <p role="status" class="mt-1 text-xs text-amber-300">{i18n.t.settings.appearance.interfaceZoom.error}</p>
+          {/if}
+        {/snippet}
+      </SettingsRow>
+    </SettingsCard>
+  {/if}
   <div class="p-3.5 sm:p-4 rounded-2xl bg-white/[0.03] border border-white/10 flex flex-wrap items-center justify-between gap-3 min-w-0 shadow-sm backdrop-blur-md">
     <div class="p-1 rounded-xl bg-black/40 border border-white/10 flex items-center gap-1 text-xs flex-wrap min-w-0">
       <button

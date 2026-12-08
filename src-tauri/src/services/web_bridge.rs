@@ -106,94 +106,48 @@ impl WebBridgeService {
     pub fn get_local_ip() -> String {
         Self::get_lan_ips().into_iter().next().unwrap_or_else(|| "127.0.0.1".to_string())
     }
-    fn is_usable_lan_ip(ip: std::net::IpAddr) -> bool {
-        match ip {
-            std::net::IpAddr::V4(v4) => {
-                let o = v4.octets();
-                if v4.is_loopback() || v4.is_link_local() || o[0] == 0 {
-                    return false;
-                }
-                (o[0] == 10)
-                    || (o[0] == 172 && (16..=31).contains(&o[1]))
-                    || (o[0] == 192 && o[1] == 168)
-                    || (o[0] == 100 && (64..=127).contains(&o[1]))
-            }
-            _ => false,
-        }
+    fn is_lan_interface(name: &str) -> bool {
+        let name = name.to_ascii_lowercase();
+        !["utun", "tun", "tap", "wg", "ppp", "veth", "virbr", "docker"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+            && !["virtual", "vmware", "hyper-v", "vpn", "wintun", "wireguard",
+                 "tailscale", "zerotier", "loopback", "bluetooth", "vethernet"]
+                .iter()
+                .any(|marker| name.contains(marker))
     }
+
     pub fn get_lan_ips() -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        let primary = (|| {
-            let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
-            socket.connect("8.8.8.8:80").ok()?;
-            let ip = socket.local_addr().ok()?.ip();
-            if Self::is_usable_lan_ip(ip) {
-                Some(ip.to_string())
-            } else {
-                None
-            }
-        })();
-        if let Some(p) = primary {
-            out.push(p);
-        }
-        #[cfg(target_os = "windows")]
-        {
-            let parsed = (|| -> Option<Vec<String>> {
-                #[cfg(target_os = "windows")]
-                use std::os::windows::process::CommandExt;
-                let mut cmd = std::process::Command::new("ipconfig");
-                #[cfg(target_os = "windows")]
-                cmd.creation_flags(0x08000000);
-                let output = cmd.output().ok()?;
-                let text = String::from_utf8_lossy(&output.stdout).to_string();
-                let mut res: Vec<(String, String)> = Vec::new();
-                let mut cur_adapter = String::new();
-                for line in text.lines() {
-                    let t = line.trim();
-                    if t.is_empty() {
-                        continue;
+        let networks = sysinfo::Networks::new_with_refreshed_list();
+        let mut candidates = networks.list().iter()
+            .filter(|(name, _)| Self::is_lan_interface(name))
+            .flat_map(|(name, interface)| {
+                interface.ip_networks().iter().filter_map(move |network| {
+                    match network.addr {
+                        std::net::IpAddr::V4(ip) if ip.is_private() => Some((name.as_str(), ip)),
+                        _ => None,
                     }
-                    if t.ends_with(':') && t.to_lowercase().contains("adapter") {
-                        cur_adapter = t.to_lowercase();
-                        continue;
-                    }
-                    if t.to_lowercase().starts_with("ipv4") {
-                        if let Some(val) = t.split(':').last() {
-                            let ip = val.trim().to_string();
-                            if !ip.is_empty() {
-                                res.push((cur_adapter.clone(), ip));
-                            }
-                        }
-                    }
-                }
-                Some(
-                    res.into_iter()
-                        .filter(|(adapter, _)| {
-                            !["vmware", "virtualbox", "virtual", "hyper-v", "vpn", "tap-windows", "bluetooth", "loopback", "wintun", "tailscale", "zerotier", "wireguard"]
-                                .iter()
-                                .any(|k| adapter.contains(k))
-                        })
-                        .map(|(_, ip)| ip)
-                        .collect(),
-                )
-            })();
-            if let Some(ips) = parsed {
-                for ip in ips {
-                    if let Ok(addr) = ip.parse::<std::net::IpAddr>() {
-                        if Self::is_usable_lan_ip(addr) {
-                            let s = addr.to_string();
-                            if !out.contains(&s) {
-                                out.push(s);
-                            }
-                        }
-                    }
-                }
+                })
+            })
+            .collect::<Vec<_>>();
+        candidates.sort_unstable_by_key(|&(name, ip)| {
+            let lower = name.to_ascii_lowercase();
+            let is_physical_name = ["en", "eth", "wl", "wi-fi", "wifi", "airport"]
+                .iter()
+                .any(|prefix| lower.starts_with(prefix));
+            (!is_physical_name, name, ip)
+        });
+        let mut addresses = Vec::new();
+        for (_, ip) in candidates {
+            let ip = ip.to_string();
+            if !addresses.contains(&ip) {
+                addresses.push(ip);
             }
         }
-        if out.is_empty() {
-            out.push("127.0.0.1".to_string());
+        if addresses.is_empty() {
+            addresses.push("127.0.0.1".to_string());
         }
-        out
+        addresses
     }
     pub fn timing_safe_compare(a: &str, b: &str) -> bool {
         if a.len() != b.len() {
@@ -1187,7 +1141,7 @@ impl WebBridgeService {
                 return Self::http_response("401 Unauthorized", "application/json", body);
             }
             if raw_path == "/api/status" {
-                let body = b"{\"status\":\"ok\",\"service\":\"WebBridge Gateway\",\"version\":\"3.0.0\"}";
+                let body = concat!("{\"status\":\"ok\",\"service\":\"WebBridge Gateway\",\"version\":\"", env!("CARGO_PKG_VERSION"), "\"}").as_bytes();
                 return make_response("application/json", body);
             }
             if raw_path == "/api/config" {

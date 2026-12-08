@@ -82,6 +82,17 @@ export interface GatewayTranslations {
   loreUntitled: string;
   loreFallbackName: string;
   railBotbooru: string;
+  charaVaultLoreSearching: string;
+  charaVaultCardSearching: string;
+  charaVaultLoreLoadMore: string;
+  charaVaultCardLoadMore: string;
+  charaVaultDesktopOnly: string;
+  charaVaultLoreNoneFound: string;
+  charaVaultCardNoneFound: string;
+  charaVaultShowMore: string;
+  charaVaultSearchPh: string;
+  railCharaVault: string;
+  railCharaVaultLore: string;
   botbooruSubtitle: string;
   botbooruSearchPh: string;
   nsflOn: string;
@@ -126,28 +137,7 @@ export interface GatewayTranslations {
   chubToastDone: string;
   chubToastFail: string;
   chubTaglineDefault: string;
-  railChubLore: string;
   railBotbooruLore: string;
-  chubLoreSearchPh: string;
-  chubLoreFound: string;
-  chubLoreLoadMore: string;
-  chubLoreShowMore: string;
-  chubLoreAllShown: string;
-  chubLoreSearching: string;
-  chubLorePrompt: string;
-  chubLorePromptHint: string;
-  chubLoreBrowserWarn: string;
-  chubLoreEmptyFallback: string;
-  chubLoreDesktopOnly: string;
-  chubLoreNoneFound: string;
-  chubLoreSearchFail: string;
-  chubLoreNetHint: string;
-  chubLoreMoreFail: string;
-  chubLoreToastLoading: string;
-  chubLoreToastDone: string;
-  chubLoreToastFail: string;
-  chubLoreOpenFail: string;
-  chubLoreTaglineDefault: string;
   botbooruLoreSearchPh: string;
   botbooruLoreFound: string;
   botbooruLoreLoadMore: string;
@@ -200,6 +190,17 @@ export const ruGateway: GatewayTranslations = {
   scToastFail: 'Не удалось загрузить сцену',
   scOpenFail: 'Не удалось открыть сцену',
   railBotbooru: 'Каталог Botbooru',
+  charaVaultLoreSearching: 'Поиск лорбуков в CharaVault…',
+  charaVaultCardSearching: 'Поиск карточек в CharaVault…',
+  charaVaultLoreLoadMore: 'Загрузка новых лорбуков CharaVault…',
+  charaVaultCardLoadMore: 'Загрузка новых карточек CharaVault…',
+  charaVaultDesktopOnly: 'Доступно в настольном приложении.',
+  charaVaultLoreNoneFound: 'Лорбуки в CharaVault не найдены.',
+  charaVaultCardNoneFound: 'Карточки в CharaVault не найдены.',
+  charaVaultShowMore: 'Показать ещё',
+  charaVaultSearchPh: 'Поиск в CharaVault',
+  railCharaVault: 'Каталог персонажей',
+  railCharaVaultLore: 'Каталог лорбуков',
   botbooruSubtitle: 'Каталог карточек Botbooru.com с поддержкой тегов и фильтров',
   botbooruSearchPh: 'Поиск Botbooru (Enter)…',
   nsflOn: 'ВКЛ',
@@ -295,28 +296,7 @@ export const ruGateway: GatewayTranslations = {
   chubToastDone: 'Карточка «{name}» успешно скачана в коллекцию!',
   chubToastFail: 'Не удалось скачать карточку',
   chubTaglineDefault: 'Карточка из каталога Chub AI',
-  railChubLore: 'Каталог лорбуков Chub AI',
   railBotbooruLore: 'Каталог лорбуков Botbooru',
-  chubLoreSearchPh: 'Поиск лорбуков Chub AI (Enter)…',
-  chubLoreFound: 'Найдено: {t} • показано {s}',
-  chubLoreLoadMore: 'Загрузка следующих 50…',
-  chubLoreShowMore: 'Показать ещё 50',
-  chubLoreAllShown: 'Показаны все {s} из {t}',
-  chubLoreSearching: 'Поиск лорбуков на Chub AI…',
-  chubLorePrompt: 'Введите запрос и нажмите Enter',
-  chubLorePromptHint: 'Живой поиск лорбуков по каталогу Chub AI. Требуется десктопный режим и соединение с сетью.',
-  chubLoreBrowserWarn: 'Сейчас открыт браузерный предпросмотр — здесь поиск недоступен, запустите десктопное приложение.',
-  chubLoreEmptyFallback: 'Попробуйте другой запрос, тег или проверьте соединение.',
-  chubLoreDesktopOnly: 'Поиск лорбуков Chub AI доступен только в десктопном режиме',
-  chubLoreNoneFound: 'Ничего не найдено — попробуйте другой запрос, тег или включите NSFW.',
-  chubLoreSearchFail: 'Поиск лорбуков не удался',
-  chubLoreNetHint: 'Проверьте соединение с интернетом.',
-  chubLoreMoreFail: 'Не удалось подгрузить лорбуки',
-  chubLoreToastLoading: 'Загрузка лорбука «{name}» с Chub AI…',
-  chubLoreToastDone: 'Лорбук «{name}» сохранён в библиотеку!',
-  chubLoreToastFail: 'Не удалось скачать лорбук с Chub AI',
-  chubLoreOpenFail: 'Не удалось открыть лорбук Chub AI',
-  chubLoreTaglineDefault: 'Лорбук из каталога Chub AI',
   botbooruLoreSearchPh: 'Поиск лорбуков Botbooru (Enter)…',
   botbooruLoreFound: 'Найдено: {t} • показано {s}',
   botbooruLoreLoadMore: 'Загрузка следующих 50…',
@@ -369,6 +349,17 @@ export const enGateway: GatewayTranslations = {
   scToastFail: 'Failed to download scene',
   scOpenFail: 'Failed to open scene',
   railBotbooru: 'Botbooru catalog',
+  charaVaultLoreSearching: 'Searching CharaVault lorebooks…',
+  charaVaultCardSearching: 'Searching CharaVault cards…',
+  charaVaultLoreLoadMore: 'Loading more CharaVault lorebooks…',
+  charaVaultCardLoadMore: 'Loading more CharaVault cards…',
+  charaVaultDesktopOnly: 'Available in the desktop app.',
+  charaVaultLoreNoneFound: 'No lorebooks found in CharaVault.',
+  charaVaultCardNoneFound: 'No cards found in CharaVault.',
+  charaVaultShowMore: 'Show more',
+  charaVaultSearchPh: 'Search CharaVault',
+  railCharaVault: 'Character catalog',
+  railCharaVaultLore: 'Lorebook catalog',
   botbooruSubtitle: 'Botbooru.com character card directory with tag and filter support',
   botbooruSearchPh: 'Search Botbooru (Enter)…',
   nsflOn: 'ON',
@@ -464,28 +455,7 @@ export const enGateway: GatewayTranslations = {
   chubToastDone: 'Card "{name}" downloaded to your collection!',
   chubToastFail: 'Failed to download card',
   chubTaglineDefault: 'A card from the Chub AI catalog',
-  railChubLore: 'Chub AI lorebooks catalog',
   railBotbooruLore: 'Botbooru lorebooks catalog',
-  chubLoreSearchPh: 'Search Chub AI lorebooks (Enter)…',
-  chubLoreFound: 'Found: {t} • showing {s}',
-  chubLoreLoadMore: 'Loading next 50…',
-  chubLoreShowMore: 'Show 50 more',
-  chubLoreAllShown: 'Showing all {s} of {t}',
-  chubLoreSearching: 'Searching Chub AI lorebooks…',
-  chubLorePrompt: 'Enter a query and press Enter',
-  chubLorePromptHint: 'Live search across the Chub AI lorebook catalog. Requires desktop mode and network access.',
-  chubLoreBrowserWarn: 'You are in the browser preview — search is unavailable here, launch the desktop app.',
-  chubLoreEmptyFallback: 'Try another query or tag, or check your connection.',
-  chubLoreDesktopOnly: 'Chub AI lorebook search is only available in desktop mode',
-  chubLoreNoneFound: 'Nothing found — try another query, tag, or enable NSFW.',
-  chubLoreSearchFail: 'Lorebook search failed',
-  chubLoreNetHint: 'Check your internet connection.',
-  chubLoreMoreFail: 'Failed to load more lorebooks',
-  chubLoreToastLoading: 'Loading lorebook "{name}" from Chub AI…',
-  chubLoreToastDone: 'Lorebook "{name}" saved to the library!',
-  chubLoreToastFail: 'Failed to download lorebook from Chub AI',
-  chubLoreOpenFail: 'Failed to open Chub AI lorebook',
-  chubLoreTaglineDefault: 'A lorebook from the Chub AI catalog',
   botbooruLoreSearchPh: 'Search Botbooru lorebooks (Enter)…',
   botbooruLoreFound: 'Found: {t} • showing {s}',
   botbooruLoreLoadMore: 'Loading next 50…',

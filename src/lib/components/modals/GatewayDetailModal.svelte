@@ -63,6 +63,7 @@
           sow_toast(t.toasts.downloadSuccess.replace('{name}', finalName), 'Soul Hub', 'success');
           return;
         } catch (err) {
+          if (selectedCard.kind === 'charavault') throw err;
           console.warn('Gateway detail: full card download failed, using visible meta:', err);
         }
       }
