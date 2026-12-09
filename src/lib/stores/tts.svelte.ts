@@ -152,6 +152,19 @@ function clampVolume(v: unknown): number {
   return Math.min(100, Math.max(0, n));
 }
 
+// WebKitGTK (Linux) cannot load <audio> from the asset:// scheme (MEDIA_ERR_SRC_NOT_SUPPORTED),
+// while fetch() of the same URL works, so on Linux hand the element an in-memory blob: URL.
+async function playableAudioUrl(absPath: string): Promise<{ url: string; revoke?: () => void }> {
+  if (absPath.startsWith('data:') || absPath.startsWith('blob:')) return { url: absPath };
+  const url = convertFileSrc(absPath);
+  if (!navigator.userAgent.includes('Linux')) return { url };
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const blob = await res.blob();
+  const objectUrl = URL.createObjectURL(blob.type ? blob : new Blob([blob], { type: 'audio/wav' }));
+  return { url: objectUrl, revoke: () => URL.revokeObjectURL(objectUrl) };
+}
+
 const TTS_STREAM_SENTENCE_LIMIT = 600;
 const TTS_STREAM_MAX_CHUNKS = 150;
 const TTS_STREAM_QUOTE_MODES: ReadonlySet<string> = new Set(['Voice Only Quotes', 'Voice Dialogue Lines']);
@@ -228,6 +241,7 @@ class TtsStore {
   supported = $state<boolean>(typeof window !== 'undefined' && ('speechSynthesis' in window || 'Audio' in window));
   private textCache = new Map<string, string>();
   private audio: HTMLAudioElement | null = null;
+  private playSeq = 0;
   private lastBackendErrToast = { msg: '', at: 0 };
 
 
@@ -313,6 +327,7 @@ class TtsStore {
   }
 
   private stopAudio() {
+    this.playSeq++; // also cancels a clip still being fetched
     try {
       this.audio?.pause();
     } catch {}
@@ -476,11 +491,15 @@ class TtsStore {
       this.browserEpoch++;
     }
     this.stopAudio();
+    const seq = ++this.playSeq;
     return new Promise((resolve) => {
-      try {
-        const url = absPath.startsWith('data:') || absPath.startsWith('blob:')
-          ? absPath
-          : convertFileSrc(absPath);
+      void playableAudioUrl(absPath).then(({ url, revoke }) => {
+        // A newer clip started while this one was being fetched.
+        if (seq !== this.playSeq) {
+          revoke?.();
+          resolve(false);
+          return;
+        }
         const el = new Audio(url);
         el.volume = clampVolume(volumePct) / 100;
         this.audio = el;
@@ -492,6 +511,7 @@ class TtsStore {
         this.startLipSync(el, absPath);
         this.startFlap();
         el.onended = () => {
+          revoke?.();
           if (this.audio === el) this.audio = null;
           if (!keepSpeaking && this.speakingMessageId === messageId) this.speakingMessageId = null;
           if (this.pausedMessageId === messageId) this.pausedMessageId = null;
@@ -499,6 +519,8 @@ class TtsStore {
           resolve(true);
         };
         el.onerror = () => {
+          revoke?.();
+          appLogger.warn('tts', `Audio playback failed (media error ${el.error?.code ?? '?'}).`);
           if (this.audio === el) this.audio = null;
           if (!keepSpeaking && this.speakingMessageId === messageId) this.speakingMessageId = null;
           if (this.pausedMessageId === messageId) this.pausedMessageId = null;
@@ -506,15 +528,14 @@ class TtsStore {
           resolve(false);
         };
         void el.play().catch(() => {
+          revoke?.();
           if (this.audio === el) this.audio = null;
           if (!keepSpeaking && this.speakingMessageId === messageId) this.speakingMessageId = null;
           if (this.pausedMessageId === messageId) this.pausedMessageId = null;
           this.stopLipSync();
           resolve(false);
         });
-      } catch {
-        resolve(false);
-      }
+      }).catch(() => resolve(false));
     });
   }
 
