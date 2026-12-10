@@ -15,6 +15,7 @@
   import { listen, emit } from '@tauri-apps/api/event';
   import { LogicalPosition, LogicalSize } from '@tauri-apps/api/dpi';
   import CompanionHud from './hud/CompanionHud.svelte';
+  import CompanionMenuPanel from './CompanionMenuPanel.svelte';
   import CompanionSubtitles from './CompanionSubtitles.svelte';
   import { petSizeFor, sizePresetForWidth, SCENARIO_MENU_LIMIT } from './menu-model';
   import { isToolDenied } from '../../tools/registry';
@@ -141,11 +142,12 @@
       .trim();
   }
   async function speakOut(text: string) {
-    const c: any = companionStore.activeCharacter;
+    const c = companionStore.activeCharacter;
     if (!c || !text.trim()) return;
     const spoken = stripSpokenActions(text);
     if (!spoken) return;
     await companionStore.refreshSettings();
+    if (companionStore.activeCharacter !== c) return;
     const sys: any = (settingsStore as any)?.system;
     try {
       await ttsStore.speakMessage(c.name || 'Companion', `companion_${Date.now()}`, spoken, {
@@ -294,8 +296,16 @@
       return [];
     }
   });
-  const MENU_WIDTH = 236;
-  const MENU_HEIGHT = 560;
+  const fallbackReminderList = $derived.by((): Array<{ id: string; text: string; dueAt: number; repeat: string }> => {
+    try {
+      return companionStore.listReminders().slice(0, SCENARIO_MENU_LIMIT) as any;
+    } catch {
+      return [];
+    }
+  });
+  let browserMenuRevision = $state(0);
+  const MENU_WIDTH = 280;
+  const MENU_HEIGHT = 440;
 
 
   let wakePhrasesFb = $state('');
@@ -324,26 +334,16 @@
   }
 
   function openMenuAt(clientX: number, clientY: number) {
-    if (isTauri()) return;    const winW = petPrefs.width || PET_DEFAULT_SIZE.w;
-    const winH = petPrefs.height || PET_DEFAULT_SIZE.h;
-
-    let posX = clientX;
-    let posY = clientY;
-
-
-    if (posX + MENU_WIDTH > winW - 8) {
-      posX = Math.max(8, winW - MENU_WIDTH - 8);
-    } else {
-      posX = Math.max(8, posX);
-    }
-
-    if (posY + MENU_HEIGHT > winH - 8) {
-      posY = Math.max(8, winH - MENU_HEIGHT - 8);
-    } else {
-      posY = Math.max(8, posY);
-    }
+    if (isTauri()) return;
+    const winW = window.innerWidth;
+    const winH = window.innerHeight;
+    const menuW = Math.min(MENU_WIDTH, winW - 16);
+    const menuH = Math.min(MENU_HEIGHT, winH - 16);
+    const posX = Math.max(8, Math.min(clientX + 6, winW - menuW - 8));
+    const posY = Math.max(8, Math.min(clientY + 6, winH - menuH - 8));
 
     menuPos = { x: posX, y: posY };
+    browserMenuRevision += 1;
     menuShown = true;
     loadWakeFb();
   }
@@ -374,8 +374,8 @@
     if (!menuDrag) return;
     const dx = e.clientX - menuDrag.startMX;
     const dy = e.clientY - menuDrag.startMY;
-    const winW = petPrefs.width || PET_DEFAULT_SIZE.w;
-    const winH = petPrefs.height || PET_DEFAULT_SIZE.h;
+    const winW = window.innerWidth;
+    const winH = window.innerHeight;
     const newX = Math.max(8, Math.min(winW - MENU_WIDTH - 8, menuDrag.startX + dx));
     const newY = Math.max(8, Math.min(winH - MENU_HEIGHT - 8, menuDrag.startY + dy));
     menuPos = { x: newX, y: newY };
@@ -387,6 +387,30 @@
   }
 
 
+  function buildMenuSyncPayload() {
+    return {
+      motions: motionGroups,
+      chatLabel: companionStore.sessionChatLabel,
+      textChat,
+      char: char ? {
+        id: (char as any).id,
+        name: (char as any).name,
+        avatar: (char as any).avatar,
+        vrm_model_file: (char as any).vrm_model_file,
+      } : null,
+      voiceOn: companionStore.voiceOn,
+      clickThrough: companionStore.clickThrough,
+      alwaysOnTop: companionStore.alwaysOnTop,
+      mood: companionStore.mood,
+      thinking: companionStore.thinking,
+      scenarios: (() => { try { companionStore.syncScenarios(); return companionStore.listScenarios(); } catch { return []; } })(),
+      petPrefs: { ...petPrefs },
+      isSleeping: companionStore.isSleeping,
+      focusActive: companionFocus.phase !== 'idle',
+      focusLabel: companionFocus.phase !== 'idle' ? companionFocus.remainingLabel() : '',
+    };
+  }
+
   async function handleContextMenu(e: MouseEvent) {
     const t = e.target as HTMLElement | null;
     if (t?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
@@ -395,41 +419,13 @@
     hideMenuNow();
     if (isTauri()) {
       try {
-        const charPayload = char ? {
-          id: (char as any).id,
-          name: (char as any).name,
-          avatar: (char as any).avatar,
-          vrm_model_file: (char as any).vrm_model_file,
-        } : null;
-
-        const payload = {
-          motions: motionGroups,
-          textChat,
-          char: charPayload,
-          voiceOn: companionStore.voiceOn,
-          clickThrough: companionStore.clickThrough,
-          alwaysOnTop: companionStore.alwaysOnTop,
-          mood: companionStore.mood,
-          thinking: companionStore.thinking,
-
-
-          scenarios: (() => { try { companionStore.syncScenarios(); return companionStore.listScenarios(); } catch { return []; } })(),
-
-
-          petPrefs: { ...petPrefs },
-          isSleeping: companionStore.isSleeping,
-          focusActive: companionFocus.phase !== 'idle',
-          focusLabel: companionFocus.phase !== 'idle' ? companionFocus.remainingLabel() : '',
-        };
+        const payload = buildMenuSyncPayload();
 
         await invoke('open_companion_menu_window', {
           screenX: e.screenX,
           screenY: e.screenY,
           payload,
         });
-        try {
-          await emit('companion_menu_sync', payload);
-        } catch {}
       } catch (err) {
         console.warn('[CompanionOverlay] open_companion_menu_window failed:', err);
       }
@@ -467,28 +463,34 @@
     return t.view.wakeNameOnly;
   }
   type HudTab = 'state' | 'thoughts' | 'events' | 'trace';
-  let hud: HudTab | null = $state(null);
+  let hudExpanded = $state(false);
+  let hudEl: HTMLElement | null = $state(null);
   let hudTab: HudTab = $state('state');
   let hudTimer: ReturnType<typeof setTimeout> | null = null;
   let hudPinned = $state(false);
-  function showHud(which: HudTab) {
-    hud = which;
-    hudTab = which;
-    if (hudPinned) return;
+  function refreshHudTimer() {
     if (hudTimer) clearTimeout(hudTimer);
+    hudTimer = null;
+    if (!hudExpanded || hudPinned) return;
     hudTimer = setTimeout(() => {
-      hud = null;
       hudTimer = null;
-    }, which === 'state' ? 7000 : 12000);
+      if (hudEl?.matches(':hover, :focus-within')) refreshHudTimer();
+      else hudExpanded = false;
+    }, hudTab === 'state' ? 7000 : 12000);
+  }
+  function showHud(which: HudTab) {
+    hudTab = which;
+    hudExpanded = true;
+    refreshHudTimer();
+  }
+  function collapseHud() {
+    hudExpanded = false;
+    hudPinned = false;
+    refreshHudTimer();
   }
   function pinHud(pinned: boolean) {
     hudPinned = pinned;
-    if (pinned) {
-      if (hudTimer) clearTimeout(hudTimer);
-      hudTimer = null;
-    } else if (hud) {
-      showHud(hudTab);
-    }
+    refreshHudTimer();
   }
   let motionGroups = $state<string[]>([]);
   onMount(() => {
@@ -589,6 +591,10 @@
         reloadPrefs();
         break;
       }
+      case 'vision.remote':
+        companionStore.savePetPrefs({ remoteVisionEnabled: !petPrefs.remoteVisionEnabled });
+        reloadPrefs();
+        break;
       case 'telemetry.toggle': {
         const p = companionStore.loadPetPrefs();
         companionStore.savePetPrefs({ telemetryEnabled: !p.telemetryEnabled });
@@ -712,7 +718,21 @@
         }
         break;
     }
-    hideMenuNow();
+    if (isTauri()) {
+      try {
+        await emit('companion_menu_sync', buildMenuSyncPayload());
+      } catch {}
+    }
+    const keepOpen = id.startsWith('preset:')
+      || id.startsWith('size:')
+      || id.startsWith('vision.')
+      || id.startsWith('focus.')
+      || id === 'telemetry.toggle'
+      || id === 'speakgap.cycle'
+      || id === 'eyeTracking'
+      || id === 'clickThrough'
+      || id === 'alwaysOnTop';
+    if (!keepOpen) hideMenuNow();
   }
 
   let ambientTimer: ReturnType<typeof setInterval> | null = null;
@@ -974,80 +994,70 @@
     }
   }
   let subtitleEl: HTMLElement | null = $state(null);
+  let avatarImage: HTMLImageElement | null = $state(null);
+  let spriteImage: HTMLImageElement | null = $state(null);
+  let proposalEl: HTMLElement | null = $state(null);
   let thoughtEl: HTMLElement | null = $state(null);
   let chatBarEl: HTMLElement | null = $state(null);
   let approvalEl: HTMLElement | null = $state(null);
 
+  function interactiveHitElements() {
+    return [
+      chatBarEl, hudEl, approvalEl, proposalEl, thoughtEl,
+      ...(subtitleEl?.querySelectorAll('p, button') ?? []),
+    ];
+  }
+
   function syncHitboxesWithRust() {
     if (!isTauri()) return;
-    const winW = petPrefs.width || PET_DEFAULT_SIZE.w;
-    const winH = petPrefs.height || PET_DEFAULT_SIZE.h;
-    const boxes: Array<{ x: number; y: number; width: number; height: number }> = [];
-
-    boxes.push({
+    const winW = window.innerWidth;
+    const winH = window.innerHeight;
+    const boxes = [{
       x: winW * 0.15,
       y: winH * 0.06,
       width: winW * 0.70,
       height: winH * 0.90,
-    });
+    }];
 
-    if (displayedSubtitle) {
-      boxes.push({
-        x: winW * 0.05,
-        y: winH * 0.65,
-        width: winW * 0.90,
-        height: winH * 0.30,
-      });
+    const image = spriteImage ?? avatarImage;
+    if (image?.naturalWidth && image.naturalHeight) {
+      const rect = image.getBoundingClientRect();
+      const scale = Math.min(rect.width / image.naturalWidth, rect.height / image.naturalHeight);
+      const width = image.naturalWidth * scale;
+      const height = image.naturalHeight * scale;
+      boxes[0] = {
+        x: rect.left + (rect.width - width) / 2,
+        y: rect.top + (rect.height - height) / 2,
+        width,
+        height,
+      };
     }
 
-    if (textChat) {
-      if (chatBarEl) {
-        const rect = chatBarEl.getBoundingClientRect();
-        boxes.push({
-          x: Math.max(0, rect.left - 4),
-          y: Math.max(0, rect.top - 4),
-          width: rect.width + 8,
-          height: rect.height + 8,
-        });
-      } else {
-        boxes.push({
-          x: 8,
-          y: winH - 68,
-          width: winW - 16,
-          height: 60,
-        });
+    for (const element of interactiveHitElements()) {
+      if (!element) continue;
+      const rect = element.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        boxes.push({ x: rect.left, y: rect.top, width: rect.width, height: rect.height });
       }
-    }
-
-    if (hud) {
-      boxes.push({
-        x: 8,
-        y: 8,
-        width: winW - 16,
-        height: 180,
-      });
-    }
-
-    if (menuShown && !isTauri()) {
-      boxes.push({
-        x: menuPos.x,
-        y: menuPos.y,
-        width: 244,
-        height: 620,
-      });
     }
 
     void invoke('update_companion_hitboxes', { boxes }).catch(() => {});
   }
 
   $effect(() => {
-    const _sub = displayedSubtitle;
-    const _chat = textChat;
-    const _hud = hud;
-    const _menu = menuShown;
     const _w = petPrefs.width;
     const _h = petPrefs.height;
     syncHitboxesWithRust();
+  });
+
+  $effect(() => {
+    if (!isTauri()) return;
+    const observer = new ResizeObserver(() => syncHitboxesWithRust());
+    for (const element of interactiveHitElements()) {
+      if (element) observer.observe(element);
+    }
+    observer.observe(document.documentElement);
+    return () => observer.disconnect();
   });
 
   async function restorePetChrome() {
@@ -1159,14 +1169,12 @@
       reloadPrefs();
       void companionStore.refreshSettings();
       autoStartVoiceOnceVisible();
-      setTimeout(() => void companionStore.greet().catch(() => {}), 1500);
     }
   }
 
   function applySelectedCharacter(incoming: any) {
     if (!(incoming?.id || incoming?.name)) return;
-    companionStore.activeCharacter = incoming;
-    void charactersStore.reloadActiveShard(incoming.name || incoming.id);
+    void companionStore.bindCharacter(incoming);
     void restorePetChrome();
     reloadPrefs();
   }
@@ -1314,7 +1322,6 @@
               companionStore.resumeBackground();
               startLocalTimers();
               autoStartVoiceOnceVisible();
-              setTimeout(() => void companionStore.greet().catch(() => {}), 1500);
             }),
           );
           track(
@@ -1420,7 +1427,6 @@
       companionStore.suspendSession('overlay hidden at mount');
     } else {
 
-      setTimeout(() => void companionStore.greet().catch(() => {}), 1500);
     }
     reloadPrefs();
     document.addEventListener('visibilitychange', handleVisibility);
@@ -1572,6 +1578,8 @@
     {/if}
     {#if char && spriteActive}
       <img
+        bind:this={spriteImage}
+        onload={syncHitboxesWithRust}
         src={spriteSrc}
         alt={char?.name || t.overlay.avatarAlt}
         draggable="false"
@@ -1581,6 +1589,8 @@
     {#if char && portraitActive}
       {#if charAvatar}
         <img
+          bind:this={avatarImage}
+          onload={syncHitboxesWithRust}
           src={charAvatar}
           alt={char?.name || t.overlay.avatarAlt}
           draggable="false"
@@ -1599,7 +1609,7 @@
   
   {#if companionStore.thinking && !displayedSubtitle}
     <div class="absolute bottom-[25px] inset-x-0 z-20 flex justify-center pointer-events-none">
-      <span class="px-3 py-1.5 rounded-xl bg-[#09090b]/96 backdrop-blur-2xl border border-zinc-800 text-[11px] text-zinc-300 flex items-center gap-2">
+      <span class="max-w-full px-3 py-1.5 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-[11px] text-zinc-100 flex items-center gap-2">
         <span class="w-1.5 h-1.5 rounded-full bg-zinc-300 animate-pulse"></span>
         {t.overlay.thinkingLabel}
       </span>
@@ -1629,7 +1639,7 @@
       bind:this={thoughtEl}
       class="absolute top-12 left-1/2 -translate-x-1/2 z-20 w-fit max-w-[92%] animate-fade-in pointer-events-auto"
     >
-      <div class="relative rounded-xl bg-[#09090b]/96 backdrop-blur-2xl border border-zinc-800 shadow-[0_12px_36px_rgba(0,0,0,0.85)] px-3 py-2 flex flex-col gap-1 min-w-[160px]">
+      <div class="relative rounded-2xl bg-black/60 backdrop-blur-md border border-white/15 shadow-[0_12px_32px_rgba(0,0,0,0.4)] px-3.5 py-3 flex flex-col gap-1.5 min-w-[180px]">
         <div class="flex items-center justify-between gap-3 pb-1 border-b border-zinc-800/80">
           <div class="flex items-center gap-1.5 text-[9px] font-mono font-bold uppercase tracking-wider text-zinc-400">
             <Brain class="w-3 h-3 text-zinc-400" />
@@ -1644,7 +1654,7 @@
             <X class="w-3 h-3" />
           </button>
         </div>
-        <p class="max-h-24 overflow-y-auto text-xs leading-relaxed italic text-zinc-300 select-text sow-scroll">
+        <p class="max-h-28 overflow-y-auto whitespace-pre-wrap break-words text-[12px] leading-relaxed italic text-zinc-200 select-text sow-scroll">
           "{companionStore.thoughtBubbleText}"
         </p>
       </div>
@@ -1653,8 +1663,8 @@
 
   
   {#if companionStore.toolChainStep > 0 && !companionStore.approvalRequest}
-    <div class="absolute inset-x-3 top-6 z-20 flex justify-center pointer-events-none animate-fade-in">
-      <div class="rounded-full bg-zinc-950/95 backdrop-blur-xl border border-zinc-800 shadow-[0_4px_20px_rgba(0,0,0,0.7)] px-3 py-1 flex items-center gap-2">
+    <div class="absolute inset-x-3 top-12 z-20 flex justify-center pointer-events-none animate-fade-in">
+      <div class="rounded-full bg-black/55 backdrop-blur-md border border-white/15 shadow-[0_8px_24px_rgba(0,0,0,0.35)] px-3 py-1.5 flex items-center gap-2 max-w-full">
         <span class="w-1.5 h-1.5 rounded-full bg-zinc-200 animate-pulse"></span>
         <span class="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-300">
           {t.overlay.chainWorking}
@@ -1674,11 +1684,11 @@
       bind:this={approvalEl}
       class="absolute inset-x-3 bottom-14 z-30 animate-fade-in pointer-events-auto"
     >
-      <div class="rounded-xl bg-[#09090b]/98 border border-zinc-800 shadow-[0_20px_50px_rgba(0,0,0,0.95)] backdrop-blur-2xl p-3 flex flex-col gap-2">
+      <div class="rounded-2xl bg-black/65 border border-white/15 shadow-[0_16px_40px_rgba(0,0,0,0.45)] backdrop-blur-md p-3.5 flex flex-col gap-2.5">
         <div class="flex items-center justify-between text-xs font-mono font-bold text-zinc-200">
           <span class="flex items-center gap-1.5 min-w-0">
             <AlertCircle class="w-4 h-4 text-zinc-400 shrink-0" />
-            <span class="truncate">
+            <span class="break-words">
               {t.overlay.approvalTitle.replace('{tool}', companionStore.approvalRequest.toolName)}
             </span>
           </span>
@@ -1695,7 +1705,7 @@
             </span>
           </span>
         </div>
-        <p class="text-[11px] text-zinc-400 leading-snug">
+        <p class="whitespace-pre-wrap break-words text-[12px] text-zinc-300 leading-relaxed">
           {companionStore.approvalRequest.summary || t.overlay.approvalFallback}
         </p>
         <div class="flex items-center gap-2 pt-1">
@@ -1720,12 +1730,12 @@
 
   {#if companionStore.scenarioProposal && !companionStore.approvalRequest}
     {@const proposal = companionStore.scenarioProposal}
-    <div class="absolute inset-x-3 bottom-14 z-30 animate-fade-in pointer-events-auto">
-      <div class="rounded-xl bg-[#09090b]/98 border border-zinc-800 shadow-[0_20px_50px_rgba(0,0,0,0.95)] backdrop-blur-2xl p-3 flex flex-col gap-2">
+    <div bind:this={proposalEl} class="absolute inset-x-3 bottom-14 z-30 animate-fade-in pointer-events-auto">
+      <div class="rounded-2xl bg-black/65 border border-white/15 shadow-[0_16px_40px_rgba(0,0,0,0.45)] backdrop-blur-md p-3.5 flex flex-col gap-2.5">
         <div class="flex items-center justify-between text-xs font-mono font-bold text-zinc-200">
           <span class="flex items-center gap-1.5 min-w-0">
             <Sparkles class="w-4 h-4 text-[var(--accent)] shrink-0" />
-            <span class="truncate">{t.overlay.proposalTitle}</span>
+            <span class="break-words">{t.overlay.proposalTitle}</span>
           </span>
           <button
             type="button"
@@ -1736,8 +1746,8 @@
             <X class="w-3.5 h-3.5" />
           </button>
         </div>
-        <div class="text-[12px] text-zinc-100 font-bold truncate">{proposal.name}</div>
-        <p class="text-[11px] text-zinc-400 leading-snug">
+        <div class="whitespace-pre-wrap break-words text-[13px] text-zinc-50 font-bold leading-snug">{proposal.name}</div>
+        <p class="whitespace-pre-wrap break-words text-[12px] text-zinc-300 leading-relaxed">
           {t.overlay.proposalTriggerLabel}: «{proposal.trigger}» ·
           {t.overlay.proposalStepsLabel}: {proposal.steps.length}
         </p>
@@ -1781,8 +1791,8 @@
     class="absolute inset-x-3 bottom-4 z-20 transition-all duration-200
            {textChat ? 'opacity-100 translate-y-0 pointer-events-auto' : 'pointer-events-none opacity-0 translate-y-2'}"
   >
-    <div class="flex items-center gap-2 rounded-xl border border-zinc-800 bg-[#09090b]/96 px-3 py-2 shadow-[0_12px_36px_rgba(0,0,0,0.85)] backdrop-blur-2xl focus-within:border-zinc-600 focus-within:ring-1 focus-within:ring-zinc-600/40 transition-all">
-      <Keyboard class="w-4 h-4 shrink-0 text-zinc-500" />
+    <div class="flex items-center gap-2.5 rounded-2xl border border-white/15 bg-black/45 px-3.5 py-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.35)] backdrop-blur-md focus-within:border-white/30 focus-within:bg-black/55 focus-within:ring-1 focus-within:ring-white/20 transition-all">
+      <Keyboard class="w-4 h-4 shrink-0 text-zinc-300" />
       <input
         bind:this={chatInputEl}
         type="text"
@@ -1792,7 +1802,7 @@
         onkeydown={(e) => {
           if (e.key === 'Enter' && !e.isComposing) void submitChat();
         }}
-        class="min-w-0 flex-1 bg-transparent text-xs text-zinc-100 outline-none placeholder:text-zinc-600 font-sans"
+        class="min-w-0 flex-1 bg-transparent text-[13px] text-zinc-50 outline-none placeholder:text-zinc-400 font-sans"
       />
       {#if chatDraft.trim()}
         <button
@@ -1808,19 +1818,21 @@
   </div>
 
   
-  {#if hud}
+  {#if char && hudExpanded}
     <CompanionHud
+      bind:rootEl={hudEl}
       bind:tab={hudTab}
       pinned={hudPinned}
+      speaking={!!ttsStore.speakingMessageId}
+      screenEnabled={petPrefs.passiveVisionEnabled}
+      focusLabel={companionFocus.phase !== 'idle' ? companionFocus.remainingLabel() : ''}
       onTogglePin={() => pinHud(!hudPinned)}
-      onInteract={() => {
-        if (hud) showHud(hudTab);
-      }}
-      onClose={() => (hud = null)}
+      onInteract={refreshHudTimer}
+      onMove={syncHitboxesWithRust}
+      onClose={collapseHud}
     />
   {/if}
 
-  
   {#if menuShown && !isTauri()}
     <div
       class="fixed inset-0 z-40 bg-transparent cursor-default"
@@ -1834,465 +1846,47 @@
     ></div>
 
     <div
-      class="fixed z-50 w-[236px] select-none shadow-[0_24px_64px_rgba(0,0,0,0.95)] animate-in fade-in zoom-in-95 duration-150"
+      class="fixed z-50 w-[min(280px,calc(100vw-16px))] select-none"
       style="left: {menuPos.x}px; top: {menuPos.y}px;"
-      role="menu"
-      tabindex="-1"
-      aria-label={(char as any)?.name || t.overlay.ariaLabel}
     >
-      <div class="rounded-xl border border-zinc-800 bg-[#09090b]/98 backdrop-blur-2xl p-2 flex flex-col gap-1.5">
-        
-        <div
-          role="toolbar"
-          tabindex="-1"
-          aria-label={(char as any)?.name || t.overlay.ariaLabel}
-          onmousedown={handleMenuHeaderMouseDown}
-          class="flex items-center gap-2 px-1 pb-1.5 border-b border-zinc-800/80 cursor-grab active:cursor-grabbing select-none"
-        >
-          {#if charAvatar}
-            <img src={charAvatar} alt="" class="w-6 h-6 rounded-full object-cover ring-1 ring-zinc-700 shrink-0 pointer-events-none" />
-          {:else}
-            <div class="w-6 h-6 rounded-full bg-zinc-800 text-zinc-300 font-mono font-bold text-[10px] flex items-center justify-center shrink-0 ring-1 ring-zinc-700 pointer-events-none">
-              {((char as any)?.name || 'C')[0]}
-            </div>
-          {/if}
-          <div class="min-w-0 flex-1 pointer-events-none">
-            <p class="text-[11px] font-semibold text-white tracking-tight truncate leading-none">
-              {(char as any)?.name || t.overlay.avatarAlt}
-            </p>
-            <p class="font-mono text-[8px] uppercase tracking-wider text-zinc-500 truncate mt-0.5">
-              {visual.kind} · {companionStore.mood}
-            </p>
-          </div>
-          <button
-            onclick={hideMenuNow}
-            onmousedown={(e) => e.stopPropagation()}
-            class="p-1 rounded text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800/60 transition-colors cursor-pointer"
-            use:tooltip={{ text: t.overlay.closeMenuTooltip, position: 'top' }}
-            aria-label={t.overlay.closeMenuTooltip}
-          >
-            <X class="w-3.5 h-3.5" />
-          </button>
-        </div>
-
-        
-        <div>
-          <div class="flex items-center justify-between text-[8px] font-mono uppercase tracking-wider text-zinc-500 pb-1 px-1">
-            <span>{t.view.petSizeLabel}</span>
-            <span class="text-zinc-400 font-bold">{currentSizePreset().toUpperCase()}</span>
-          </div>
-          <div class="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-zinc-900 border border-zinc-800" use:tooltip={{ text: t.overlay.sizeHint, position: 'top' }}>
-            <button
-              onclick={() => void runMenuAction('size:small')}
-              use:tooltip={{ text: t.overlay.sizeHint, position: 'top' }}
-              class="py-1 rounded text-[10px] font-mono font-semibold transition-all cursor-pointer text-center
-                     {currentSizePreset() === 'small' ? 'bg-zinc-100 text-zinc-950 shadow-sm' : 'text-zinc-400 hover:text-white'}"
-            >
-              S <span class="text-[8px] opacity-70">320p</span>
-            </button>
-            <button
-              onclick={() => void runMenuAction('size:medium')}
-              use:tooltip={{ text: t.overlay.sizeHint, position: 'top' }}
-              class="py-1 rounded text-[10px] font-mono font-semibold transition-all cursor-pointer text-center
-                     {currentSizePreset() === 'medium' ? 'bg-zinc-100 text-zinc-950 shadow-sm' : 'text-zinc-400 hover:text-white'}"
-            >
-              M <span class="text-[8px] opacity-70">440p</span>
-            </button>
-            <button
-              onclick={() => void runMenuAction('size:large')}
-              use:tooltip={{ text: t.overlay.sizeHint, position: 'top' }}
-              class="py-1 rounded text-[10px] font-mono font-semibold transition-all cursor-pointer text-center
-                     {currentSizePreset() === 'large' ? 'bg-zinc-100 text-zinc-950 shadow-sm' : 'text-zinc-400 hover:text-white'}"
-            >
-              L <span class="text-[8px] opacity-70">600p</span>
-            </button>
-          </div>
-        </div>
-
-        
-        <div class="grid grid-cols-4 gap-1">
-          <button
-            onclick={() => void runMenuAction('quick.screen')}
-            disabled={isToolDenied('take_screenshot')}
-            class="min-w-0 flex items-center justify-center gap-1 py-1 px-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-300 hover:text-white transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-            use:tooltip={{ text: isToolDenied('take_screenshot') ? t.overlay.toolOffReason : t.overlay.quickScreen, position: 'top' }}
-          >
-            <Camera class="w-3 h-3 text-zinc-400 shrink-0" />
-            <span class="truncate">{t.overlay.quickScreenShort}</span>
-          </button>
-          <button
-            onclick={() => void runMenuAction('quick.clipboard')}
-            disabled={isToolDenied('read_clipboard')}
-            class="min-w-0 flex items-center justify-center gap-1 py-1 px-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-300 hover:text-white transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-            use:tooltip={{ text: isToolDenied('read_clipboard') ? t.overlay.toolOffReason : t.overlay.quickClipboard, position: 'top' }}
-          >
-            <Clipboard class="w-3 h-3 text-zinc-400 shrink-0" />
-            <span class="truncate">{t.overlay.quickClipboardShort}</span>
-          </button>
-          <button
-            onclick={() => void runMenuAction('quick.mind')}
-            class="min-w-0 flex items-center justify-center gap-1 py-1 px-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-300 hover:text-white transition-all cursor-pointer"
-            use:tooltip={{ text: t.overlay.quickMind, position: 'top' }}
-          >
-            <Brain class="w-3 h-3 text-zinc-400 shrink-0" />
-            <span class="truncate">{t.overlay.quickMindShort}</span>
-          </button>
-          <button
-            onclick={() => void runMenuAction('day.review')}
-            class="min-w-0 flex items-center justify-center gap-1 py-1 px-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-300 hover:text-white transition-all cursor-pointer"
-            use:tooltip={{ text: t.view.diaryBtn, position: 'top' }}
-          >
-            <BookOpen class="w-3 h-3 text-zinc-400 shrink-0" />
-            <span class="truncate">{t.view.diaryShort}</span>
-          </button>
-        </div>
-
-        
-        <div class="grid grid-cols-3 gap-1">
-          <button
-            onclick={() => void runMenuAction('sysinfo')}
-            class="min-w-0 flex items-center justify-center gap-1 py-1 px-1 rounded-lg bg-zinc-900/60 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-300 hover:text-white transition-all cursor-pointer"
-            use:tooltip={{ text: t.view.sysInfoTitle, position: 'top' }}
-          >
-            <Gauge class="w-3 h-3 text-zinc-400 shrink-0" />
-            <span class="truncate">{t.view.sysInfoShort}</span>
-          </button>
-          <button
-            onclick={() => void runMenuAction('vision.clear')}
-            class="min-w-0 flex items-center justify-center gap-1 py-1 px-1 rounded-lg bg-zinc-900/60 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-300 hover:text-white transition-all cursor-pointer"
-            use:tooltip={{ text: t.overlay.visionClearHint, position: 'top' }}
-          >
-            <Trash2 class="w-3 h-3 text-zinc-400 shrink-0" />
-            <span class="truncate">{t.view.visionClearShort}</span>
-          </button>
-          <button
-            onclick={() => void runMenuAction('interrupt')}
-            class="min-w-0 flex items-center justify-center gap-1 py-1 px-1 rounded-lg bg-zinc-900/60 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-300 hover:text-white transition-all cursor-pointer"
-            use:tooltip={{ text: t.overlay.interruptHint, position: 'top' }}
-          >
-            <Hand class="w-3 h-3 text-zinc-400 shrink-0" />
-            <span class="truncate">{t.view.interruptBtn}</span>
-          </button>
-        </div>
-
-        
-        <div onclick={(e) => e.stopPropagation()} role="presentation">
-          <div class="flex items-center gap-1 text-[8px] font-mono uppercase tracking-wider text-zinc-500 pb-1 px-1">
-            <Ear class="w-3 h-3" />
-            <span class="truncate">{t.view.wakeSectionTitle} · {(char as any)?.name || ''}</span>
-          </div>
-          <p class="px-1 pb-1 text-[10px] leading-snug text-zinc-500">{t.view.wakeSectionDesc}</p>
-          <input
-            type="text"
-            bind:value={wakePhrasesFb}
-            placeholder={t.view.wakePhrasesPh}
-            aria-label={t.view.wakeSectionTitle}
-            onkeydown={(e) => {
-              e.stopPropagation();
-              if (e.key === 'Enter') saveWakeFb();
-            }}
-            onclick={(e) => e.stopPropagation()}
-            class="w-full px-2 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-[11px] text-zinc-100 outline-none focus:border-zinc-600 placeholder:text-zinc-600"
-          />
-          <div class="grid grid-cols-3 gap-1 mt-1">
-            {#each [['name-only', t.view.wakeNameOnly, t.overlay.wakeHintNormal], ['wake-word', t.view.wakeWord, t.overlay.wakeHintOnCall], ['always', t.view.wakeAlways, t.overlay.wakeHintAlways]] as [m, label, hint]}
-              <button
-                onclick={() => (wakeModeFb = m as any)}
-                use:tooltip={{ text: hint, position: 'top' }}
-                class="py-1 rounded-lg text-[10px] font-semibold transition-all cursor-pointer text-center truncate border
-                       {wakeModeFb === m ? 'bg-zinc-100 text-zinc-950 border-zinc-100 shadow-sm' : 'bg-zinc-900/60 text-zinc-400 border-zinc-800 hover:text-white'}"
-              >
-                {label}
-              </button>
-            {/each}
-          </div>
-          <button
-            onclick={saveWakeFb}
-            use:tooltip={{ text: t.overlay.wakeSaveHint, position: 'top' }}
-            class="mt-1 w-full py-1.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-[11px] font-bold transition-all cursor-pointer"
-          >
-            {t.view.wakeSaveBtn}
-          </button>
-        </div>
-
-        
-        <div class="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-zinc-900 border border-zinc-800" use:tooltip={{ text: t.view.presetLabel, position: 'top' }}>
-          {#each [['quiet', t.view.presetQuiet, t.overlay.presetHintQuiet], ['normal', t.view.presetNormal, t.overlay.presetHintNormal], ['talkative', t.view.presetTalkative, t.overlay.presetHintTalkative]] as [p, label, hint]}
-            <button
-              onclick={() => void runMenuAction('preset:' + p)}
-              use:tooltip={{ text: hint, position: 'top' }}
-              class="py-1 rounded text-[10px] font-semibold transition-all cursor-pointer text-center truncate
-                     {(petPrefs as any).proactivityPreset === p || (!(petPrefs as any).proactivityPreset && p === 'normal') ? 'bg-zinc-100 text-zinc-950 shadow-sm' : 'text-zinc-400 hover:text-white'}"
-            >
-              {label}
-            </button>
-          {/each}
-        </div>
-
-        
-        <div class="grid grid-cols-2 gap-1">
-          <button
-            onclick={() => void runMenuAction('say')}
-            disabled={companionStore.thinking}
-            use:tooltip={{ text: t.overlay.saySomething, position: 'top' }}
-            class="flex items-center justify-center gap-1.5 py-1 px-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-300 hover:text-white transition-all cursor-pointer disabled:opacity-40"
-          >
-            <MessageCircle class="w-3 h-3 text-zinc-400" />
-            <span class="truncate">{t.overlay.sayBtn}</span>
-          </button>
-          <button
-            onclick={() => void runMenuAction('pet')}
-            use:tooltip={{ text: t.overlay.petTitle, position: 'top' }}
-            class="flex items-center justify-center gap-1.5 py-1 px-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-300 hover:text-white transition-all cursor-pointer"
-          >
-            <Heart class="w-3 h-3 text-zinc-400" />
-            <span class="truncate">{t.overlay.petBtn}</span>
-          </button>
-        </div>
-
-        
-        <div class="grid grid-cols-2 gap-1">
-          <button
-            onclick={() => void runMenuAction('mic')}
-            use:tooltip={{ text: companionStore.voiceOn ? t.overlay.micDisable : t.overlay.micEnable, position: 'top' }}
-            class="flex items-center justify-between px-2 py-1 rounded-lg text-[10px] border transition-all cursor-pointer
-                   {companionStore.voiceOn ? 'bg-zinc-900 border-zinc-600 text-white' : 'bg-zinc-900/60 border-zinc-800/80 text-zinc-400 hover:text-zinc-200'}"
-          >
-            <span class="flex items-center gap-1.5">
-              <Mic class="w-3 h-3" />
-              <span>{t.overlay.voiceBtn}</span>
-            </span>
-            <span class="font-mono text-[8px] px-1 py-0.2 rounded {companionStore.voiceOn ? 'bg-zinc-100 text-zinc-950 font-bold' : 'text-zinc-600'}">
-              {companionStore.voiceOn ? t.overlay.stateOn : t.overlay.stateOff}
-            </span>
-          </button>
-          <button
-            onclick={() => void runMenuAction('textChat')}
-            use:tooltip={{ text: textChat ? t.overlay.textChatDisable : t.overlay.textChatEnable, position: 'top' }}
-            class="flex items-center justify-between px-2 py-1 rounded-lg text-[10px] border transition-all cursor-pointer
-                   {textChat ? 'bg-zinc-900 border-zinc-600 text-white' : 'bg-zinc-900/60 border-zinc-800/80 text-zinc-400 hover:text-zinc-200'}"
-          >
-            <span class="flex items-center gap-1.5">
-              <Keyboard class="w-3 h-3" />
-              <span>{t.overlay.chatBtn}</span>
-            </span>
-            <span class="font-mono text-[8px] px-1 py-0.2 rounded {textChat ? 'bg-zinc-100 text-zinc-950 font-bold' : 'text-zinc-600'}">
-              {textChat ? t.overlay.stateOn : t.overlay.stateOff}
-            </span>
-          </button>
-          <button
-            onclick={() => void runMenuAction('eyeTracking')}
-            use:tooltip={{ text: petPrefs.eyeTracking ? t.overlay.eyeTrackingDisable : t.overlay.eyeTrackingEnable, position: 'top' }}
-            class="flex items-center justify-between px-2 py-1 rounded-lg text-[10px] border transition-all cursor-pointer
-                   {petPrefs.eyeTracking ? 'bg-zinc-900 border-zinc-600 text-white' : 'bg-zinc-900/60 border-zinc-800/80 text-zinc-400 hover:text-zinc-200'}"
-          >
-            <span class="flex items-center gap-1.5">
-              <Eye class="w-3 h-3" />
-              <span>{t.overlay.eyeTrackingBtn}</span>
-            </span>
-            <span class="font-mono text-[8px] px-1 py-0.2 rounded {petPrefs.eyeTracking ? 'bg-zinc-100 text-zinc-950 font-bold' : 'text-zinc-600'}">
-              {petPrefs.eyeTracking ? t.overlay.stateOn : t.overlay.stateOff}
-            </span>
-          </button>
-          <button
-            onclick={() => void runMenuAction('alwaysOnTop')}
-            use:tooltip={{ text: companionStore.alwaysOnTop ? t.overlay.pinDisable : t.overlay.pinEnable, position: 'top' }}
-            class="flex items-center justify-between px-2 py-1 rounded-lg text-[10px] border transition-all cursor-pointer
-                   {companionStore.alwaysOnTop ? 'bg-zinc-900 border-zinc-600 text-white' : 'bg-zinc-900/60 border-zinc-800/80 text-zinc-400 hover:text-zinc-200'}"
-          >
-            <span class="flex items-center gap-1.5">
-              <Pin class="w-3 h-3" />
-              <span>{t.overlay.pinBtn}</span>
-            </span>
-            <span class="font-mono text-[8px] px-1 py-0.2 rounded {companionStore.alwaysOnTop ? 'bg-zinc-100 text-zinc-950 font-bold' : 'text-zinc-600'}">
-              {companionStore.alwaysOnTop ? t.overlay.stateOn : t.overlay.stateOff}
-            </span>
-          </button>
-          <button
-            onclick={() => void runMenuAction('clickThrough')}
-            use:tooltip={{ text: companionStore.clickThrough ? t.overlay.clickThroughDisable : t.overlay.clickThroughEnable, position: 'top' }}
-            class="flex items-center justify-between px-2 py-1 rounded-lg text-[10px] border transition-all cursor-pointer
-                   {companionStore.clickThrough ? 'bg-zinc-900 border-zinc-600 text-white' : 'bg-zinc-900/60 border-zinc-800/80 text-zinc-400 hover:text-zinc-200'}"
-          >
-            <div class="flex items-center gap-1.5 min-w-0">
-              <MousePointer class="w-3 h-3 shrink-0" />
-              <div class="flex flex-col text-left leading-tight truncate">
-                <span class="truncate">{t.overlay.clickThroughBtn}</span>
-                {#if osFamily() === 'windows'}
-                  <span class="text-[7.5px] text-zinc-500 font-mono tracking-tight">Ctrl+Alt+C</span>
-                {/if}
-              </div>
-            </div>
-            <span class="font-mono text-[8px] px-1 py-0.2 rounded shrink-0 {companionStore.clickThrough ? 'bg-zinc-100 text-zinc-950 font-bold' : 'text-zinc-600'}">
-              {companionStore.clickThrough ? t.overlay.stateOn : t.overlay.stateOff}
-            </span>
-          </button>
-          <button
-            onclick={() => void runMenuAction('hud.state')}
-            use:tooltip={{ text: t.overlay.hudTitle, position: 'top' }}
-            class="flex items-center justify-between px-2 py-1 rounded-lg text-[10px] border border-zinc-800/80 bg-zinc-900/60 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-all cursor-pointer"
-          >
-            <span class="flex items-center gap-1.5">
-              <Activity class="w-3 h-3" />
-              <span>{t.overlay.stateBtn}</span>
-            </span>
-            <span class="font-mono text-[8px] text-zinc-500">{t.overlay.hudShort}</span>
-          </button>
-        </div>
-
-        
-        <div>
-          <div class="flex items-center justify-between text-[8px] font-mono uppercase tracking-wider text-zinc-500 pb-1 px-1">
-            <span>{t.overlay.menuSectionProactivity}</span>
-          </div>
-          <div class="grid grid-cols-2 gap-1">
-            <button
-              onclick={() => void runMenuAction('sleep')}
-              use:tooltip={{ text: companionStore.isSleeping ? t.overlay.wakeBtn : t.overlay.sleepBtn, position: 'top' }}
-              class="flex items-center justify-between px-2 py-1 rounded-lg text-[10px] border transition-all cursor-pointer
-                     {companionStore.isSleeping ? 'bg-zinc-900 border-zinc-600 text-white' : 'bg-zinc-900/60 border-zinc-800/80 text-zinc-400 hover:text-zinc-200'}"
-            >
-              <span class="flex items-center gap-1.5">
-                <Moon class="w-3 h-3" />
-                <span>{companionStore.isSleeping ? t.overlay.wakeBtn : t.overlay.sleepBtn}</span>
-              </span>
-            </button>
-            <button
-              onclick={() => void runMenuAction('speakgap.cycle')}
-              use:tooltip={{ text: t.overlay.speakGapCycle.replace('{n}', String(petPrefs.speakGapMin ?? 5)), position: 'top' }}
-              class="flex items-center justify-between px-2 py-1 rounded-lg text-[10px] border border-zinc-800/80 bg-zinc-900/60 text-zinc-400 hover:text-zinc-200 transition-all cursor-pointer"
-            >
-              <span class="flex items-center gap-1.5">
-                <MessageCircle class="w-3 h-3" />
-                <span class="font-mono">{t.overlay.speakGapCycle.replace('{n}', String(petPrefs.speakGapMin ?? 5))}</span>
-              </span>
-            </button>
-            <button
-              onclick={() => void runMenuAction('vision.toggle')}
-              use:tooltip={{ text: t.overlay.visionOptIn, position: 'top' }}
-              class="flex items-center justify-between px-2 py-1 rounded-lg text-[10px] border transition-all cursor-pointer
-                     {petPrefs.passiveVisionEnabled ? 'bg-zinc-900 border-zinc-600 text-white' : 'bg-zinc-900/60 border-zinc-800/80 text-zinc-400 hover:text-zinc-200'}"
-            >
-              <span class="flex items-center gap-1.5">
-                <Eye class="w-3 h-3" />
-                <span>{t.overlay.visionOptIn}</span>
-              </span>
-              <span class="font-mono text-[8px] px-1 py-0.2 rounded {petPrefs.passiveVisionEnabled ? 'bg-zinc-100 text-zinc-950 font-bold' : 'text-zinc-600'}">
-                {petPrefs.passiveVisionEnabled ? t.overlay.stateOn : t.overlay.stateOff}
-              </span>
-            </button>
-            <button
-              onclick={() => void runMenuAction('vision.interval')}
-              use:tooltip={{ text: t.overlay.visionInterval.replace('{n}', String(petPrefs.visionIntervalSec ?? 120)), position: 'top' }}
-              class="flex items-center justify-between px-2 py-1 rounded-lg text-[10px] border border-zinc-800/80 bg-zinc-900/60 text-zinc-400 hover:text-zinc-200 transition-all cursor-pointer"
-            >
-              <span class="flex items-center gap-1.5">
-                <Eye class="w-3 h-3" />
-                <span class="font-mono">{t.overlay.visionInterval.replace('{n}', String(petPrefs.visionIntervalSec ?? 120))}</span>
-              </span>
-            </button>
-            <button
-              onclick={() => void runMenuAction('vision.threshold')}
-              use:tooltip={{ text: t.overlay.visionThreshold.replace('{n}', String(petPrefs.visionThreshold ?? 8)), position: 'top' }}
-              class="flex items-center justify-between px-2 py-1 rounded-lg text-[10px] border border-zinc-800/80 bg-zinc-900/60 text-zinc-400 hover:text-zinc-200 transition-all cursor-pointer"
-            >
-              <span class="flex items-center gap-1.5">
-                <Eye class="w-3 h-3" />
-                <span class="font-mono">{t.overlay.visionThreshold.replace('{n}', String(petPrefs.visionThreshold ?? 8))}</span>
-              </span>
-            </button>
-            <button
-              onclick={() => void runMenuAction('telemetry.toggle')}
-              use:tooltip={{ text: t.view.consentTelemetryHint, position: 'top' }}
-              class="col-span-2 flex items-center justify-between px-2 py-1 rounded-lg text-[10px] border transition-all cursor-pointer
-                     {petPrefs.telemetryEnabled !== false ? 'bg-zinc-900 border-zinc-600 text-white' : 'bg-zinc-900/60 border-zinc-800/80 text-zinc-400 hover:text-zinc-200'}"
-            >
-              <span class="flex items-center gap-1.5">
-                <Activity class="w-3 h-3" />
-                <span>{t.overlay.telemetryBtn}</span>
-              </span>
-              <span class="font-mono text-[8px] px-1 py-0.2 rounded {petPrefs.telemetryEnabled !== false ? 'bg-zinc-100 text-zinc-950 font-bold' : 'text-zinc-600'}">
-                {petPrefs.telemetryEnabled !== false ? t.overlay.stateOn : t.overlay.stateOff}
-              </span>
-            </button>
-            <button
-              onclick={() => void runMenuAction(companionFocus.phase !== 'idle' ? 'focus.stop' : 'focus.start')}
-              use:tooltip={{ text: companionFocus.phase !== 'idle' ? t.overlay.focusStop : t.overlay.focusStart, position: 'top' }}
-              class="col-span-2 flex items-center justify-between px-2 py-1 rounded-lg text-[10px] border transition-all cursor-pointer
-                     {companionFocus.phase !== 'idle' ? 'bg-zinc-900 border-zinc-600 text-white' : 'bg-zinc-900/60 border-zinc-800/80 text-zinc-400 hover:text-zinc-200'}"
-            >
-              <span class="flex items-center gap-1.5">
-                <Timer class="w-3 h-3" />
-                <span>{companionFocus.phase !== 'idle' ? t.overlay.focusStop : t.overlay.focusStart}</span>
-              </span>
-              <span class="font-mono text-[8px] px-1 py-0.2 rounded {companionFocus.phase !== 'idle' ? 'bg-zinc-100 text-zinc-950 font-bold' : 'text-zinc-600'}">
-                {companionFocus.phase !== 'idle' ? companionFocus.remainingLabel() : t.overlay.stateOff}
-              </span>
-            </button>
-          </div>
-        </div>
-
-        
-        {#if motionGroups.length > 0}
-          <div>
-            <div class="flex items-center justify-between text-[8px] font-mono uppercase tracking-wider text-zinc-500 pb-0.5 px-1">
-              <span>{t.overlay.animations}</span>
-              <span class="text-zinc-500">{motionGroups.length}</span>
-            </div>
-            <select
-              aria-label={t.overlay.animations}
-              use:tooltip={{ text: t.overlay.animations, position: 'top' }}
-              onchange={(e) => {
-                const val = e.currentTarget.value;
-                if (val) void runMenuAction('motion:' + val);
-                e.currentTarget.value = '';
-              }}
-              class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1 text-[10px] text-zinc-300 font-mono outline-none cursor-pointer hover:border-zinc-700 transition-colors"
-            >
-              <option value="" disabled selected>{t.overlay.startAnimationPlaceholder}</option>
-              {#each motionGroups as g}
-                <option value={g} class="bg-zinc-950 text-zinc-200">{g}</option>
-              {/each}
-            </select>
-          </div>
-        {/if}
-
-        
-        <div>
-          <div class="flex items-center justify-between text-[8px] font-mono uppercase tracking-wider text-zinc-500 pb-0.5 px-1">
-            <span>{t.overlay.scenariosTitle}</span>
-          </div>
-          {#if fallbackScenarioList.length === 0}
-            <p class="px-2 py-1.5 rounded-lg border border-dashed border-zinc-800 text-[10px] text-zinc-500">
-              {t.overlay.scenariosEmpty}
-            </p>
-          {:else}
-          {#each fallbackScenarioList as sc (sc.id)}
-            <button
-              onclick={() => void runMenuAction('scenario:run:' + sc.id)}
-              disabled={!sc.enabled}
-              class="w-full flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-zinc-900/60 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-200 hover:text-white transition-all cursor-pointer disabled:opacity-40 text-left mb-1"
-              use:tooltip={{ text: sc.trigger || sc.name, position: 'top' }}
-            >
-              <span class="truncate font-semibold">{sc.name}</span>
-              <span class="font-mono text-[8px] text-zinc-500 truncate shrink-0">«{sc.trigger}»</span>
-            </button>
-          {/each}
-          {/if}
-        </div>
-
-        
-        <div class="pt-1 border-t border-zinc-800/80">
-          <button
-            onclick={() => void runMenuAction('close')}
-            use:tooltip={{ text: t.overlay.closeOverlay, position: 'top' }}
-            class="w-full py-1 px-2 rounded-lg text-[10px] text-zinc-400 hover:text-red-300 hover:bg-red-950/40 border border-transparent hover:border-red-900/50 flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-          >
-            <X class="w-3 h-3" />
-            <span>{t.overlay.closeOverlay}</span>
-          </button>
-        </div>
-      </div>
+      {#key browserMenuRevision}
+        <CompanionMenuPanel
+          charName={(char as any)?.name || ''}
+          charAvatar={charAvatar}
+          visualKind={visual.kind}
+          mood={companionStore.mood}
+          chatLabel={companionStore.sessionChatLabel}
+          thinking={companionStore.thinking}
+          voiceOn={companionStore.voiceOn}
+          textChatActive={textChat}
+          isSleeping={companionStore.isSleeping}
+          proactivityPreset={(petPrefs as any).proactivityPreset || 'normal'}
+          speakGapMin={petPrefs.speakGapMin ?? 5}
+          passiveVisionEnabled={petPrefs.passiveVisionEnabled}
+          visionIntervalSec={petPrefs.visionIntervalSec ?? 120}
+          visionThreshold={petPrefs.visionThreshold ?? 8}
+          remoteVisionEnabled={petPrefs.remoteVisionEnabled}
+          telemetryEnabled={petPrefs.telemetryEnabled !== false}
+          eyeTracking={petPrefs.eyeTracking}
+          clickThrough={companionStore.clickThrough}
+          alwaysOnTop={companionStore.alwaysOnTop}
+          sizePreset={currentSizePreset()}
+          focusActive={companionFocus.phase !== 'idle'}
+          focusLabel={companionFocus.phase !== 'idle' ? companionFocus.remainingLabel() : t.overlay.stateOff}
+          motionGroups={motionGroups}
+          scenarios={fallbackScenarioList as any}
+          reminders={fallbackReminderList as any}
+          screenDenied={isToolDenied('take_screenshot')}
+          clipboardDenied={isToolDenied('read_clipboard')}
+          bind:wakePhrases={wakePhrasesFb}
+          bind:wakeMode={wakeModeFb}
+          onAction={(id) => void runMenuAction(id)}
+          onClose={hideMenuNow}
+          onSaveWake={saveWakeFb}
+          onCancelReminder={(id) => void companionStore.cancelReminder(id)}
+          onHeaderMouseDown={handleMenuHeaderMouseDown}
+        />
+      {/key}
     </div>
   {/if}
 </div>

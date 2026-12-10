@@ -165,7 +165,7 @@ export function formatCharacterDiaryMarkdown(
     `# Diary Entry: ${charName} — ${date}`,
     ``,
     `## Internal State`,
-    `- Primary Emotion: ${charState.internal_state.primary_emotion} (intensity: ${charState.internal_state.intensity}/10)`,
+    `- Primary Emotion: ${charState.internal_state.primary_emotion} (intensity: ${charState.internal_state.intensity}/5)`,
     `- Psychological Tension: ${charState.internal_state.psychological_tension}`,
     `- Cognitive Agenda: ${charState.cognitive_drive.active_agenda}`,
     ``,
@@ -186,6 +186,13 @@ export class MemoryStore {
 
 
   private loadToken = 0;
+  private loadedCharacter = '';
+  private loadedChat = '';
+
+  hasLoadedMemory(character: string, chat: string): boolean {
+    return this.charName === character && this.chatId === chat
+      && this.loadedCharacter === character && this.loadedChat === chat;
+  }
 
   memoryMd = $state<string>('');
   userMd = $state<string>('');
@@ -310,6 +317,22 @@ export class MemoryStore {
     const token = ++this.loadToken;
     this.charName = charName;
     if (chatId !== undefined) this.chatId = chatId ?? '';
+    const requestedChat = this.chatId;
+    if (this.loadedCharacter !== charName || this.loadedChat !== requestedChat) {
+      const empty = new MemoryStore();
+      this.memoryMd = '';
+      this.userMd = '';
+      this.charState = empty.charState;
+      this.userState = empty.userState;
+      this.topics = [];
+      this.activeTopic = null;
+      this.selectedDiary = null;
+      this.agentLogs = '';
+      this.lastPrompt = '';
+      this.lastAutoRun = null;
+      this.batchProgress = empty.batchProgress;
+      this.lastSentTopicsText = '';
+    }
     this.isLoading = true;
 
     try {
@@ -336,6 +359,8 @@ export class MemoryStore {
         this.topics = Array.isArray(resp.topics) ? resp.topics : [];
         this.agentLogs = resp.agent_logs || '';
         this.lastPrompt = resp.last_prompt || '';
+        this.loadedCharacter = charName;
+        this.loadedChat = requestedChat;
 
         const std = this.topics.filter((t) => !t.is_diary);
         this.activeTopic = std.find((t) => t.file_name === this.activeTopic?.file_name) ?? std[0] ?? null;
@@ -351,6 +376,8 @@ export class MemoryStore {
       appLogger.warn('memory', `get_soul_memory IPC fallback: ${String((err as Error)?.message || err)}`);
       this.memoryMd = '';
       this.userMd = '';
+      this.loadedCharacter = '';
+      this.loadedChat = '';
     } finally {
       if (token === this.loadToken) this.isLoading = false;
     }
@@ -489,12 +516,13 @@ export class MemoryStore {
 
   async generateDiary(entryText?: string, silent = false): Promise<string | null> {
     this.isGeneratingDiary = true;
+    const { charName, chatId } = this;
     try {
       let finalEntryText = entryText;
       if (!finalEntryText) {
         try {
           const { generateDiaryWithLlm } = await import('../soul-memory-agent');
-          const generated = await generateDiaryWithLlm(this.charName, this.chatId);
+          const generated = await generateDiaryWithLlm(charName, chatId);
           if (generated) {
             finalEntryText = generated;
           }
@@ -504,12 +532,12 @@ export class MemoryStore {
       }
 
       const entry = await invoke<string>('generate_diary_entry', {
-        charName: this.charName,
-        chatId: this.chatId || null,
+        charName,
+        chatId: chatId || null,
         entryText: finalEntryText ?? null,
       });
       if (!silent) sow_toast(i18n.t.modalSoulMemory.toasts.diaryCreated, 'Soul Memory', 'success');
-      await this.loadMemory(this.charName, this.chatId);
+      if (this.charName === charName && this.chatId === chatId) await this.loadMemory(charName, chatId);
       return entry;
     } catch (err: any) {
       if (!silent) sow_toast(err?.toString() || i18n.t.modalSoulMemory.toasts.diaryError, 'Soul Memory', 'error');
@@ -595,12 +623,12 @@ export class MemoryStore {
     }
   }
 
-  async saveLastPrompt(promptText: string): Promise<void> {
-    this.lastPrompt = promptText;
+  async saveLastPrompt(promptText: string, charName = this.charName, chatId = this.chatId): Promise<void> {
+    if (this.hasLoadedMemory(charName, chatId)) this.lastPrompt = promptText;
     try {
       await invoke('save_last_prompt', {
-        charName: this.charName,
-        chatId: this.chatId || null,
+        charName,
+        chatId: chatId || null,
         promptText,
       });
     } catch (err) {

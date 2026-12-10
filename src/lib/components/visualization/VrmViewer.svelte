@@ -443,8 +443,12 @@
     const raw = clock ? clock.getDelta() : (now - lastFrameAt) / 1000;
     lastFrameAt = now;
     const dt = Math.min(0.1, Math.max(0.0005, raw));
+    const steps = Math.max(1, Math.min(6, Math.ceil(dt / (1 / 60))));
+    const h = dt / steps;
     try {
-      if (mixer) mixer.update(dt);
+      if (mixer) {
+        for (let i = 0; i < steps; i++) mixer.update(h);
+      }
       applyExpressionBlend(dt);
       try {
         if (jawForVrm !== vrm) {
@@ -456,7 +460,8 @@
       if (vrm) {
         const s = (vrm as any).scene;
         if (s) {
-          const phys = companionPhysics.update(dt);
+          let phys = companionPhysics.update(h);
+          for (let i = 1; i < steps; i++) phys = companionPhysics.update(h);
           const wp = worldPerPixel();
           const isV0 = (vrm as any)?.meta?.metaVersion === '0';
           const baseRotY = isV0 ? Math.PI : 0;
@@ -474,8 +479,10 @@
         }
         const maybeUpdate = (vrm as any).update;
         if (typeof maybeUpdate === 'function') {
-          const r = maybeUpdate.call(vrm, dt);
-          if (r && typeof r.catch === 'function') r.catch(() => {});
+          for (let i = 0; i < steps; i++) {
+            const r = maybeUpdate.call(vrm, h);
+            if (r && typeof r.catch === 'function') r.catch(() => {});
+          }
         }
       }
       if (renderer && scene && camera) {

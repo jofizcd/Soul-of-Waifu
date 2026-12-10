@@ -11,6 +11,7 @@ export const COMPANION_DECISION_JSON_SCHEMA: Record<string, unknown> = {
       enum: ['speak', 'idle', 'micro_react', 'inner_thought', 'use_tool'],
       description: 'The single next action.',
     },
+    grounded_in: { type: 'array', items: { type: 'string' } },
     spoken_response: {
       type: 'string',
       description: 'Required only when action is speak: one or two sentences.',

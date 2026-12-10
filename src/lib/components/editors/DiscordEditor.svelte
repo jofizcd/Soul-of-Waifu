@@ -7,9 +7,11 @@
   import { i18n } from '../../i18n/translations.svelte';
   import { ruEditorDiscord, enEditorDiscord } from '../../i18n/editor_discord';
   import { nav, syncDiscordRpcForTab } from '../../stores/navigation.svelte';
+  import { clearDiscordRpc } from '../../ipc';
   import { tooltip } from '../../utils/tooltip';
   import SowSelect from '../ui/SowSelect.svelte';
   import SowSpinBox from '../ui/SowSpinBox.svelte';
+  import SowSwitch from '../ui/SowSwitch.svelte';
   import {
     Check,
     ArrowLeft,
@@ -212,6 +214,15 @@
     settingsStore.setApiKey('DISCORD_BOT_TOKEN', '');
     discordStore.saveConfig({ token: '' });
     sow_toast(t.toastTokenCleared, t.toastSection, 'info', 2000);
+  }
+  function handleRpcChange(enabled: boolean) {
+    settingsStore.system.discordRpcEnabled = enabled;
+    settingsStore.saveSystem();
+    if (enabled) {
+      syncDiscordRpcForTab(nav.activeTab, 'discord');
+    } else {
+      void clearDiscordRpc();
+    }
   }
 </script>
 <div class="h-full flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] overflow-hidden font-sans">
@@ -628,6 +639,17 @@
             </div>
           </div>
         </div>
+      </div>
+      <div class="rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] p-6 backdrop-blur-xl shadow-xl flex items-center justify-between gap-4">
+        <div>
+          <h2 class="text-xs font-semibold text-white/80">{t.rpcTitle}</h2>
+          <p class="text-[11px] text-white/45 mt-0.5">{t.rpcDesc}</p>
+        </div>
+        <SowSwitch
+          checked={settingsStore.system.discordRpcEnabled}
+          ariaLabel={t.rpcTitle}
+          onchange={handleRpcChange}
+        />
       </div>
       <div class="h-16 w-full shrink-0" aria-hidden="true"></div>
     </div>

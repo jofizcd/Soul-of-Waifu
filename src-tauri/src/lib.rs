@@ -19,27 +19,8 @@ fn get_system_status() -> SystemStatus {
         gpu_backend: "CUDA / Vulkan (Auto-detected)".to_string(),
     }
 }
-#[cfg(target_os = "linux")]
-fn configure_linux_webkit_env() {
-    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_some() {
-        return;
-    }
-    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty())
-        || std::env::var("XDG_SESSION_TYPE").is_ok_and(|value| value.eq_ignore_ascii_case("wayland"));
-    let nvidia = std::fs::read_dir("/sys/class/drm").is_ok_and(|entries| {
-        entries.flatten().any(|entry| {
-            std::fs::read_to_string(entry.path().join("device/vendor"))
-                .is_ok_and(|vendor| vendor.trim() == "0x10de")
-        })
-    });
-    if wayland || nvidia {
-        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
-    }
-}
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    #[cfg(target_os = "linux")]
-    configure_linux_webkit_env();
     std::panic::set_hook(Box::new(|info| {
         let payload = info
             .payload()
@@ -256,7 +237,7 @@ pub fn run() {
             commands::companion::open_companion_menu_window,
             commands::companion::close_companion_menu_window,
             commands::companion::get_companion_character,
-            commands::companion::take_companion_menu_payload,
+            commands::companion::companion_menu_ready,
             commands::companion::send_companion_menu_action,
             commands::companion::update_companion_hitboxes,
             commands::companion::set_companion_click_through,
@@ -284,6 +265,7 @@ pub fn run() {
             commands::memory::generate_diary_entry,
             commands::memory::update_soul_memory,
             commands::memory::commit_memory_update,
+            commands::memory::apply_soul_memory_batch,
             commands::memory::open_memory_folder,
             commands::memory::delete_soul_memory_file,
             commands::memory::create_soul_memory_topic,

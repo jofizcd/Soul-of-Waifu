@@ -69,6 +69,8 @@ export interface PromptEngineInput {
   characterInformation: string;
   characterTitle?: string;
   systemPrompt?: string;
+  systemTemplateOverride?: string;
+  requestContextData?: string;
   exampleMessages?: string;
   scenario?: string;
   selectedPresetId: string;
@@ -907,7 +909,7 @@ function ensureTrailingUserTurn(messages: LlmMessage[]): void {
 
 
 const SYSTEM_DROP_PRIORITY: PromptBlock['key'][] = [
-  'examples', 'memory', 'tools', 'state', 'author', 'lore', 'summary', 'persona', 'scenario', 'character',
+  'examples', 'author', 'lore', 'summary', 'memory', 'tools', 'state', 'persona', 'scenario', 'character',
 ];
 
 
@@ -920,9 +922,21 @@ function dropSystemBlocksToFit(
   const total = () => blocks.map((b) => b.content).filter((c) => c.trim()).join('\n\n');
   for (const key of SYSTEM_DROP_PRIORITY) {
     if (counter(total()) <= targetTokens) break;
-    const idx = blocks.findIndex((b) => b.key === key);
-    if (idx < 0) continue;
-    blocks.splice(idx, 1);
+    if (key === 'memory') {
+      for (let i = blocks.length - 1; i >= 0 && counter(total()) > targetTokens; i--) {
+        const block = blocks[i];
+        if (block.key !== key) continue;
+        const excess = counter(total()) - targetTokens;
+        const budget = block.tokens - excess - 2;
+        const content = budget >= 48 ? truncateMemoryBlock(block.content, budget, counter) : '';
+        if (content) blocks[i] = { ...block, content, tokens: counter(content) };
+        else blocks.splice(i, 1);
+      }
+    } else {
+      const idx = blocks.findIndex((b) => b.key === key);
+      if (idx < 0) continue;
+      blocks.splice(idx, 1);
+    }
     dropped.push(key);
   }
   return { blocks, dropped };
@@ -948,6 +962,18 @@ function truncateTextToTokens(text: string, maxTokens: number, counter: TokenCou
     return counter(s) <= maxTokens ? s : '';
   }
   return out.join('\n');
+}
+
+function truncateMemoryBlock(text: string, budget: number, counter: TokenCounter): string {
+  const fitted = truncateTextToTokens(text, budget, counter);
+  if (fitted.includes('\n') || counter(text) <= budget) return fitted;
+  const boundary = text.indexOf('\n');
+  if (boundary < 0) return fitted;
+  const header = text.slice(0, boundary);
+  const remaining = budget - counter(header) - 2;
+  if (remaining <= 0) return '';
+  const body = truncateTextToTokens(text.slice(boundary + 1), remaining, counter);
+  return body.trim() ? `${header}\n${body}` : '';
 }
 
 function contentText(content: LlmContent): string {
@@ -1045,7 +1071,9 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
         : undefined
   );
 
-  if (resolvedPreset) {
+  if (input.systemTemplateOverride !== undefined) {
+    template = input.systemTemplateOverride;
+  } else if (resolvedPreset) {
     template = resolvedPreset.prompt ?? resolvedPreset.content ?? '';
     order = Array.isArray(resolvedPreset.order) && resolvedPreset.order.length > 0 ? [...resolvedPreset.order] : [];
   } else if (input.systemPrompt?.trim() && !isBuiltinPresetName(input.systemPrompt)) {
@@ -1088,10 +1116,23 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
   const scenarioTextForBlock = (input.scenario || '').trim();
   const scenarioBlock = scenarioTextForBlock ? `[SCENARIO & CURRENT SITUATION]\n${scenarioTextForBlock}` : '';
   const stateBlock = buildStateBlock(input);
-  const memoryText = (input.extraSystemBlocks || [])
+  const contextBlocks = (input.extraSystemBlocks || [])
     .filter((b) => b && b.trim())
-    .map((b) => applyMacros(b, input.characterName, input.userName, input.userDescription, fullExtras))
-    .join('\n\n');
+    .map((b) => applyMacros(b, input.characterName, input.userName, input.userDescription, fullExtras));
+  const isMemory = (block: string) => /^\[(?:CHARACTER PSYCHOLOGY|USER PROFILE & RELATIONSHIP)|^--- \[(?:DEEP MEMORY|DIARY ENTRY):/i.test(block);
+  const memories = contextBlocks.filter(isMemory);
+  const additionalContext = contextBlocks.filter((block) => !isMemory(block));
+  let memoryBudget = unlimited ? Infinity : Math.floor(maxContext * 0.15);
+  const memoryBlocks = memories.flatMap((block, index) => {
+    const share = Math.floor(memoryBudget / (memories.length - index));
+    if (share < 24) return [];
+    const content = truncateMemoryBlock(block, share, counter);
+    if (!content) return [];
+    const tokens = counter(content);
+    memoryBudget -= tokens + 2;
+    return [{ key: 'memory' as const, title: 'Soul Memory', content, tokens }];
+  });
+  const memoryText = [...memoryBlocks.map((block) => block.content), ...additionalContext].join('\n\n');
 
   const renderedSys = template ? applyMacros(template, input.characterName, input.userName, input.userDescription, fullExtras) : '';
   const renderedChar = charBlock ? applyMacros(charBlock, input.characterName, input.userName, input.userDescription, fullExtras) : '';
@@ -1165,7 +1206,8 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
     return 0;
   });
 
-  const userTextTokens = counter(input.pendingUserText || '');
+  const requestText = [input.requestContextData, input.pendingUserText].filter(Boolean).join('\n\n');
+  const userTextTokens = counter(requestText);
 
 
   const coreTokens =
@@ -1237,8 +1279,10 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
     systemBlocks.push({ key: 'state', title: 'State & Variables', content: renderedState, tokens: bd.state });
   }
 
-  if (memoryText.trim()) {
-    systemBlocks.push({ key: 'memory', title: 'Soul Memory', content: memoryText.trim(), tokens: bd.memory });
+  systemBlocks.push(...memoryBlocks);
+  if (additionalContext.length) {
+    const content = additionalContext.join('\n\n');
+    systemBlocks.push({ key: 'memory', title: 'Additional Context', content, tokens: counter(content) });
   }
   if (renderedExamples.trim() && !systemBlocks.some((b) => b.key === 'examples')) {
     systemBlocks.push({ key: 'examples', title: 'Example Dialogue', content: renderedExamples, tokens: bd.examples || 0 });
@@ -1257,7 +1301,7 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
     ? applyMacros(rawNote, input.characterName, input.userName, input.userDescription, fullExtras)
     : '';
   const directorBlock = formatCanonicalDirectorDirective(resolvedNote, input.userName || 'User');
-  const finalText = { value: input.pendingUserText || '' };
+  const finalText = { value: requestText };
   if (activated.scenario.length) {
     const scenarioRendered = activated.scenario.map((e) =>
       `EVENT: ${applyMacros(e, input.characterName, input.userName, input.userDescription, fullExtras)}`,
@@ -1300,7 +1344,7 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
     }
     for (const key of dropped.dropped) {
       if (key === 'examples') bd.examples = 0;
-      else if (key === 'memory') bd.memory = 0;
+      else if (key === 'memory') bd.memory = systemBlocksFinal.filter((block) => block.key === 'memory').reduce((n, block) => n + block.tokens, 0);
       else if (key === 'tools') bd.tools = 0;
       else if (key === 'state') bd.state = 0;
       else if (key === 'summary') bd.summary = 0;

@@ -485,6 +485,17 @@ impl EmbeddingService {
         k: usize,
         prompt_len_hint: usize,
     ) -> Vec<(usize, f32)> {
+        Self::retrieve_top_passages(query, targets, floor, margin, k, prompt_len_hint)
+            .into_iter().map(|(index, score, _)| (index, score)).collect()
+    }
+    pub fn retrieve_top_passages(
+        query: &str,
+        targets: &[String],
+        floor: f32,
+        margin: f32,
+        k: usize,
+        prompt_len_hint: usize,
+    ) -> Vec<(usize, f32, String)> {
         if targets.is_empty() || k == 0 {
             return Vec::new();
         }
@@ -499,6 +510,13 @@ impl EmbeddingService {
                 return Self::fallback_token_matches(query, targets, floor)
                     .into_iter()
                     .take(k)
+                    .map(|(index, score)| {
+                        let chunks = Self::chunk_text(&targets[index], PASSAGE_CHUNK_CHARS, PASSAGE_CHUNK_OVERLAP);
+                        let passage = Self::fallback_token_matches(&effective_prompt, &chunks, 0.0)
+                            .first().and_then(|(chunk, _)| chunks.get(*chunk))
+                            .cloned().or_else(|| chunks.into_iter().next()).unwrap_or_default();
+                        (index, score, passage)
+                    })
                     .collect();
             }
         };
@@ -508,6 +526,7 @@ impl EmbeddingService {
             Self::encode(&context_part, true)
         };
         let mut scored: Vec<(usize, f32)> = Vec::new();
+        let mut passages = std::collections::HashMap::new();
         for (idx, target) in targets.iter().enumerate() {
             if target.trim().is_empty() {
                 continue;
@@ -517,16 +536,20 @@ impl EmbeddingService {
                 continue;
             }
             let embs = Self::encode_batch(&chunks, false);
-            let mut best: Option<f32> = None;
-            for e in embs.into_iter().flatten() {
-                let s = Self::weighted_query_score(&prompt_emb, context_emb.as_deref(), &e);
-                best = Some(best.map_or(s, |b: f32| b.max(s)));
-            }
-            if let Some(s) = best {
-                scored.push((idx, s));
+            let best = chunks.into_iter().zip(embs)
+                .filter_map(|(chunk, embedding)| embedding.map(|e| {
+                    (chunk, Self::weighted_query_score(&prompt_emb, context_emb.as_deref(), &e))
+                }))
+                .max_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((passage, score)) = best {
+                scored.push((idx, score));
+                passages.insert(idx, passage);
             }
         }
         Self::select_top_k_with_margin(scored, floor, margin, k)
+            .into_iter()
+            .filter_map(|(index, score)| passages.remove(&index).map(|p| (index, score, p)))
+            .collect()
     }
     pub fn rerank_lore_candidates(
         query_prompt: &str,

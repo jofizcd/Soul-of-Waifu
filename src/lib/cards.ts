@@ -339,7 +339,7 @@ export function convertShardToCardV2(shard: CharacterShard, charName: string): T
       scenario: shard.scenario || '',
       first_mes: shard.first_message || '',
       mes_example: shard.example_messages || '',
-      creator_notes: 'Exported from Soul of Waifu v3.0.1',
+      creator_notes: 'Exported from Soul of Waifu v3.0.2',
       ...(shard.character_title?.trim()
         ? { character_title: shard.character_title.trim() }
         : {}),

@@ -92,6 +92,7 @@ export function buildArbiterPrompt(
     '      "prompt": "Immersive in-character role play action in current scene language posted to chat when chosen with *actions in italics* and dialogue in quotes (e.g. \'*Inspects the counter and speaks quietly to the merchant:* \\"Tell me, friend, do you carry anything unusual?\\"\')",',
     '      "type": "encounter|discovery|visitor|twist|romance|rest|none (rest = quiet downtime action: camp, talk, tend wounds, explore calmly)",',
     '      "companion": "CompanionName or null (optional: set when this tactical idea/initiative is suggested by a party member based on their personality)",',
+    '      "recipient": "Exact name of the active companion or NPC addressed by this choice, or null",',
     '      "faction": { "factionId": "FactionName", "label": "Faction context" },',
     '      "ability": { "abilityId": "AbilityName", "label": "Ability activation" },',
     '      "check": { "stat": "Persuasion|Stealth|Athletics", "dc": 12, "dcWord": "easy|normal|hard" }',
@@ -112,7 +113,7 @@ export function buildArbiterPrompt(
     ...schema,
     '',
     '<rules_for_state_commands>',
-    '- Extract consequences directly from the narrative (damage taken, items discovered/lost, clocks ticking, quest milestones reached).',
+    '- Extract mechanical consequences from the narrative (damage, items, clocks, quests). NPC arrivals are decided by the NPC rules below; the narrator only describes the surroundings.',
     '- If no state changes occurred for a specific property, omit that command or leave state_commands empty.',
     '- Cap active danger clocks to at most 4 simultaneous threats (the engine hard-caps the live list at the same number and will archive the oldest live one if you exceed it). Advance existing clocks with `clock` ONLY if they are already present in Active Danger Clocks. To create a NEW clock or countdown, use `newclock`. To retire a threat the hero has already defused WITHOUT filling it (a bomb disarmed, a guard persuaded, a plot abandoned), use `resolveclock`.',
     '- Progress or complete existing quests when milestones are reached (use status "completed"; "done"/"complete" are accepted as aliases). Mark stepwise progress with "objective" (exact objective text) when only a sub-step is done — the engine completes the objective and only auto-completes the quest when all objectives are done. Introduce new quests with `newquest` only for significant new narrative objectives.',
@@ -143,14 +144,18 @@ export function buildArbiterPrompt(
     '</use_effect_rules>',
     '',
     '<choice_generation_rules>',
+    '- For dialogue addressed to a specific character, set "recipient" to their exact cast name and name them in the prompt. "companion" identifies who proposed the idea; it does not identify who should answer.',
     '- For choices, provide 2-4 tactically diverse options. For each choice provide both "text" (concise 3-7 word button label) AND "prompt" (detailed in-character roleplay action/dialogue with *actions in italics* and quotes for dialogue). When party companions are present, attribute 1 (or at most 2) choices to a specific companion via "companion": "CompanionName" if that idea reflects their unique expertise, class, or personality. If an upcoming choice involves a risky or uncertain action, attach "check": { "stat": "SkillName", "dc": number, "dcWord": "easy|normal|hard" } to that choice.',
     '- **CONTEXTUAL ITEM-DRIVEN CHOICES (Selective & Tactical):** Do NOT spam item options in ordinary conversation or peaceful exploration. ONLY when the immediate situation presents a specific physical obstacle, hazard, wound, darkness, lock, or tactical challenge that directly corresponds to an available tool, key, potion, or consumable in the party\'s pack, you may offer at most ONE (1) creative item-use choice (e.g., using lockpicks on a stuck mechanism, lighting a torch in pitch darkness, or applying a healing draught to a wounded ally). Keep standard dialogue, observation, and skill-based approaches as the primary options.',
     '- CRITICAL SITUATION CHOICES: when the party is in grave peril (Hero/ally <= 25% HP, downed ally, threat clock nearly full, or a live threat), ensure at least one choice provides an emergency survival, tactical defense, triage/healing, or retreat option.',
     '- REST CHOICES: when the Tension line says calm, or a rest is in progress, or a crisis was just resolved (victory cooldown), include at least one choice with "type": "rest" — a genuinely quiet action (make camp, talk things over, tend wounds, scout calmly, tie up loose ends). A rest choice must NEVER smuggle in danger: no ambush during camp, no stranger with a knife, no "quiet before the storm" twist hidden inside. Rest means rest.',
-    '- CALM TRIO (MANDATORY in calm/rest/victory-cooldown): never output 3x rest/none. Every calm set MUST contain: (a) one rest-action, (b) one talk-to-N-about-specific-topic (set "companion" to the speaker and name the concrete topic in text, e.g. talk to Mira about the scar), (c) one scout/next-step hint pointing at a visible exit, open quest, or ticking clock. If no exit or quest is visible, telegraph one (a rumor, a track, a light ahead) instead of stalling.',
+    '- CALM TRIO (MANDATORY in calm/rest/victory-cooldown): include a rest action, a conversation about a concrete topic if a character is present (set "recipient" to their exact name), and a next step linked to a visible exit, quest, clock, or clue.',
     '</choice_generation_rules>',
     '',
     '<pacing_rules>',
+    ...(verbEnabled(scene, 'npc') ? [
+      '- Introduce a new named NPC when the party seeks a plausible contact and no suitable character is present, or when a new local can naturally provide a clue or interaction. Register them this turn with an "npc" command giving their name, role and personality. The preset cast is only the starting roster. Use "npcdel" for NPCs who have actually left, where enabled. Respect the active NPC limit and never add a duplicate.',
+    ] : []),
     '- Read the Tension line in Current Scene Stats as the campaign pulse and OBEY the Narrative Rhythm block. Calm after victory is a valley (max 2 turns), not a void to fill — a silent valley with no hook and no exit is a pacing bug.',
     '- VICTORY COOLDOWN (narrow, max 2 turns): within 2 turns of a resolved MAJOR crisis, NEVER open an UNPREPARED front out of nowhere: no surprise ambushes, no instant replacement enemies, no untelegraphed clocks/trials. But telegraphed continuations are REQUIRED: a foreshadowed threat arriving, a quest that naturally follows from what just happened, fallout that was set up earlier, a friendly arrival / rumor / find. The cooldown bans ambushes, not consequences — never answer victory with pure stillness.',
     '- REST TURNS: when the player action carries a "[Rest: ...]" marker, the engine already applied recovery. Freeze ESCALATION only: NO clock advances, NO new threats, NO danger of any kind. Story still moves: you MUST include one quiet hook (non-danger quest step, friendly NPC arrival, useful find, calm talk with a concrete topic, loose end) and point at one visible next step. Rest means no danger — not no story.',
@@ -197,6 +202,9 @@ function buildSceneStatsBlock(session: StageSessionState, scene: SoulStageScene)
   const lines: string[] = ['### Current Scene Stats (ground all effects in these facts):'];
   const r = session.resources || {};
   lines.push(`- Hero HP: ${r.hp ?? 20}/${r.maxHp ?? 20}, Gold: ${r.gold ?? 0}`);
+  const activeNpcs = (session.npcs || []).filter((npc) => npc.active);
+  const npcCap = Math.max(1, Math.min(8, Number(scene.npc_cap ?? 3) || 3));
+  lines.push(`- Active NPCs (${activeNpcs.length}/${npcCap}): ${activeNpcs.map((npc) => npc.name).join(', ') || 'none'}.`);
 
   const trackers = (session.customResources || []).filter((t) => !t.hidden);
   if (trackers.length > 0) {
@@ -562,6 +570,7 @@ export function parseArbiterOutput(
         prompt: promptVal,
         type: type as any,
         companion: companionVal,
+        recipient: typeof c.recipient === 'string' ? c.recipient.trim() || null : null,
         check: choiceCheck,
         faction: choiceFaction,
         ability: choiceAbility,

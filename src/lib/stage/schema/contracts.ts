@@ -331,6 +331,7 @@ export interface StageChoice {
   prompt?: string;
   type: 'encounter' | 'discovery' | 'visitor' | 'twist' | 'romance' | 'rest' | 'none';
   companion?: string;
+  recipient?: string | null;
   check?: { stat: string; dc?: number; dcWord?: 'easy' | 'normal' | 'hard' };
   faction?: { factionId: string; label?: string };
   ability?: { abilityId: string; label?: string };

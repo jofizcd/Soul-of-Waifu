@@ -213,6 +213,8 @@ export class EmotionBodyEngine {
   private nextAccentAt = 0;
   private lastAccent: AccentId | null = null;
   private enabled = true;
+  private smoothedBones = new Map<string, number>();
+  private smoothedParams = new Map<string, number>();
   private style: SowEmotionStyle = 'natural';
   private gestureDensity = 0.65;
   private variant: 'A' | 'B' | 'C' = 'A';
@@ -332,6 +334,8 @@ export class EmotionBodyEngine {
     this.accent = null;
     this.nextAccentAt = 0;
     this.lastAccent = null;
+    this.smoothedBones.clear();
+    this.smoothedParams.clear();
   }
 
   get tier(): RigTier {
@@ -451,19 +455,20 @@ export class EmotionBodyEngine {
       envelope = Math.max(0, Math.min(rise, fall));
       const amp = envelope * Math.min(1.15, intensity + 0.18);
       pose = addPose(pose, this.accent.pose, amp);
+      const hfGain = step <= 1 / 50 ? 1 : Math.max(0.35, Math.min(1, 1 / 50 / step));
       if (this.accent.spec.tremble) {
-        const tremble = this.accent.spec.tremble * envelope;
-        const wave = Math.sin(now * Math.PI * 2 * 5.5);
+        const tremble = this.accent.spec.tremble * envelope * hfGain;
+        const wave = Math.sin(now * Math.PI * 2 * 2.6);
         pose.bones.spine = (pose.bones.spine ?? 0) + wave * tremble;
         pose.bones.neck = (pose.bones.neck ?? 0) + wave * tremble * 0.65;
         pose.bones.head = (pose.bones.head ?? 0) + wave * tremble * 0.4;
       }
       if (this.accent.spec.shake) {
-        const wave = Math.sin(now * Math.PI * 2 * 3.4);
-        pose.params.SowAngleX = (pose.params.SowAngleX ?? 0) + wave * this.accent.spec.shake * envelope;
+        const wave = Math.sin(now * Math.PI * 2 * 2.0);
+        pose.params.SowAngleX = (pose.params.SowAngleX ?? 0) + wave * this.accent.spec.shake * envelope * hfGain;
       }
       if (this.accent.spec.wristOsc) {
-        const wave = Math.sin(now * Math.PI * 2 * 2.7) * this.accent.spec.wristOsc * envelope;
+        const wave = Math.sin(now * Math.PI * 2 * 1.9) * this.accent.spec.wristOsc * envelope * hfGain;
         for (const side of ['L', 'R'] as const) {
           if (Math.abs(pose.arms[side].wrist) < 0.001) continue;
           pose.arms[side] = { ...pose.arms[side], wrist: pose.arms[side].wrist + wave };
@@ -471,7 +476,36 @@ export class EmotionBodyEngine {
       }
     }
     this.applyArmLife(pose, now, intensity);
-    return this.toOutput(pose, this.ctx, intensity);
+    return this.smoothOutput(this.toOutput(pose, this.ctx, intensity), step);
+  }
+
+  private smoothOutput(raw: EmotionBodyOutput, dt: number): EmotionBodyOutput {
+    if (dt <= 0) return raw;
+    const alpha = 1 - Math.exp(-dt * 55);
+    const blendMap = (
+      prev: Map<string, number>,
+      target: Record<string, number>,
+      epsilon: number,
+    ): Record<string, number> => {
+      const out: Record<string, number> = {};
+      const keys = new Set([...prev.keys(), ...Object.keys(target)]);
+      const next = new Map<string, number>();
+      for (const key of keys) {
+        const goal = target[key] ?? 0;
+        const value = (prev.get(key) ?? 0) + (goal - (prev.get(key) ?? 0)) * alpha;
+        if (Math.abs(value) > epsilon) {
+          out[key] = value;
+          next.set(key, value);
+        }
+      }
+      prev.clear();
+      for (const [key, value] of next) prev.set(key, value);
+      return out;
+    };
+    const bones = blendMap(this.smoothedBones, raw.bones, 0.001);
+    const params = blendMap(this.smoothedParams, raw.params, 0.0001);
+    const hasOutput = Object.keys(bones).length > 0 || Object.keys(params).length > 0;
+    return { bones, params, ik: raw.ik, weight: hasOutput ? raw.weight : 0 };
   }
 
   private applyArmLife(pose: EmotionPoseSnapshot, now: number, intensity: number): void {

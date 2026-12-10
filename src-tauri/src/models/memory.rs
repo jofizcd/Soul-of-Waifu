@@ -260,9 +260,13 @@ pub struct MemorySearchResult {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SoulMemoryDeltaMessage {
     pub role: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     pub content: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
+    #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
+    pub message_ref: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PrepareMemoryUpdateResponse {
@@ -277,6 +281,14 @@ pub struct PrepareMemoryUpdateResponse {
     pub msg_count: usize,
     pub processed_until: u64,
     pub has_more: bool,
+    pub batch_stamp: Option<String>,
+}
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SoulMemoryBatchChange {
+    Save { file_type: String, content: String },
+    Delete { file_name: String },
+    Diary { content: String },
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemoryBatchProgress {

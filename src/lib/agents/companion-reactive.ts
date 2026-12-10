@@ -17,7 +17,6 @@ export interface ReactiveSnapshot {
 export type ReactiveEffect =
   | { kind: 'mood'; mood: CompanionMood }
   | { kind: 'motion'; group: 'idle' | 'happy' | 'sad' | 'surprise' | 'neutral' }
-  | { kind: 'speak'; line: string }
   | { kind: 'affect'; delta: Partial<Record<'valence' | 'arousal', number>> }
   | { kind: 'note'; detail: string };
 export interface ReactiveRule {
@@ -49,13 +48,10 @@ const noticedNewApp: ReactiveRule = {
   order: 20,
   cooldownMs: 5 * minute,
   when: (e, s) => e.type === 'os.window' && !s.busy && !s.isSleeping && s.idleMinutes >= 1,
-  effects: (_e, s) => [
+  effects: () => [
     { kind: 'mood', mood: 'curious' },
     { kind: 'motion', group: 'surprise' },
     { kind: 'affect', delta: { arousal: 0.08 } },
-    ...(s.quietMinutes >= 10 && s.energy > 0.4
-      ? [{ kind: 'speak' as const, line: 'reactive.sawNewApp' }]
-      : []),
   ],
 };
 const firstLook: ReactiveRule = {
@@ -107,22 +103,6 @@ const lateNightDrowse: ReactiveRule = {
     { kind: 'note', detail: 'reactive: late, getting drowsy' },
   ],
 };
-const stressCheckIn: ReactiveRule = {
-  id: 'stress-check-in',
-  order: 25,
-  cooldownMs: 45 * minute,
-  when: (e, s) =>
-    e.type === 'heartbeat' &&
-    !s.busy &&
-    !s.isSleeping &&
-    (s.valence ?? 0) < -0.35 &&
-    s.idleMinutes >= 10,
-  effects: () => [
-    { kind: 'mood', mood: 'concerned' },
-    { kind: 'speak', line: 'reactive.longSilence' },
-    { kind: 'note', detail: 'reactive: offered a check-in' },
-  ],
-};
 const toolChainFocused: ReactiveRule = {
   id: 'tool-chain-focused',
   order: 15,
@@ -137,7 +117,6 @@ export const REACTIVE_RULES: readonly ReactiveRule[] = [
   petted,
   toolChainFocused,
   noticedNewApp,
-  stressCheckIn,
   lateNightDrowse,
 ];
 export interface ReactiveOutcome {

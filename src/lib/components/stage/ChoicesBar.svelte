@@ -130,7 +130,7 @@
               >
                 {choice.text}
               </span>
-            {#if choice.companion || choice.check || choice.faction || choice.ability || choice.type !== 'none'}
+            {#if choice.recipient || choice.companion || choice.check || choice.faction || choice.ability || choice.type !== 'none'}
               <div class="flex items-center gap-2 flex-wrap pt-0.5">
                 {#if choice.faction}
                   <span class="inline-flex items-center gap-1 text-[11px] font-semibold text-cyan-400 bg-cyan-500/10 px-1.5 py-0.5 rounded-[var(--ui-radius-sm,4px)] border border-cyan-500/20">
@@ -157,10 +157,10 @@
                     </span>
                   {/if}
                 {/if}
-                {#if choice.companion}
+                {#if choice.recipient || choice.companion}
                   <span class="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent)] bg-[var(--accent)]/10 px-1.5 py-0.5 rounded-[var(--ui-radius-sm,4px)]">
                     <span aria-hidden="true">💬</span>
-                    <span>{choice.companion}</span>
+                    <span>{choice.recipient || choice.companion}</span>
                   </span>
                 {/if}
                 {#if choice.check}

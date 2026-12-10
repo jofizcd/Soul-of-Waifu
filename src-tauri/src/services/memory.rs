@@ -4,12 +4,14 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use crate::models::{
     MemoryBatchProgress, MemoryBecomingItem, MemoryEpisodeMeta, MemoryFactItem, MemoryPromiseItem, MemorySaveResult, MemorySearchResult, MemoryTopicItem,
-    PrepareMemoryUpdateResponse, SoulMemoryCharState, SoulMemoryDeltaMessage,
+    PrepareMemoryUpdateResponse, SoulMemoryCharState,
     SoulMemoryResponse, SoulMemoryUserState,
 };
 use crate::services::app_logger::AppLogger;
 use crate::services::path_resolver::PathResolver;
 use crate::services::StorageService;
+#[path = "memory_history.rs"]
+mod history;
 const LOG_TARGET: &str = "memory";
 pub const MIN_INDEX_CHARS: usize = 100;
 pub const MIN_USER_CHARS: usize = 50;
@@ -24,8 +26,6 @@ pub const DIARY_HIT_BUDGET_CHARS: usize = 1500;
 pub const MEM_MSG_OVERLAP: usize = 2;
 pub const MEM_MAX_DELTA_MSGS: usize = 14;
 pub const MEM_MAX_MSG_CHARS: usize = 2000;
-pub const MEM_SEED_TAIL_MSGS: usize = 20;
-pub const MEM_SEED_BACKLOG_THRESHOLD: usize = 60;
 const RETRIEVAL_W_RELEVANCE: f64 = 1.0;
 const RETRIEVAL_W_RECENCY: f64 = 0.30;
 const RETRIEVAL_W_IMPORTANCE: f64 = 0.30;
@@ -270,6 +270,9 @@ impl MemoryService {
     }
     pub fn get_memory(char_name: &str, chat_id: Option<&str>) -> Result<SoulMemoryResponse, String> {
         let dir = Self::resolve_memory_dir(char_name, chat_id);
+        history::with_current(char_name, chat_id, &dir, || Self::get_memory_in_dir(char_name, &dir))
+    }
+    fn get_memory_in_dir(char_name: &str, dir: &Path) -> Result<SoulMemoryResponse, String> {
         let core_dir = Self::core_memory_dir(char_name, &dir);
         let user_name = Self::resolve_user_name(char_name);
         Self::ensure_memory_initialized(&dir, char_name, &user_name)?;
@@ -363,9 +366,23 @@ impl MemoryService {
         content: &str,
     ) -> Result<MemorySaveResult, String> {
         let dir = Self::resolve_memory_dir(char_name, chat_id);
-        let core_dir = Self::core_memory_dir(char_name, &dir);
+        history::with_current(char_name, chat_id, &dir, || {
+            Self::save_memory_file_in_scope(char_name, chat_id, file_type, content)
+        })
+    }
+    fn save_memory_file_in_scope(
+        char_name: &str,
+        chat_id: Option<&str>,
+        file_type: &str,
+        content: &str,
+    ) -> Result<MemorySaveResult, String> {
+        let dir = Self::resolve_memory_dir(char_name, chat_id);
         let user_name = Self::resolve_user_name(char_name);
         Self::ensure_memory_initialized(&dir, char_name, &user_name)?;
+        if matches!(file_type, "memory" | "user") {
+            history::localize_core(char_name, &dir)?;
+        }
+        let core_dir = Self::core_memory_dir(char_name, &dir);
         let (target_file, prefix, min_chars, is_core) = match file_type {
             "memory" => (core_dir.join("MEMORY.md"), "MEMORY", MIN_INDEX_CHARS, true),
             "user" => (core_dir.join("USER.md"), "USER", MIN_USER_CHARS, true),
@@ -568,49 +585,8 @@ impl MemoryService {
         from_chat_id: Option<&str>,
         to_chat_id: Option<&str>,
     ) -> Result<usize, String> {
-        let src = Self::resolve_memory_dir(char_name, from_chat_id);
-        let dst = Self::resolve_memory_dir(char_name, to_chat_id);
-        if !src.is_dir() || src == dst {
-            return Ok(0);
-        }
-        let user_name = Self::resolve_user_name(char_name);
-        let source_core = src.join("core");
-        if source_core.is_dir() {
-            let target_core = dst.join("core");
-            std::fs::create_dir_all(&target_core).map_err(|e| e.to_string())?;
-            for name in ["MEMORY.json", "MEMORY.md", "USER.json", "USER.md"] {
-                let source = source_core.join(name);
-                if source.is_file() {
-                    std::fs::copy(source, target_core.join(name)).map_err(|e| e.to_string())?;
-                }
-            }
-        }
-        Self::ensure_memory_initialized(&dst, char_name, &user_name)?;
-        let mut copied = 0usize;
-        let src_topics = src.join("topics");
-        if src_topics.is_dir() {
-            let dst_topics = dst.join("topics");
-            let _ = std::fs::create_dir_all(&dst_topics);
-            if let Ok(entries) = std::fs::read_dir(&src_topics) {
-                for entry in entries.flatten() {
-                    let p = entry.path();
-                    if !p.is_file() {
-                        continue;
-                    }
-                    if p.extension().and_then(|s| s.to_str()) != Some("md") {
-                        continue;
-                    }
-                    if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
-                        if name.starts_with('.') {
-                            continue;
-                        }
-                        std::fs::copy(&p, dst_topics.join(name)).map_err(|e| e.to_string())?;
-                        copied += 1;
-                    }
-                }
-            }
-        }
-        Ok(copied)
+        let target = to_chat_id.filter(|id| !id.is_empty()).map(str::to_string).unwrap_or_else(|| Self::get_default_chat_id(char_name));
+        history::copy(char_name, from_chat_id, &target)
     }
     pub fn reset_memory_for_new_chat(
         char_name: &str,
@@ -854,8 +830,18 @@ impl MemoryService {
         limit: Option<usize>,
         prompt_len_hint: usize,
     ) -> Result<Vec<MemorySearchResult>, String> {
-        use crate::services::{EmbeddingService, RETRIEVAL_FLOOR, RETRIEVAL_MARGIN};
         let dir = Self::resolve_memory_dir(char_name, chat_id);
+        history::reconcile(char_name, chat_id, &dir)?;
+        Self::search_episodes_in_dir(&dir, query, limit, prompt_len_hint)
+    }
+
+    fn search_episodes_in_dir(
+        dir: &Path,
+        query: &str,
+        limit: Option<usize>,
+        prompt_len_hint: usize,
+    ) -> Result<Vec<MemorySearchResult>, String> {
+        use crate::services::{EmbeddingService, RETRIEVAL_FLOOR, RETRIEVAL_MARGIN};
         let topics_dir = dir.join("topics");
         if !topics_dir.is_dir() {
             return Ok(Vec::new());
@@ -903,20 +889,20 @@ impl MemoryService {
         }
         let max_results = limit.unwrap_or(crate::services::RETRIEVAL_TOP_K).clamp(1, 10);
         let targets: Vec<String> = all_topics.iter().map(|t| t.2.clone()).collect();
-        let hits = EmbeddingService::retrieve_top_k(
+        let hits = EmbeddingService::retrieve_top_passages(
             query,
             &targets,
             RETRIEVAL_FLOOR,
             RETRIEVAL_MARGIN,
-            max_results,
+            max_results.saturating_mul(4),
             prompt_len_hint,
         );
         let degraded = EmbeddingService::is_degraded();
         let now_dt = Utc::now();
         let mut scored_results: Vec<MemorySearchResult> = hits
             .into_iter()
-            .map(|(idx, score)| {
-                let (id, title, content, date, mtime_dt, importance) = &all_topics[idx];
+            .map(|(idx, score, passage)| {
+                let (id, title, _, date, mtime_dt, importance) = &all_topics[idx];
                 let access_days = episode_index
                     .get(id)
                     .and_then(|m| {
@@ -944,11 +930,7 @@ impl MemoryService {
                 } else {
                     TOPIC_HIT_BUDGET_CHARS
                 };
-                let (hit_content, _) = if is_diary {
-                    Self::fit_markdown_to_tail_budget(content, hit_budget, "DIARY")
-                } else {
-                    Self::fit_markdown_to_budget(content, hit_budget, "TOPIC")
-                };
+                let hit_content = passage.chars().take(hit_budget).collect();
                 MemorySearchResult {
                     id: id.clone(),
                     title: title.clone(),
@@ -1002,60 +984,19 @@ impl MemoryService {
         chat_id: Option<&str>,
     ) -> Result<MemoryBatchProgress, String> {
         let dir = Self::resolve_memory_dir(char_name, chat_id);
+        history::reconcile(char_name, chat_id, &dir)?;
         let (_, batch) = Self::read_soul_memory_settings();
-        let mut msg_count = 0usize;
-        let mut summary_seq: u64 = 0;
-        let mut seqs: Vec<u64> = Vec::new();
-        if let Ok(shard) = StorageService::get_character_shard(char_name) {
-            let active_chat_id = match chat_id {
-                Some(cid) if !cid.is_empty() => cid.to_string(),
-                _ => shard.current_chat.clone(),
-            };
-            if let Some(session) = shard.chats.get(&active_chat_id) {
-                summary_seq = session.last_summarized_sequence;
-                for m in session.chat_content.values() {
-                    let text = m
-                        .variants
-                        .iter()
-                        .find(|v| v.variant_id == m.current_variant_id)
-                        .map(|v| v.text.as_str())
-                        .unwrap_or("")
-                        .trim();
-                    if text.is_empty() {
-                        continue;
-                    }
-                    seqs.push(m.sequence_number);
-                }
-                seqs.sort_unstable();
-                msg_count = seqs.len();
-            }
-        }
-        let tracker_file = dir.join("last_mem_update.txt");
-        let mut last_count: u64 = std::fs::read_to_string(&tracker_file)
-            .ok()
-            .and_then(|s| s.trim().parse().ok())
-            .unwrap_or(0);
-        if last_count > msg_count as u64 {
-            last_count = msg_count as u64;
-        }
-        let summary_idx = seqs.iter().filter(|s| **s <= summary_seq).count() as u64;
-        let mut start = last_count.max(summary_idx.min(msg_count as u64));
-        if start > msg_count as u64 {
-            start = msg_count as u64;
-        }
-        let mut backlog = (msg_count as u64).saturating_sub(start) as usize;
-        if backlog > MEM_SEED_BACKLOG_THRESHOLD {
-            start = (msg_count as u64).saturating_sub(MEM_SEED_TAIL_MSGS as u64);
-            backlog = (msg_count as u64).saturating_sub(start) as usize;
-        }
-        let accumulated = backlog;
-        let ready = batch > 0 && accumulated >= batch;
+        let (_, messages) = history::messages(char_name, chat_id)?;
+        let msg_count = messages.len();
+        let (start, replaying) = history::progress(&dir, msg_count)?;
+        let accumulated = msg_count.saturating_sub(start);
+        let ready = accumulated > 0 && (replaying || (batch > 0 && accumulated >= batch));
         Ok(MemoryBatchProgress {
             accumulated,
             batch_size: batch,
             ready,
             msg_count,
-            last_count: start,
+            last_count: start as u64,
         })
     }
     fn fact_signature_words(norm_fact: &str) -> Vec<String> {
@@ -1109,7 +1050,7 @@ impl MemoryService {
     ) -> (usize, usize, bool) {
         let unprocessed_start = last_count.min(total);
         let new_end = (unprocessed_start + window.max(1)).min(total);
-        let include_start = unprocessed_start.saturating_sub(overlap);
+        let include_start = if unprocessed_start == total { total } else { unprocessed_start.saturating_sub(overlap) };
         (include_start, new_end, new_end < total)
     }
     fn split_topic_importance(content: &str) -> (Option<f64>, String) {
@@ -1149,90 +1090,17 @@ impl MemoryService {
         char_name: &str,
         chat_id: Option<&str>,
         force: bool,
+        max_delta_chars: Option<usize>,
     ) -> Result<PrepareMemoryUpdateResponse, String> {
         let dir = Self::resolve_memory_dir(char_name, chat_id);
         let init_user = Self::resolve_user_name(char_name);
         Self::ensure_memory_initialized(&dir, char_name, &init_user)?;
         let (mode, batch) = Self::read_soul_memory_settings();
-        let active_chat_id: String;
-        let mut sorted: Vec<(u64, bool, String, Option<i64>)> = Vec::new();
-        let mut summary_seq: u64 = 0;
-        if let Ok(shard) = StorageService::get_character_shard(char_name) {
-            active_chat_id = match chat_id {
-                Some(cid) if !cid.is_empty() => cid.to_string(),
-                _ => shard.current_chat.clone(),
-            };
-            if let Some(session) = shard.chats.get(&active_chat_id) {
-                summary_seq = session.last_summarized_sequence;
-                let mut msgs: Vec<&crate::models::ShardChatMessage> =
-                    session.chat_content.values().collect();
-                msgs.sort_by(|a, b| {
-                    a.sequence_number
-                        .cmp(&b.sequence_number)
-                        .then_with(|| a.timestamp.unwrap_or(0).cmp(&b.timestamp.unwrap_or(0)))
-                        .then_with(|| a.message_id.cmp(&b.message_id))
-                });
-                for m in msgs {
-                    let text = m
-                        .variants
-                        .iter()
-                        .find(|v| v.variant_id == m.current_variant_id)
-                        .map(|v| v.text.as_str())
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
-                    if text.is_empty() {
-                        continue;
-                    }
-                    sorted.push((m.sequence_number, m.is_user, text, m.timestamp));
-                }
-            }
-        } else {
-            active_chat_id = match chat_id {
-                Some(cid) if !cid.is_empty() => cid.to_string(),
-                _ => Self::get_default_chat_id(char_name),
-            };
-        }
-        let _ = active_chat_id;
-        let msg_count = sorted.len() as u64;
-        let tracker_file = dir.join("last_mem_update.txt");
-        let mut last_count: u64 = std::fs::read_to_string(&tracker_file)
-            .ok()
-            .and_then(|s| s.trim().parse().ok())
-            .unwrap_or(0);
-        if last_count > msg_count {
-            last_count = msg_count;
-        }
-        let summary_idx = sorted.iter().filter(|(seq, _, _, _)| *seq <= summary_seq).count() as u64;
-        let mut eff_start = last_count.max(summary_idx.min(msg_count));
-        if eff_start > msg_count {
-            eff_start = msg_count;
-        }
-        let backlog_now = msg_count.saturating_sub(eff_start);
-        if backlog_now as usize > MEM_SEED_BACKLOG_THRESHOLD {
-            eff_start = msg_count.saturating_sub(MEM_SEED_TAIL_MSGS as u64);
-        }
-        last_count = eff_start;
-        let diff = msg_count as i64 - last_count as i64;
-        let batch_ready = force || (batch > 0 && diff >= batch as i64);
-        let total = sorted.len();
-        let (include_start, new_end, has_more) =
-            Self::delta_window(total, last_count as usize, MEM_MAX_DELTA_MSGS, MEM_MSG_OVERLAP);
-        let processed_until = new_end as u64;
-        let delta_messages: Vec<SoulMemoryDeltaMessage> = sorted[include_start..new_end]
-            .iter()
-            .map(|(_, is_user, text, timestamp)| {
-                let mut content: String = text.chars().take(MEM_MAX_MSG_CHARS).collect();
-                if text.len() > content.len() {
-                    content.push_str(" …[truncated]");
-                }
-                SoulMemoryDeltaMessage {
-                    role: if *is_user { "user".to_string() } else { "assistant".to_string() },
-                    content,
-                    date: timestamp.and_then(Self::format_delta_msg_date),
-                }
-            })
-            .collect();
+        let (_, messages) = history::messages(char_name, chat_id)?;
+        let progress = history::prepare(char_name, &dir, &messages, batch, force, max_delta_chars)?;
+        let msg_count = messages.len();
+        let delta_messages = messages[progress.include_start..progress.end].iter()
+            .map(|(_, message)| message.clone()).collect::<Vec<_>>();
         let mut last_turns: Vec<String> = Vec::new();
         for m in delta_messages.iter().rev() {
             if last_turns.len() >= 2 {
@@ -1252,21 +1120,31 @@ impl MemoryService {
         let relevant_topics = if rag_query.trim().is_empty() {
             Vec::new()
         } else {
-            Self::search_episodes(char_name, chat_id, &rag_query, Some(3)).unwrap_or_default()
+            Self::search_episodes_in_dir(&dir, &rag_query, Some(3), 0).unwrap_or_default()
         };
         Ok(PrepareMemoryUpdateResponse {
             delta_messages,
             memory_index,
             user_profile,
             relevant_topics,
-            batch_ready,
+            batch_ready: progress.stamp.is_some(),
             mode,
             batch_size: batch,
-            last_count,
-            msg_count: msg_count as usize,
-            processed_until,
-            has_more,
+            last_count: progress.start as u64,
+            msg_count,
+            processed_until: progress.end as u64,
+            has_more: progress.end < msg_count,
+            batch_stamp: progress.stamp,
         })
+    }
+    pub fn apply_memory_batch(
+        char_name: &str,
+        chat_id: Option<&str>,
+        msg_count: usize,
+        stamp: &str,
+        changes: Vec<crate::models::SoulMemoryBatchChange>,
+    ) -> Result<(), String> {
+        history::apply(char_name, chat_id, msg_count, stamp, changes)
     }
     pub fn commit_memory_update(
         char_name: &str,
@@ -1275,6 +1153,10 @@ impl MemoryService {
     ) -> Result<(), String> {
         let dir = Self::resolve_memory_dir(char_name, chat_id);
         let _ = std::fs::create_dir_all(&dir);
+        history::reconcile(char_name, chat_id, &dir)?;
+        if dir.join("batch_history.json").exists() {
+            return Ok(());
+        }
         let tracker_file = dir.join("last_mem_update.txt");
         std::fs::write(&tracker_file, msg_count.to_string()).map_err(|e| e.to_string())?;
         let logs_file = dir.join("agent_logs.txt");
@@ -1378,37 +1260,6 @@ impl MemoryService {
             Err(_) => String::new(),
         }
     }
-    fn fit_markdown_to_tail_budget(content: &str, budget: usize, label: &str) -> (String, Vec<String>) {
-        let total_chars = content.chars().count();
-        if total_chars <= budget {
-            return (content.to_string(), Vec::new());
-        }
-        let marker = format!("\n\n[{} TRUNCATED (head cut): kept last {} of {} chars]", label, budget, total_chars);
-        let marker_chars = marker.chars().count();
-        if budget <= marker_chars {
-            let kept: String = content.chars().rev().take(budget).collect::<String>().chars().rev().collect();
-            let dropped: Vec<String> = vec![content.chars().take(total_chars.saturating_sub(budget)).collect()];
-            return (kept, dropped);
-        }
-        let available = budget - marker_chars;
-        let lines: Vec<&str> = content.split_inclusive('\n').collect();
-        let mut kept = String::new();
-        let mut kept_chars = 0usize;
-        let mut head_dropped: Vec<String> = Vec::new();
-        for line in lines.iter().rev() {
-            let line_chars = line.chars().count();
-            if kept_chars + line_chars <= available {
-                kept.insert_str(0, line);
-                kept_chars += line_chars;
-            } else {
-                head_dropped.push(line.to_string());
-            }
-        }
-        head_dropped.reverse();
-        let mut out = marker;
-        out.push_str(&kept);
-        (out, head_dropped)
-    }
     fn archive_overflow(dir: &Path, prefix: &str, dropped: &[String]) -> Option<usize> {
         if dropped.is_empty() {
             return None;
@@ -1510,7 +1361,11 @@ impl MemoryService {
         entry_text: Option<&str>,
     ) -> Result<String, String> {
         let dir = Self::resolve_memory_dir(char_name, chat_id);
-        let mem = Self::get_memory(char_name, chat_id)?;
+        history::reconcile(char_name, chat_id, &dir)?;
+        Self::generate_diary_in_dir(char_name, &dir, entry_text)
+    }
+    fn generate_diary_in_dir(char_name: &str, dir: &Path, entry_text: Option<&str>) -> Result<String, String> {
+        let mem = Self::get_memory_in_dir(char_name, dir)?;
         let today = Local::now().format("%Y-%m-%d").to_string();
         let time_header = Local::now().format("%H:%M").to_string();
         let llm_entry = entry_text
@@ -1537,7 +1392,7 @@ impl MemoryService {
                     format!(
                         "Сегодняшний день прошёл в спокойном взаимном наблюдении и тихом понимании. \
                          Моё настроение сегодня — {}. \
-                         Я остаюсь предана {}, стараясь улавливать тонкие оттенки каждого общего момента. \
+                         Моя текущая цель — {}. \
                          Наша связь сейчас отмечена {} доверием, отражающим ровную надёжность нашего общения. \
                          Динамика между нами остаётся такой: {}. \
                          Жду нашей следующей встречи с тёплым предвкушением.",
@@ -1760,7 +1615,7 @@ impl MemoryService {
                             .map_or("", |m| m.as_str())
                             .to_string();
                         let text = date_re.replace(raw_text, "").trim().to_string();
-                        if !text.is_empty() {
+                        if !text.is_empty() && !text.starts_with("[object Object]") {
                             state.core_identity.push(MemoryFactItem { text, date });
                         }
                     }
@@ -1831,7 +1686,7 @@ impl MemoryService {
                                 .map_or("", |m| m.as_str())
                                 .to_string();
                             let text = date_re.replace(raw_text, "").trim().to_string();
-                            if !text.is_empty() {
+                            if !text.is_empty() && !text.starts_with("[object Object]") {
                                 state.debts.push(MemoryFactItem { text, date });
                             }
                         }
@@ -2097,7 +1952,7 @@ impl MemoryService {
                                 .map_or("", |m| m.as_str())
                                 .to_string();
                             let text = date_re.replace(rest, "").trim().to_string();
-                            if !text.is_empty() {
+                            if !text.is_empty() && !text.starts_with("[object Object]") {
                                 state.promises.push(MemoryPromiseItem { text, date, status });
                             }
                         }
@@ -2112,7 +1967,7 @@ impl MemoryService {
                             .map_or("", |m| m.as_str())
                             .to_string();
                         let text = date_re.replace(raw_text, "").trim().to_string();
-                        if !text.is_empty() {
+                        if !text.is_empty() && !text.starts_with("[object Object]") {
                             state.preferences_habits.push(MemoryFactItem { text, date });
                         }
                     }
@@ -2126,7 +1981,7 @@ impl MemoryService {
                             .map_or("", |m| m.as_str())
                             .to_string();
                         let text = date_re.replace(raw_text, "").trim().to_string();
-                        if !text.is_empty() {
+                        if !text.is_empty() && !text.starts_with("[object Object]") {
                             state
                                 .shared_milestones_promises
                                 .push(MemoryFactItem { text, date });

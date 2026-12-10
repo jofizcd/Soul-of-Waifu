@@ -11,6 +11,7 @@ pub const SAFETY_ROTATION_KEEP: usize = 5;
 const MAX_RESTORE_FILES: usize = 500_000;
 const MAX_RESTORE_TOTAL_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 const MAX_RESTORE_FILE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+const SETTINGS_REL: &str = "app/configuration/settings.json";
 pub const STORED_EXTENSIONS: &[&str] = &[
     ".gguf", ".wav", ".mp3", ".ogg", ".flac", ".webp",
     ".png", ".jpg", ".jpeg", ".gif", ".zip", ".7z",
@@ -512,6 +513,8 @@ impl BackupService {
             },
         };
         let bare_paths = matches!(kind, PackKind::LegacySnapshot { .. });
+        let legacy_pack = bare_paths || matches!(&kind, PackKind::Manifest(m)
+            if matches!(m.app_version.trim_start_matches('v').split('.').next(), Some("2")));
         let timestamp = chrono::Utc::now().format("%Y%m%d_%H%M%S").to_string();
         let safety_filename = format!("pre_restore_{}.zip", timestamp);
         let safety_path = ensure_backups_dir().join(&safety_filename);
@@ -526,6 +529,7 @@ impl BackupService {
         let mut relocated_count = 0usize;
         let mut total_bytes = 0u64;
         let mut failures: Vec<String> = Vec::new();
+        let mut restored_settings = None;
         for i in 0..archive.len() {
             let mut zf = match archive.by_index(i) {
                 Ok(zf) => zf,
@@ -603,7 +607,12 @@ impl BackupService {
                 continue;
             }
             match crate::services::storage::StorageService::atomic_write_bytes(&dest, &buffer) {
-                Ok(()) => applied_count += 1,
+                Ok(()) => {
+                    applied_count += 1;
+                    if legacy_pack && target_rel.eq_ignore_ascii_case(SETTINGS_REL) {
+                        restored_settings = Some(dest);
+                    }
+                }
                 Err(e) => failures.push(format!("{}: {}", target_rel, e)),
             }
         }
@@ -622,8 +631,20 @@ impl BackupService {
             ));
         }
         rebase_restored_asset_paths();
-        let (migrated_steps, migration_notes) =
-            crate::services::migration::MigrationRunner::migrate_restored_legacy();
+        let (migrated_steps, migration_notes) = if legacy_pack {
+            crate::services::migration::MigrationRunner::migrate_restored_legacy(
+                restored_settings.as_deref(),
+            )
+            .map_err(|error| {
+                format!(
+                    "Backup files were restored, but settings conversion failed: {}. A safety snapshot was kept at {}.",
+                    error,
+                    safety_path.display(),
+                )
+            })?
+        } else {
+            (Vec::new(), Vec::new())
+        };
         let (schema_version, app_version) = match kind {
             PackKind::Manifest(m) => (m.schema_version, m.app_version),
             PackKind::LegacySnapshot { tag } => (1, format!("2.5.1 legacy snapshot ({})", tag)),

@@ -30,6 +30,7 @@ export function memoryFactContent(text: string): string {
       .replace(/^\*\*(?:debt|promise)\*\*\s*:\s*/i, '')
       .replace(/^\[(?:open|kept|broken)\]\s*/i, '')
       .replace(/^\[\d{4}-\d{2}-\d{2}\]\s*/, '')
+      .replace(/\s*\[(?:ref|superseded by):[^\]]*\]\s*/gi, ' ')
       .replace(/\s*\(since\s+\d{4}-\d{2}-\d{2}\)\s*$/i, '')
       .replace(/\s*\(episode:\s*[^)]*\)\s*$/i, ''),
   )

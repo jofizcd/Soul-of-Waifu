@@ -35,7 +35,7 @@
     Save,
     RotateCcw,
     MessagesSquare,
-    Sparkles,
+    PersonStanding,
   } from 'lucide-svelte';
   import { DEFAULT_LOUNGE_SYSTEM_PROMPT } from '../../lounge-prompt';
   import { countTokensHeuristic } from '../../utils/tokens';
@@ -494,7 +494,7 @@
     </div>
     <div data-cmd-anchor="emotionbody" class="flex flex-col gap-6 min-w-0">
       <SettingsSectionHeader
-        icon={Sparkles}
+        icon={PersonStanding}
         title={i18n.t.settings.modules.emotionBody.header}
         description={i18n.t.settings.modules.emotionBody.description}
       />

@@ -39,7 +39,7 @@ export class VisionEpisodeStore {
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private idSeq = 0;
 
-  constructor() {
+  constructor(private readonly storageKey = STORAGE_KEY) {
     this.load();
   }
 
@@ -111,13 +111,13 @@ export class VisionEpisodeStore {
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = null;
     try {
-      companionStorage.set(STORAGE_KEY, JSON.stringify(this.episodes));
+      companionStorage.set(this.storageKey, JSON.stringify(this.episodes));
     } catch {}
   }
 
   private load(): void {
     try {
-      const raw = companionStorage.get(STORAGE_KEY);
+      const raw = companionStorage.get(this.storageKey);
       if (!raw) return;
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed)) return;

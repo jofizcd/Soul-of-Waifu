@@ -782,13 +782,9 @@ export function applyStateCommands(
           if (isPartyActor) continue;
 
           const known = session.npcs.find((n) => n.name.toLowerCase() === name.toLowerCase());
-          if (known) {
+          if (known?.active) {
             if (c.description) known.archetype = c.description;
             if (c.value) known.personality = c.value;
-            if (!known.active) {
-              known.active = true;
-              logLedger('npc', i18n.t.stage.ledNpcIn.replace('{name}', known.name));
-            }
             continue;
           }
           const activeCount = session.npcs.filter((n) => n.active).length;
@@ -800,6 +796,14 @@ export function applyStateCommands(
             logLedger('npc', fillDiagTemplate(D.npcCap, { name, cap: npcCap }));
             diagnostics.push(makeDiagnostic(turn, 'warn', 'NPC_CAP_REACHED', fillDiagTemplate(D.npcCap, { name, cap: npcCap }), c.raw, false));
             continue;
+          }
+          if (known) {
+            known.active = true;
+            known.position = c.zone
+              ? (c.zone.startsWith('loc:') ? c.zone : `loc:${c.zone}`)
+              : session.worldState.location;
+            logLedger('npc', i18n.t.stage.ledNpcIn.replace('{name}', known.name));
+            break;
           }
           session.npcs.push({
             id: `npc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,

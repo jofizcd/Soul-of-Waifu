@@ -1,8 +1,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use tauri::webview::PageLoadEvent;
 use tauri::{
-    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use crate::models::SystemMetrics;
 use crate::services::StorageService;
@@ -15,32 +14,33 @@ pub const COMPANION_HIDDEN_EVENT: &str = "companion_window_hidden";
 pub const COMPANION_CENTER_REQUEST_EVENT: &str = "companion_center_requested";
 const COMPANION_LABEL: &str = "companion";
 const COMPANION_MENU_LABEL: &str = "companion-menu";
+const COMPANION_MENU_WIDTH: f64 = 296.0;
+const COMPANION_MENU_HEIGHT: f64 = 456.0;
 static COMPANION_DESTROY_EXPECTED: AtomicBool = AtomicBool::new(false);
 static COMPANION_WINDOW_GENERATION: AtomicU64 = AtomicU64::new(0);
 static COMPANION_MENU_GENERATION: AtomicU64 = AtomicU64::new(0);
-#[derive(Clone)]
-struct PendingMenuOpen {
-    x: f64,
-    y: f64,
-    data: serde_json::Value,
+struct CompanionMenuLifecycle {
+    ready: bool,
+    pending: Option<serde_json::Value>,
 }
-static PENDING_MENU_OPEN: Mutex<Option<PendingMenuOpen>> = Mutex::new(None);
-fn take_pending_menu_open() -> Option<PendingMenuOpen> {
-    PENDING_MENU_OPEN.lock().ok().and_then(|mut pending| pending.take())
-}
-fn peek_pending_menu_open() -> Option<PendingMenuOpen> {
-    PENDING_MENU_OPEN.lock().ok().and_then(|pending| pending.clone())
-}
-fn set_pending_menu_open(pending: PendingMenuOpen) {
-    if let Ok(mut slot) = PENDING_MENU_OPEN.lock() {
-        *slot = Some(pending);
-    }
-}
+
+static COMPANION_MENU: Mutex<CompanionMenuLifecycle> = Mutex::new(CompanionMenuLifecycle {
+    ready: false,
+    pending: None,
+});
+
 fn clear_pending_menu_open() {
-    if let Ok(mut slot) = PENDING_MENU_OPEN.lock() {
-        *slot = None;
+    if let Ok(mut menu) = COMPANION_MENU.lock() {
+        menu.pending = None;
     }
 }
+
+fn show_companion_menu(window: &WebviewWindow, payload: serde_json::Value) {
+    let _ = window.emit("companion_menu_opened", serde_json::json!({ "data": payload }));
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
 fn build_companion_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     WebviewWindowBuilder::new(
         app,
@@ -93,13 +93,13 @@ pub fn consume_companion_destroy_expected() -> bool {
     COMPANION_DESTROY_EXPECTED.swap(false, Ordering::SeqCst)
 }
 fn build_companion_menu_window(app: &AppHandle) -> Result<WebviewWindow, String> {
-    WebviewWindowBuilder::new(
+    let window = WebviewWindowBuilder::new(
         app,
         COMPANION_MENU_LABEL,
         WebviewUrl::App("index.html#companion-menu".into()),
     )
     .title("Soul Companion Menu")
-    .inner_size(280.0, 600.0)
+    .inner_size(COMPANION_MENU_WIDTH, COMPANION_MENU_HEIGHT)
     .decorations(false)
     .transparent(true)
     .shadow(false)
@@ -109,28 +109,28 @@ fn build_companion_menu_window(app: &AppHandle) -> Result<WebviewWindow, String>
     .center()
     .resizable(false)
     .visible(false)
-    .on_page_load(|window, payload| {
-        if !matches!(payload.event(), PageLoadEvent::Finished) {
-            return;
-        }
-        if let Some(pending) = peek_pending_menu_open() {
-            let _ = window.emit("companion_menu_sync", pending.data.clone());
-            let _ = window.emit("companion_menu_opened", serde_json::json!({
-                "x": pending.x,
-                "y": pending.y,
-                "data": pending.data
-            }));
-        }
-        let _ = window.show();
-        let _ = window.set_focus();
-    })
     .build()
-    .map_err(|e| format!("Cannot create the companion menu window: {e}"))
+    .map_err(|e| format!("Cannot create the companion menu window: {e}"))?;
+    let app = app.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, WindowEvent::Focused(false)) {
+            if let Some(menu) = app.get_webview_window(COMPANION_MENU_LABEL) {
+                if !menu.is_focused().unwrap_or(false) {
+                    let _ = menu.hide();
+                }
+            }
+        }
+    });
+    Ok(window)
 }
 fn ensure_companion_menu_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     COMPANION_MENU_GENERATION.fetch_add(1, Ordering::SeqCst);
     if let Some(window) = app.get_webview_window(COMPANION_MENU_LABEL) {
         return Ok(window);
+    }
+    if let Ok(mut menu) = COMPANION_MENU.lock() {
+        menu.ready = false;
+        menu.pending = None;
     }
     build_companion_menu_window(app)
 }
@@ -194,7 +194,7 @@ pub async fn open_companion_window(
         "charName": char_name,
         "character": character
     }));
-    if let Some(menu) = app.get_webview_window(COMPANION_MENU_LABEL) {
+    if let Ok(menu) = ensure_companion_menu_window(&app) {
         let _ = menu.emit("companion_character_selected", serde_json::json!({
             "charName": char_name,
             "character": character
@@ -214,6 +214,7 @@ pub async fn open_companion_window(
 #[tauri::command]
 pub async fn close_companion_window(app: AppHandle) -> Result<(), String> {
     COMPANION_CLICK_THROUGH.store(false, std::sync::atomic::Ordering::SeqCst);
+    clear_pending_menu_open();
     if let Some(menu) = app.get_webview_window(COMPANION_MENU_LABEL) {
         let _ = menu.hide();
         schedule_menu_destroy(menu, std::time::Duration::from_millis(400));
@@ -297,7 +298,7 @@ pub async fn open_companion_menu_window(
     screen_y: f64,
     payload: Option<serde_json::Value>,
 ) -> Result<(), String> {
-    let existed = app.get_webview_window(COMPANION_MENU_LABEL).is_some();
+    let cursor = app.cursor_position().ok();
     let mut effective_payload = payload.unwrap_or_else(|| serde_json::json!({}));
     let needs_char = effective_payload.get("char").map_or(true, |v| v.is_null());
     if needs_char {
@@ -307,51 +308,51 @@ pub async fn open_companion_menu_window(
             }
         }
     }
-    if !existed {
-        set_pending_menu_open(PendingMenuOpen {
-            x: screen_x,
-            y: screen_y,
-            data: effective_payload.clone(),
-        });
-    }
-    let menu_win = match ensure_companion_menu_window(&app) {
-        Ok(window) => window,
-        Err(err) => {
-            clear_pending_menu_open();
-            return Err(err);
-        }
-    };
-    let menu_w = 260.0;
-    let menu_h = 640.0;
+    let menu_win = ensure_companion_menu_window(&app)?;
     let mut target_x = screen_x;
     let mut target_y = screen_y;
-    if let Ok(Some(monitor)) = menu_win.primary_monitor() {
-        let m_size = monitor.size();
-        let scale = monitor.scale_factor();
-        let max_x = (m_size.width as f64 / scale) - menu_w - 12.0;
-        let max_y = (m_size.height as f64 / scale) - menu_h - 12.0;
-        target_x = target_x.clamp(8.0, max_x.max(8.0));
-        target_y = target_y.clamp(8.0, max_y.max(8.0));
+    if let Some(cursor) = cursor {
+        target_x = cursor.x;
+        target_y = cursor.y;
+        if let Ok(Some(monitor)) = menu_win.monitor_from_point(cursor.x, cursor.y) {
+            let area = monitor.work_area();
+            let scale = monitor.scale_factor();
+            let margin = 8.0 * scale;
+            let left = f64::from(area.position.x) + margin;
+            let top = f64::from(area.position.y) + margin;
+            let right = f64::from(area.position.x) + f64::from(area.size.width) - margin;
+            let bottom = f64::from(area.position.y) + f64::from(area.size.height) - margin;
+            let width = COMPANION_MENU_WIDTH * scale;
+            let height = COMPANION_MENU_HEIGHT * scale;
+            if target_x + margin + width <= right {
+                target_x += margin;
+            } else {
+                target_x -= width + margin;
+            }
+            if target_y + height > bottom {
+                target_y = bottom - height;
+            }
+            target_x = target_x.clamp(left, (right - width).max(left));
+            target_y = target_y.clamp(top, (bottom - height).max(top));
+        }
+        let _ = menu_win.set_position(tauri::PhysicalPosition::new(
+            target_x.round() as i32,
+            target_y.round() as i32,
+        ));
+    } else {
+        let _ = menu_win.set_position(tauri::LogicalPosition::new(target_x, target_y));
     }
-    if !existed {
-        set_pending_menu_open(PendingMenuOpen {
-            x: target_x,
-            y: target_y,
-            data: effective_payload.clone(),
-        });
-    }
-    let _ = menu_win.set_position(tauri::LogicalPosition::new(target_x, target_y));
-    let _ = menu_win.set_always_on_top(true);
-    let _ = menu_win.show();
-    let _ = menu_win.unminimize();
-    let _ = menu_win.set_focus();
-    if existed {
-        let _ = menu_win.emit("companion_menu_sync", &effective_payload);
-        let _ = menu_win.emit("companion_menu_opened", serde_json::json!({
-            "x": target_x,
-            "y": target_y,
-            "data": effective_payload
-        }));
+    let payload = {
+        let mut menu = COMPANION_MENU.lock().map_err(|e| e.to_string())?;
+        if menu.ready {
+            Some(effective_payload)
+        } else {
+            menu.pending = Some(effective_payload);
+            None
+        }
+    };
+    if let Some(payload) = payload {
+        show_companion_menu(&menu_win, payload);
     }
     Ok(())
 }
@@ -360,8 +361,19 @@ pub fn get_companion_character() -> Result<Option<serde_json::Value>, String> {
     Ok(ACTIVE_COMPANION_CHARACTER.read().ok().and_then(|r| r.clone()))
 }
 #[tauri::command]
-pub fn take_companion_menu_payload() -> Option<serde_json::Value> {
-    take_pending_menu_open().map(|pending| pending.data)
+pub async fn companion_menu_ready(window: WebviewWindow) -> Result<(), String> {
+    if window.label() != COMPANION_MENU_LABEL {
+        return Err("Only the Companion menu can register its readiness.".into());
+    }
+    let pending = {
+        let mut menu = COMPANION_MENU.lock().map_err(|e| e.to_string())?;
+        menu.ready = true;
+        menu.pending.take()
+    };
+    if let Some(payload) = pending {
+        show_companion_menu(&window, payload);
+    }
+    Ok(())
 }
 #[tauri::command]
 pub async fn send_companion_menu_action(
@@ -375,9 +387,9 @@ pub async fn send_companion_menu_action(
 }
 #[tauri::command]
 pub async fn close_companion_menu_window(app: AppHandle) -> Result<(), String> {
+    clear_pending_menu_open();
     if let Some(menu_win) = app.get_webview_window(COMPANION_MENU_LABEL) {
         let _ = menu_win.hide();
-        schedule_menu_destroy(menu_win, std::time::Duration::from_secs(30));
     }
     Ok(())
 }
@@ -388,34 +400,37 @@ pub fn start_companion_hit_test_loop(app: AppHandle) {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
     std::thread::spawn(move || {
         let mut last_ignore: Option<bool> = None;
+        let mut forced_through = false;
+        let mut was_down = false;
+        let mut drag_inside = false;
         loop {
-            std::thread::sleep(std::time::Duration::from_millis(25));
-            let Some(window) = app.get_webview_window("companion") else {
+            std::thread::sleep(std::time::Duration::from_millis(8));
+            let Some(window) = app.get_webview_window(COMPANION_LABEL) else {
+                last_ignore = None;
+                was_down = false;
+                drag_inside = false;
                 std::thread::sleep(std::time::Duration::from_millis(200));
                 continue;
             };
-            let is_visible = window.is_visible().unwrap_or(false);
-            if !is_visible {
+            if !window.is_visible().unwrap_or(false) {
+                last_ignore = None;
+                was_down = false;
+                drag_inside = false;
                 std::thread::sleep(std::time::Duration::from_millis(200));
                 continue;
             }
-            if COMPANION_CLICK_THROUGH.load(std::sync::atomic::Ordering::SeqCst) {
-                if last_ignore != Some(true) {
-                    let _ = window.set_ignore_cursor_events(true);
+            if COMPANION_CLICK_THROUGH.load(Ordering::SeqCst) {
+                forced_through = true;
+                was_down = false;
+                drag_inside = false;
+                if last_ignore != Some(true) && window.set_ignore_cursor_events(true).is_ok() {
                     last_ignore = Some(true);
                 }
                 continue;
             }
-            if let Some(menu_win) = app.get_webview_window("companion-menu") {
-                if menu_win.is_visible().unwrap_or(false) && menu_win.is_focused().unwrap_or(false) {
-                    continue;
-                }
-            }
-            unsafe {
-                let lbutton_down = (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0;
-                if lbutton_down {
-                    continue;
-                }
+            if forced_through {
+                last_ignore = None;
+                forced_through = false;
             }
             let mut pt = POINT { x: 0, y: 0 };
             unsafe {
@@ -462,9 +477,16 @@ pub fn start_companion_hit_test_loop(app: AppHandle) {
                 };
                 !is_hit
             };
-            if last_ignore != Some(should_ignore) {
-                let _ = window.set_ignore_cursor_events(should_ignore);
-                last_ignore = Some(should_ignore);
+            let down = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } < 0;
+            if down && !was_down {
+                drag_inside = !should_ignore && last_ignore == Some(false);
+            } else if !down {
+                drag_inside = false;
+            }
+            was_down = down;
+            let ignore = should_ignore && !drag_inside;
+            if last_ignore != Some(ignore) && window.set_ignore_cursor_events(ignore).is_ok() {
+                last_ignore = Some(ignore);
             }
         }
     });

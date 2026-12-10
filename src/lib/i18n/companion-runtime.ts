@@ -1,5 +1,6 @@
 export interface CompanionRuntimeText {
   visionNoModel: string;
+  visionTextOnly: string;
   screenshotOff: string;
   screenshotFailed: string;
   screenshotProcessFailed: string;
@@ -40,6 +41,7 @@ export const companionPrompts = {
 
 export const companionRuntimeRu: CompanionRuntimeText = {
   visionNoModel: '❌ Модель ИИ не настроена или недоступна.',
+  visionTextOnly: 'Эта модель не принимает изображения. Я могу ответить по тексту и последним результатам.',
   screenshotOff: '❌ Снимок экрана выключен в настройках.',
   screenshotFailed: '❌ Не удалось сделать снимок экрана.',
   screenshotProcessFailed: '❌ Не удалось обработать снимок экрана.',
@@ -61,6 +63,7 @@ export const companionRuntimeRu: CompanionRuntimeText = {
 
 export const companionRuntimeEn: CompanionRuntimeText = {
   visionNoModel: '❌ AI model is not configured or unavailable.',
+  visionTextOnly: 'This model does not accept images. I can answer from text and the last known results.',
   screenshotOff: '❌ Screenshots are off in Settings.',
   screenshotFailed: '❌ Failed to capture screenshot.',
   screenshotProcessFailed: '❌ Failed to process screenshot.',
