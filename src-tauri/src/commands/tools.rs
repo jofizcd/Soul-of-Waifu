@@ -566,6 +566,7 @@ pub async fn sys_vision_tick(
     max_edge: Option<u32>,
     prev_hash: Option<String>,
     threshold: Option<u32>,
+    hash_only: Option<bool>,
 ) -> Result<VisionTickResult, String> {
     let max_edge = max_edge.unwrap_or(768).clamp(256, 1568);
     let threshold = threshold.unwrap_or(8).min(64);
@@ -623,6 +624,9 @@ pub async fn sys_vision_tick(
     let prev_missing = prev_hash.as_deref().map(str::trim).map_or(true, |s| s.is_empty());
     if !prev_missing && distance <= threshold {
         return Ok(base);
+    }
+    if hash_only.unwrap_or(false) {
+        return Ok(VisionTickResult { changed: true, ..base });
     }
     let mut png: Vec<u8> = Vec::with_capacity((width * height) as usize);
     resized

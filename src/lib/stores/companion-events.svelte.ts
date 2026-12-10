@@ -1,3 +1,4 @@
+import type { CompanionObservation } from '../agents/soul-sense';
 import { companionStorage } from './companion-storage.svelte';
 export type CompanionEventType =
   | 'os.window'
@@ -12,18 +13,20 @@ export type CompanionEventType =
   | 'reminder.fired'
   | 'dream.dreamt'
   | 'dream.told'
-  | 'reactive.echo';
+  | 'reactive.echo'
+  | 'sense.observed';
 export interface CompanionEvent {
   type: CompanionEventType;
   detail: string;
   ts: number;
   turn: number;
+  observation?: CompanionObservation;
 }
 const COALESCE_WINDOW_MS = 2000;
 const HISTORY_LIMIT = 100;
 const EVENT_TTL_MS = 5 * 60_000;
 export class CompanionEventBus {
-  private history: CompanionEvent[] = [];
+  private history = $state<CompanionEvent[]>([]);
   private dropped = 0;
   private lastOsEventAt = 0;
   push(event: CompanionEvent): CompanionEvent | null {
@@ -77,7 +80,13 @@ function writeHistoryNow(): void {
   try {
     companionStorage.set(
       HISTORY_KEY,
-      JSON.stringify(companionEventBus.history_().slice(-HISTORY_LIMIT)),
+      JSON.stringify(companionEventBus.history_().filter((event) => event.type === 'sense.observed' && event.observation?.signal.kind === 'schedule').map(({ type, ts, turn, detail, observation }) => ({
+        type, ts, turn, detail,
+        observation: observation && {
+          id: observation.id, at: observation.at,
+          signal: { kind: 'schedule', subject: observation.signal.subject },
+        },
+      }))),
     );
   } catch {}
 }

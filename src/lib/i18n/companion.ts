@@ -217,6 +217,18 @@ export interface CompanionTranslations {
     hudTabEvents: string;
     hudTabTrace: string;
     hudTitle: string;
+    menuBack: string;
+    menuToolsShort: string;
+    menuSettingsShort: string;
+    menuWrite: string;
+    menuShowHud: string;
+    menuDayReview: string;
+    menuResources: string;
+    menuClearScreen: string;
+    hudReady: string;
+    hudSpeaking: string;
+    hudMicStatus: string;
+    hudScreenStatus: string;
     hudShort: string;
     hudDragHint: string;
     hudEnergy: string;
@@ -230,6 +242,18 @@ export interface CompanionTranslations {
     traceAction: string;
     traceSpoke: string;
     traceSilent: string;
+    traceFocus: string;
+    traceBasis: string;
+    traceUncertainty: string;
+    traceExpectation: string;
+    traceCapabilities: string;
+    traceInitiative: string;
+    traceSuppressed: string;
+    tracePersona: string;
+    traceCost: string;
+    traceNoFocus: string;
+    traceNoExpectation: string;
+    traceTransition: string;
     thoughtPin: string;
     thoughtUnpin: string;
     thoughtDelete: string;
@@ -257,6 +281,8 @@ export interface CompanionTranslations {
     visionInterval: string;
     visionThreshold: string;
     telemetryBtn: string;
+    remoteVisionLabel: string;
+    remoteVisionDisabled: string;
     speakGapCycle: string;
     mcpStatus: string;
     reactiveLines: {
@@ -330,6 +356,18 @@ export interface CompanionTranslations {
     windowEye: string;
     windowThrough: string;
     windowTop: string;
+    menuCommunication: string;
+    menuBehavior: string;
+    menuVisionPrivacy: string;
+    menuWindowSettings: string;
+    menuSizeSmall: string;
+    menuSizeMedium: string;
+    menuSizeLarge: string;
+    visionPassiveLabel: string;
+    visionPassiveHint: string;
+    remoteVisionHint: string;
+    menuVoiceHint: string;
+    menuTextChatHint: string;
   };
 }
 export const ruCompanion: CompanionTranslations = {
@@ -549,8 +587,20 @@ export const ruCompanion: CompanionTranslations = {
     hudTabState: 'Состояние',
     hudTabThoughts: 'Мысли',
     hudTabEvents: 'События',
-    hudTabTrace: 'Трейс',
+    hudTabTrace: 'Диагностика',
     hudTitle: 'Панель компаньона',
+    menuBack: 'Назад',
+    menuToolsShort: 'Инструменты',
+    menuSettingsShort: 'Настройки',
+    menuWrite: 'Написать',
+    menuShowHud: 'Показать HUD',
+    menuDayReview: 'Обзор дня',
+    menuResources: 'Ресурсы системы',
+    menuClearScreen: 'Очистить историю экрана',
+    hudReady: 'На связи',
+    hudSpeaking: 'Говорит',
+    hudMicStatus: 'Микрофон',
+    hudScreenStatus: 'Наблюдение за экраном',
     hudShort: 'HUD',
     hudDragHint: 'Тяните за шапку, чтобы переместить',
     hudEnergy: 'Энергия',
@@ -564,6 +614,18 @@ export const ruCompanion: CompanionTranslations = {
     traceAction: 'Действие',
     traceSpoke: 'сказал',
     traceSilent: 'молчал',
+    traceFocus: 'Внимание',
+    traceBasis: 'Основание',
+    traceUncertainty: 'Неизвестно',
+    traceExpectation: 'Ожидание',
+    traceCapabilities: 'Возможности',
+    traceInitiative: 'Инициатива',
+    traceSuppressed: 'Подавлена',
+    tracePersona: 'Личность',
+    traceCost: 'Цена',
+    traceNoFocus: 'задача не названа',
+    traceNoExpectation: 'нет активного ожидания',
+    traceTransition: 'Смена',
     thoughtPin: 'Закрепить мысль',
     thoughtUnpin: 'Открепить мысль',
     thoughtDelete: 'Забыть эту мысль',
@@ -591,7 +653,9 @@ export const ruCompanion: CompanionTranslations = {
     visionInterval: 'Каждые {n} с',
     visionThreshold: 'Порог зрения: {n}',
     telemetryBtn: 'Контекст',
-    speakGapCycle: 'Речь: {n} мин',
+    remoteVisionLabel: 'Экран для удалённой модели',
+    remoteVisionDisabled: 'Передача экрана удалённой модели выключена.',
+    speakGapCycle: 'Пауза инициативы: {n} мин',
     mcpStatus: 'MCP: {s}',
     reactiveLines: {
       sawNewApp: 'О, ты переключился. Я заметил.',
@@ -642,9 +706,9 @@ export const ruCompanion: CompanionTranslations = {
     wakeHintOnCall: 'Молчит, пока не позовёшь по имени или фразе',
     wakeHintAlways: 'Отвечает на всё подряд, имя не проверяет',
     wakeSaveHint: 'Сохраняет фразы и режим для этого персонажа',
-    presetHintQuiet: 'Тихий: говорит редко, примерно раз в 15 минут',
-    presetHintNormal: 'Обычный: говорит примерно раз в 5 минут',
-    presetHintTalkative: 'Болтливый: говорит часто, примерно раз в 3 минуты',
+    presetHintQuiet: 'Тихий режим: только значимые поводы',
+    presetHintNormal: 'Обычный режим: значимые события и уместное продолжение разговора',
+    presetHintTalkative: 'Разговорчивый режим: ниже порог значимости для инициативы',
     interruptHint: 'Останавливает текущую речь и действие',
     visionClearHint: 'Удаляет сохранённые пересказы увиденного',
     sizeHint: 'Размер окна компаньона',
@@ -664,6 +728,18 @@ export const ruCompanion: CompanionTranslations = {
     windowEye: 'Взгляд',
     windowThrough: 'Насквозь',
     windowTop: 'Поверх',
+    menuCommunication: 'Общение',
+    menuBehavior: 'Инициатива и поведение',
+    menuVisionPrivacy: 'Экран и приватность',
+    menuWindowSettings: 'Окно компаньона',
+    menuSizeSmall: 'Маленький',
+    menuSizeMedium: 'Средний',
+    menuSizeLarge: 'Большой',
+    visionPassiveLabel: 'Пассивное наблюдение экрана',
+    visionPassiveHint: 'Следит только за изменением картинки. Содержимое экрана не передаётся без отдельных разрешений.',
+    remoteVisionHint: 'Разрешает передавать снимки и их описания удалённой модели.',
+    menuVoiceHint: 'Слушает микрофон и передаёт распознанную речь компаньону.',
+    menuTextChatHint: 'Показывает поле ввода в окне компаньона.',
   }
 };
 export const enCompanion: CompanionTranslations = {
@@ -883,8 +959,20 @@ export const enCompanion: CompanionTranslations = {
     hudTabState: 'State',
     hudTabThoughts: 'Thoughts',
     hudTabEvents: 'Events',
-    hudTabTrace: 'Trace',
+    hudTabTrace: 'Diagnostics',
     hudTitle: 'Companion HUD',
+    menuBack: 'Back',
+    menuToolsShort: 'Tools',
+    menuSettingsShort: 'Settings',
+    menuWrite: 'Write a message',
+    menuShowHud: 'Show HUD',
+    menuDayReview: 'Day review',
+    menuResources: 'System resources',
+    menuClearScreen: 'Clear screen history',
+    hudReady: 'Available',
+    hudSpeaking: 'Speaking',
+    hudMicStatus: 'Microphone',
+    hudScreenStatus: 'Screen observation',
     hudShort: 'HUD',
     hudDragHint: 'Drag the header to move',
     hudEnergy: 'Energy',
@@ -898,6 +986,18 @@ export const enCompanion: CompanionTranslations = {
     traceAction: 'Action',
     traceSpoke: 'spoke',
     traceSilent: 'silent',
+    traceFocus: 'Attention',
+    traceBasis: 'Basis',
+    traceUncertainty: 'Unknown',
+    traceExpectation: 'Expectation',
+    traceCapabilities: 'Capabilities',
+    traceInitiative: 'Initiative',
+    traceSuppressed: 'Suppressed',
+    tracePersona: 'Persona',
+    traceCost: 'Cost',
+    traceNoFocus: 'no task named',
+    traceNoExpectation: 'no active expectation',
+    traceTransition: 'Transition',
     thoughtPin: 'Pin this thought',
     thoughtUnpin: 'Unpin this thought',
     thoughtDelete: 'Forget this thought',
@@ -925,7 +1025,9 @@ export const enCompanion: CompanionTranslations = {
     visionInterval: 'Every {n}s',
     visionThreshold: 'Vision threshold: {n}',
     telemetryBtn: 'Context',
-    speakGapCycle: 'Speech: {n} min',
+    remoteVisionLabel: 'Screen context for remote model',
+    remoteVisionDisabled: 'Sending screen context to the remote model is disabled.',
+    speakGapCycle: 'Initiative cooldown: {n} min',
     mcpStatus: 'MCP: {s}',
     reactiveLines: {
       sawNewApp: 'Oh, you switched. I noticed.',
@@ -976,9 +1078,9 @@ export const enCompanion: CompanionTranslations = {
     wakeHintOnCall: 'Stays silent until called by name or phrase',
     wakeHintAlways: 'Answers everything, name is not checked',
     wakeSaveHint: 'Saves phrases and mode for this character',
-    presetHintQuiet: 'Quiet: speaks rarely, about every 15 min',
-    presetHintNormal: 'Normal: speaks about every 5 min',
-    presetHintTalkative: 'Talkative: speaks often, about every 3 min',
+    presetHintQuiet: 'Quiet: speaks only for highly relevant reasons',
+    presetHintNormal: 'Normal: responds to meaningful events and timely continuity',
+    presetHintTalkative: 'Talkative: uses a lower relevance threshold for initiative',
     interruptHint: 'Stops current speech and action',
     visionClearHint: 'Deletes saved descriptions of what was seen',
     sizeHint: 'Companion window size',
@@ -998,5 +1100,17 @@ export const enCompanion: CompanionTranslations = {
     windowEye: 'Eyes',
     windowThrough: 'Thru',
     windowTop: 'On Top',
+    menuCommunication: 'Communication',
+    menuBehavior: 'Initiative & behavior',
+    menuVisionPrivacy: 'Screen & privacy',
+    menuWindowSettings: 'Companion window',
+    menuSizeSmall: 'Small',
+    menuSizeMedium: 'Medium',
+    menuSizeLarge: 'Large',
+    visionPassiveLabel: 'Passive screen observation',
+    visionPassiveHint: 'Watches only for image changes. Screen contents are not sent without separate permissions.',
+    remoteVisionHint: 'Allows screenshots and their descriptions to be sent to the remote model.',
+    menuVoiceHint: 'Listens to the microphone and passes recognized speech to the companion.',
+    menuTextChatHint: 'Shows the text input in the companion window.',
   }
 };

@@ -5,6 +5,7 @@ export interface SystemExtShape {
   ttsCustomRegex: string;
   ttsAutoSpeak: boolean;
   sttEngine: string;
+  discordRpcEnabled: boolean;
 }
 export const SYSTEM_EXT_KEY = 'system_ext';
 export const STT_ENGINES = ['whisper-base', 'zipformer-ru'] as const;
@@ -26,6 +27,7 @@ export function serializeSystemExtForDisk(s: SystemExtShape): Record<string, unk
       ttsCustomRegex: String(s.ttsCustomRegex || ''),
       ttsAutoSpeak: s.ttsAutoSpeak !== false,
       sttEngine: normalizeSttEngine(s.sttEngine),
+      discordRpcEnabled: s.discordRpcEnabled !== false,
     },
   };
 }
@@ -60,6 +62,10 @@ export function applySystemExtFromDisk<T extends SystemExtShape>(
   }
   if (typeof r.sttEngine === 'string') {
     (s as Record<string, unknown>).sttEngine = normalizeSttEngine(r.sttEngine);
+    applied++;
+  }
+  if (typeof r.discordRpcEnabled === 'boolean') {
+    s.discordRpcEnabled = r.discordRpcEnabled;
     applied++;
   }
   return { system: s, applied };

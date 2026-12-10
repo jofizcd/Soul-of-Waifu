@@ -28,6 +28,11 @@
 
   const t = $derived(i18n.pick(ruAiStudio, enAiStudio));
   const sf = $derived(i18n.pick(ruAiStudioStageDraft, enAiStudioStageDraft));
+  let expandedRows = $state<Record<string, boolean>>({});
+
+  function setExpanded(rowKey: string, open: boolean): void {
+    expandedRows[rowKey] = open;
+  }
 
   const difficultyOptions = $derived([
     { value: 'easy', label: t.config.difficultyEasy },
@@ -176,7 +181,8 @@
   >
     <div class="rp-stage-list">
       {#each draft.data.npcs as npc, index (npc.id || index)}
-        <details class="rp-stage-row" open={index === 0}>
+        {@const rowKey = `npc:${npc.id || index}`}
+        <details class="rp-stage-row" bind:open={() => expandedRows[rowKey] ?? (index === 0), (open) => setExpanded(rowKey, open)}>
           <summary>
             <span class="rp-stage-row-title">{npc.name || sf.fields.npcName}</span>
             <span class="rp-stage-row-meta">{npc.role}</span>
@@ -209,7 +215,8 @@
   >
     <div class="rp-stage-list">
       {#each draft.data.factions || [] as faction, index (faction.id || index)}
-        <details class="rp-stage-row">
+        {@const rowKey = `faction:${faction.id || index}`}
+        <details class="rp-stage-row" bind:open={() => expandedRows[rowKey] ?? false, (open) => setExpanded(rowKey, open)}>
           <summary>
             <span class="rp-stage-row-title">{faction.name || sf.fields.factionName}</span>
             <span class="rp-stage-row-meta">{faction.reputation}</span>
@@ -244,7 +251,8 @@
   >
     <div class="rp-stage-list">
       {#each draft.data.locations || [] as location, index (index)}
-        <details class="rp-stage-row">
+        {@const rowKey = `location:${index}`}
+        <details class="rp-stage-row" bind:open={() => expandedRows[rowKey] ?? false, (open) => setExpanded(rowKey, open)}>
           <summary>
             <span class="rp-stage-row-title">{location.name || sf.fields.locationName}</span>
             <span class="rp-stage-row-meta">{location.alertLevel}</span>
@@ -278,7 +286,8 @@
   >
     <div class="rp-stage-list">
       {#each draft.data.abilities || [] as ability, index (ability.id || index)}
-        <details class="rp-stage-row">
+        {@const rowKey = `ability:${ability.id || index}`}
+        <details class="rp-stage-row" bind:open={() => expandedRows[rowKey] ?? false, (open) => setExpanded(rowKey, open)}>
           <summary>
             <span class="rp-stage-row-title">{ability.name || sf.fields.abilityName}</span>
             <span class="rp-stage-row-meta">{ability.category}</span>
@@ -314,7 +323,8 @@
   >
     <div class="rp-stage-list">
       {#each draft.data.clocks as clock, index (clock.id || index)}
-        <details class="rp-stage-row">
+        {@const rowKey = `clock:${clock.id || index}`}
+        <details class="rp-stage-row" bind:open={() => expandedRows[rowKey] ?? false, (open) => setExpanded(rowKey, open)}>
           <summary>
             <span class="rp-stage-row-title">{clock.name || sf.fields.clockName}</span>
             <span class="rp-stage-row-meta">{clock.currentSegments}/{clock.maxSegments}</span>
@@ -347,7 +357,8 @@
   >
     <div class="rp-stage-list">
       {#each draft.data.quests as quest, index (quest.id || index)}
-        <details class="rp-stage-row">
+        {@const rowKey = `quest:${quest.id || index}`}
+        <details class="rp-stage-row" bind:open={() => expandedRows[rowKey] ?? false, (open) => setExpanded(rowKey, open)}>
           <summary>
             <span class="rp-stage-row-title">{quest.name || sf.fields.questName}</span>
             <span class="rp-stage-row-meta">{quest.reward || ''}</span>
@@ -378,7 +389,8 @@
   >
     <div class="rp-stage-list">
       {#each draft.data.choices as choice, index (choice.id || index)}
-        <details class="rp-stage-row">
+        {@const rowKey = `choice:${choice.id || index}`}
+        <details class="rp-stage-row" bind:open={() => expandedRows[rowKey] ?? false, (open) => setExpanded(rowKey, open)}>
           <summary>
             <span class="rp-stage-row-title">{choice.text || sf.sections.choices}</span>
             <span class="rp-stage-row-meta">{choice.actionType}</span>
@@ -411,7 +423,8 @@
   >
     <div class="rp-stage-list">
       {#each draft.data.customResources || [] as resource, index (resource.id || index)}
-        <details class="rp-stage-row">
+        {@const rowKey = `resource:${resource.id || index}`}
+        <details class="rp-stage-row" bind:open={() => expandedRows[rowKey] ?? false, (open) => setExpanded(rowKey, open)}>
           <summary>
             <span class="rp-stage-row-title">{resource.name || sf.fields.resourceName}</span>
             <span class="rp-stage-row-meta">{resource.value}</span>

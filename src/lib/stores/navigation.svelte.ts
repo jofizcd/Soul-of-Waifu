@@ -1,4 +1,6 @@
+import { untrack } from 'svelte';
 import { ttsStore } from './tts.svelte';
+import { settingsStore } from './settings.svelte';
 import { updateDiscordRpc } from '../ipc';
 export type NavTab =
   | 'hub'
@@ -12,6 +14,7 @@ export type NavTab =
   | 'settings'
   | 'companion';
 export function syncDiscordRpcForTab(tab: NavTab, subMode?: string) {
+  if (!untrack(() => settingsStore.system.discordRpcEnabled)) return;
   try {
     const modeKey = subMode || tab;
     const tabDetails: Record<string, { state: string; details: string }> = {

@@ -14,6 +14,7 @@ import {
 } from '../api/structured-output';
 import { getExternalTools } from '../tools/registry';
 import type { CompanionAction, CompanionDecisionPayload, CompanionMood } from '../stores/companion.svelte';
+import { companionSystemPolicy } from './soul-sense';
 export const COMPANION_ACTIONS: readonly CompanionAction[] = [
   'speak',
   'idle',
@@ -26,6 +27,9 @@ export const COMPANION_MOODS: readonly CompanionMood[] = [
   'playful', 'relaxed', 'sleepy', 'melancholy', 'excited',
 ];
 export interface CompanionBrainInput {
+  candidateId?: string;
+  runtimeContext?: string;
+  memoryContext?: string;
   characterName: string;
   userName: string;
   characterDescription?: string;
@@ -219,11 +223,9 @@ export function toolArgHints(allowedTools: string[]): string[] {
 }
 
 export function buildCompanionSystemPrompt(input: CompanionBrainInput): string {
-  const desc = input.characterDescription?.trim();
   const hints = toolArgHints(input.allowedTools);
   return [
-    `You are ${input.characterName}, a companion living on ${input.userName}'s desktop.`,
-    desc ? `About you: ${desc}` : '',
+    companionSystemPolicy,
     '',
     'You are NOT a chat assistant. You exist beside whatever the user is doing and',
     'you mostly stay quiet. Speak only when there is a real reason to.',
@@ -237,6 +239,7 @@ export function buildCompanionSystemPrompt(input: CompanionBrainInput): string {
     `  "action": one of ${COMPANION_ACTIONS.map((a) => `"${a}"`).join(' | ')},`,
     '  "spoken_response": "required only for action=speak; one or two sentences",',
     '  "inner_thought_text": "required only for action=inner_thought; one short sentence",',
+    '  "grounded_in": ["candidate event id when speaking proactively"],',
     '  "emotion": one of ' + COMPANION_MOODS.map((m) => `"${m}"`).join(' | '),
     `  "tool_name": "required only for action=use_tool; one of: ${input.allowedTools.join(', ') || '(none available)'}`,
     '  "tool_args": {}',
@@ -250,11 +253,20 @@ export function buildCompanionSystemPrompt(input: CompanionBrainInput): string {
     `- tool_args must be an object. If you cannot fill it in, choose "${'idle'}" instead.`,
     '- After a tool runs, its short result appears in [TOOL RESULT, step N/6]: use it for the next step or answer and stop.',
     '- If [VISION] says an image is attached, you can see the user\'s screen: describe only what is actually in it, and stay quiet if it is nothing worth commenting on.',
-    '- Never claim to remember something the event log does not contain.',
+    '- Claim past events only when supported by the supplied dialogue or memory.',
     '- Never claim to see the screen unless [VISION] says an image is attached.',
     '- Never repeat secrets, passwords, tokens or card numbers, even if they appear in the log.',
     '- Most of the time the right action is "idle" or "micro_react".',
-    '- Speak ONLY when one of these holds: (1) the user addressed you or a tool result awaits delivery; (2) [TRIGGER] starts with "idle heartbeat" AND minutes_since_user_interaction >= 2 — the host only consults you once your speaking pause has elapsed, so a quiet idle moment IS a reason to say something short (when [OVERDUE] is present, prefer a short line over another idle); (3) a DRIVE match is stated in the trigger. Otherwise reply idle (or [SILENT]).',
+    '- [SOULSENSE] is the authoritative present state. Distinguish user words, direct observation, tool result, memory, character card and inference; never relabel one as another.',
+    '- A window title or foreground category shows an open app, not the user task. Only a user statement names a goal.',
+    '- A plan is not a result: a launch confirms an attempt, while success or failure needs a separate result. If the outcome is unknown, say so.',
+    '- A user correction replaces the earlier focus and cancels its expectations. Do not return to the corrected topic without a new basis.',
+    '- If the user asks why you thought something, answer from attention_basis; if there is no basis, admit the assumption. If the screen is unavailable, state that and use the last known tool result when relevant.',
+    '- A memory fact with [ref: ...] is traceable; a legacy fact without a reference has no invented provenance. A newer explicit correction supersedes an older conflicting fact.',
+    '- If [VISION] says image_input is unsupported or screen_share is remote_denied, do not describe the screen; you may use a non-screen fact already present.',
+    input.candidateId
+      ? '- Proactive speech must describe the supplied candidate and return grounded_in containing its exact event ID. Do not select use_tool. Prefer silence when the interruption has little value.'
+      : '- Use the explicit user request or the actual result of their action as the basis for speech.',
     '- If [RECENT CONVERSATION] shows the user actively chatting right now, stay idle unless they addressed you.',
     '- spoken_response: at most two sentences, about 280 characters, in the reply language.',
     '- Never select "sleepy" unless sleeping=true.',
@@ -281,19 +293,10 @@ export function buildCompanionUserPrompt(
     `  minutes_since_my_last_speech=${Number.isFinite(input.minutesSinceLastSpeech) ? Math.round(input.minutesSinceLastSpeech) : 'never (this session)'}`,
     `  minutes_since_user_interaction=${Number.isFinite(input.minutesSinceLastInteraction) ? Math.round(input.minutesSinceLastInteraction) : '0'}`,
   ];
-  if (typeof input.speakGapMin === 'number' && input.speakGapMin > 0) {
-    const gap = input.speakGapMin;
-    lines.push(`  speak_cadence_minutes=${gap}`);
-    const quiet = input.minutesSinceLastSpeech;
-    const idle = input.minutesSinceLastInteraction;
-    if (idle >= 2 && ((!Number.isFinite(quiet)) || quiet >= gap * 2)) {
-      lines.push(
-        Number.isFinite(quiet)
-          ? `[OVERDUE] silent for ${Math.round(quiet)}m vs ~${gap}m cadence — say something short now`
-          : '[OVERDUE] you have not spoken yet this session and the user has been idle — greet them briefly',
-      );
-    }
-  }
+  lines.push(`[CHARACTER IDENTITY] ${input.characterName}: ${input.characterDescription || ''}`);
+  if (input.candidateId) lines.push('[CANDIDATE EVENT ID] ' + input.candidateId);
+  if (input.runtimeContext) lines.push(input.runtimeContext);
+  if (input.memoryContext) lines.push(input.memoryContext);
   if (input.ownThoughts) {
     lines.push(input.ownThoughts);
   }
@@ -361,6 +364,9 @@ export function parseCompanionDecision(
   const thought = String(obj.thought || '').trim().slice(0, 300);
 
   const payload: CompanionDecisionPayload = { thought, action };
+  if (Array.isArray(obj.grounded_in)) {
+    payload.grounded_in = obj.grounded_in.filter((id: unknown): id is string => typeof id === 'string').slice(0, 5);
+  }
   if (emotion) payload.emotion = emotion;
 
   if (action === 'speak') {
@@ -588,6 +594,9 @@ export function validateCompanionDecision(
     : undefined;
 
   const payload: CompanionDecisionPayload = { thought, action: action as CompanionAction };
+  if (Array.isArray(o.grounded_in)) {
+    payload.grounded_in = o.grounded_in.filter((id): id is string => typeof id === 'string').slice(0, 5);
+  }
   if (emotion) payload.emotion = emotion;
 
   if (action === 'speak') {

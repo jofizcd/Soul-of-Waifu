@@ -5,6 +5,10 @@ export const NEGATIVE_REFUSAL_PHRASE = "I can't see / I can't do that";
 export function detectOrderedToolDirective(input: string): string | null {
   const t = String(input || '').toLowerCase();
   if (!t) return null;
+  if (/^(?:я|i)\s+(?:уже\s+|только что\s+|just\s+)/iu.test(t)) return null;
+  if (/^(?:я|i)\s+(?:переключ|открыл|открыла|запустил|запустила|закрыл|закрыла|проверил|проверила|сделал|сделала|исправил|исправила|switched|opened|launched|closed|checked|fixed)/iu.test(t)) {
+    return null;
+  }
   const has = (...words: readonly string[]) => words.some((w) => t.includes(w));
   const hasWord = (...words: readonly string[]) => words.some((w) => {
     const esc = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

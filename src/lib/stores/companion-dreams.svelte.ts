@@ -7,10 +7,10 @@ export interface DreamEntry {
 }
 const STORAGE_KEY = 'sow_companion_dream_v1';
 export const DREAM_FRESH_MS = 12 * 3_600_000;
-function readDream(): DreamEntry | null {
+function readDream(key: string): DreamEntry | null {
   let raw: string | null = null;
   try {
-    raw = companionStorage.get(STORAGE_KEY);
+    raw = companionStorage.get(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed.text !== 'string' || !parsed.text.trim()) return null;
@@ -23,51 +23,52 @@ function readDream(): DreamEntry | null {
     };
   } catch {
     try {
-      if (raw) companionStorage.set(`${STORAGE_KEY}.corrupt-${Date.now()}`, raw);
+      if (raw) companionStorage.set(`${key}.corrupt-${Date.now()}`, raw);
     } catch {}
     try {
-      companionStorage.remove(STORAGE_KEY);
+      companionStorage.remove(key);
     } catch {}
     return null;
   }
 }
 
-function writeDream(entry: DreamEntry | null): void {
+function writeDream(key: string, entry: DreamEntry | null): void {
   try {
-    if (!entry) companionStorage.remove(STORAGE_KEY);
-    else companionStorage.set(STORAGE_KEY, JSON.stringify(entry));
+    if (!entry) companionStorage.remove(key);
+    else companionStorage.set(key, JSON.stringify(entry));
   } catch {}
 }
 
 export class CompanionDreams {
+  constructor(private readonly key = STORAGE_KEY) {}
 
   save(text: string, sleepMinutes = 0, now = Date.now()): DreamEntry | null {
     const clean = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 600);
     if (!clean) return null;
     const entry: DreamEntry = { text: clean, at: now, told: false, sleepMinutes };
-    writeDream(entry);
+    writeDream(this.key, entry);
     return { ...entry };
   }
 
 
   untold(now = Date.now()): DreamEntry | null {
-    const entry = readDream();
+    const entry = readDream(this.key);
     if (!entry || entry.told) return null;
     if (now - entry.at > DREAM_FRESH_MS) {
-      writeDream(null);
+      writeDream(this.key, null);
       return null;
     }
     return { ...entry };
   }
 
   markTold(): void {
-    const entry = readDream();
+    const entry = readDream(this.key);
     if (!entry) return;
-    writeDream({ ...entry, told: true });
+    writeDream(this.key, { ...entry, told: true });
   }
 
   clear(): void {
-    writeDream(null);
+    writeDream(this.key, null);
   }
 }
 

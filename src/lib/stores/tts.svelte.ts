@@ -228,6 +228,8 @@ class TtsStore {
   supported = $state<boolean>(typeof window !== 'undefined' && ('speechSynthesis' in window || 'Audio' in window));
   private textCache = new Map<string, string>();
   private audio: HTMLAudioElement | null = null;
+  private playbackSequence = 0;
+  private cancelPlayback: (() => void) | null = null;
   private lastBackendErrToast = { msg: '', at: 0 };
 
 
@@ -282,8 +284,9 @@ class TtsStore {
   async resume(): Promise<boolean> {
     const id = this.pausedMessageId;
     if (!id) return false;
+    const audio = this.audio;
     try {
-      if (this.audio) {
+      if (audio) {
         this.speakingMessageId = id;
         this.pausedMessageId = null;
         if (this.lipEl) {
@@ -291,10 +294,16 @@ class TtsStore {
           else if (this.lipPath) this.startLipSync(this.lipEl, this.lipPath);
         }
         this.startFlap();
-        await this.audio.play();
-        return true;
+        await audio.play();
+        return this.audio === audio;
       }
-    } catch {}
+    } catch (error) {
+      if (this.audio !== audio) return false;
+      appLogger.warn('tts', `Audio resume failed: ${String(error)}`);
+      this.stopAudio();
+      if (this.speakingMessageId === id) this.speakingMessageId = null;
+      return false;
+    }
     try {
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.resume();
@@ -313,6 +322,8 @@ class TtsStore {
   }
 
   private stopAudio() {
+    this.playbackSequence++;
+    this.cancelPlayback?.();
     try {
       this.audio?.pause();
     } catch {}
@@ -470,49 +481,78 @@ class TtsStore {
     return this.playChunkFile(messageId, absPath, volumePct);
   }
 
-  private playChunkFile(messageId: string, absPath: string, volumePct: unknown = 100, keepSpeaking = false): Promise<boolean> {
+  private async playChunkFile(messageId: string, absPath: string, volumePct: unknown = 100, keepSpeaking = false): Promise<boolean> {
     if (!keepSpeaking) {
       this.speakEpoch++;
       this.browserEpoch++;
     }
     this.stopAudio();
+    const sequence = this.playbackSequence;
+    const passthrough = absPath.startsWith('data:') || absPath.startsWith('blob:');
+    let url = absPath;
+    let blobUrl: string | undefined;
+    try {
+      if (!passthrough) url = convertFileSrc(absPath);
+      if (!passthrough && document.documentElement.dataset.platform === 'linux') {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(`Audio fetch failed (HTTP ${response.status})`);
+        const wav = await response.arrayBuffer();
+        if (sequence !== this.playbackSequence) return false;
+        blobUrl = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
+        url = blobUrl;
+      }
+    } catch (error) {
+      if (sequence === this.playbackSequence) appLogger.warn('tts', `Audio loading failed: ${String(error)}`);
+      return false;
+    }
     return new Promise((resolve) => {
+      const releaseUrl = () => {
+        if (blobUrl) {
+          URL.revokeObjectURL(blobUrl);
+          blobUrl = undefined;
+        }
+      };
       try {
-        const url = absPath.startsWith('data:') || absPath.startsWith('blob:')
-          ? absPath
-          : convertFileSrc(absPath);
         const el = new Audio(url);
         el.volume = clampVolume(volumePct) / 100;
         this.audio = el;
 
 
+        const finish = (played: boolean) => {
+          if (this.audio !== el) return;
+          this.audio = null;
+          this.cancelPlayback = null;
+          el.onended = null;
+          el.onerror = null;
+          releaseUrl();
+          if (!keepSpeaking && this.speakingMessageId === messageId) this.speakingMessageId = null;
+          if (this.pausedMessageId === messageId) this.pausedMessageId = null;
+          this.stopLipSync();
+          resolve(played);
+        };
+        this.cancelPlayback = () => {
+          el.pause();
+          finish(false);
+        };
+        el.onended = () => finish(true);
+        const fail = (error: unknown) => {
+          if (this.audio !== el) return;
+          appLogger.warn('tts', `Audio playback failed: ${String(error)}`);
+          finish(false);
+        };
+        el.onerror = () => fail(el.error?.message || `Media error ${el.error?.code}`);
         void settingsStore.applyAudioOutput(el);
         this.speakingMessageId = messageId;
         if (this.pausedMessageId === messageId) this.pausedMessageId = null;
         this.startLipSync(el, absPath);
         this.startFlap();
-        el.onended = () => {
-          if (this.audio === el) this.audio = null;
-          if (!keepSpeaking && this.speakingMessageId === messageId) this.speakingMessageId = null;
-          if (this.pausedMessageId === messageId) this.pausedMessageId = null;
-          this.stopLipSync();
-          resolve(true);
-        };
-        el.onerror = () => {
-          if (this.audio === el) this.audio = null;
-          if (!keepSpeaking && this.speakingMessageId === messageId) this.speakingMessageId = null;
-          if (this.pausedMessageId === messageId) this.pausedMessageId = null;
-          this.stopLipSync();
-          resolve(false);
-        };
-        void el.play().catch(() => {
-          if (this.audio === el) this.audio = null;
-          if (!keepSpeaking && this.speakingMessageId === messageId) this.speakingMessageId = null;
-          if (this.pausedMessageId === messageId) this.pausedMessageId = null;
-          this.stopLipSync();
-          resolve(false);
+        void el.play().catch((error) => {
+          if (!el.paused || (error as Error)?.name !== 'AbortError' || this.pausedMessageId !== messageId) fail(error);
         });
-      } catch {
+      } catch (error) {
+        this.cancelPlayback?.();
+        releaseUrl();
+        appLogger.warn('tts', `Audio playback failed: ${String(error)}`);
         resolve(false);
       }
     });

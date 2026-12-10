@@ -145,6 +145,8 @@ export interface ChatRequestOpts {
   stop?: string[];
   reasoningEffort?: 'none' | 'low' | 'medium' | 'high' | 'xhigh';
   disableTools?: boolean;
+  enabledTools?: string[];
+  allowToolImages?: () => boolean;
   approveTool?: (call: { id: string; name: string; args: unknown }) => Promise<boolean>;
   onToolCall?: (call: { id: string; name: string; args: unknown }) => void;
   onToolResult?: (rec: ToolExecutionRecord) => void;
@@ -1706,6 +1708,7 @@ export interface ToolLoopOptions {
   maxIterations?: number;
 
   enabledTools?: string[];
+  allowToolImages?: () => boolean;
 
   execute?: (id: string, args: Record<string, unknown>, opts?: { approved?: boolean }) => Promise<unknown>;
 
@@ -1986,7 +1989,7 @@ export async function runToolLoop(
       onEvent?.onToolResult?.(rec);
       const shot = imageResultDataUrl(result);
       if (shot) {
-        pendingImage = shot;
+        if (opts?.allowToolImages?.() !== false) pendingImage = shot;
         working.push({ role: 'tool', content: toolResultText(stripImageDataUrl(result)), tool_call_id: c.id });
         continue;
       }
@@ -2045,6 +2048,8 @@ export async function chatSendWithTools(
       onToolResult: opts?.onToolResult,
     },
     {
+      enabledTools: opts?.enabledTools,
+      allowToolImages: opts?.allowToolImages,
       approve: opts?.approveTool as ToolLoopOptions['approve'],
       onLongLoop: opts?.onLongToolLoop,
     },

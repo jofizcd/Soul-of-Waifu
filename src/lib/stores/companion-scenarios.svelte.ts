@@ -107,8 +107,10 @@ export function sanitizeScenarioProposal(raw: unknown): ScenarioProposal | null 
 }
 
 export interface ScenarioRunHooks {
+  signal?: AbortSignal;
   speak?: (text: string) => void;
   approve?: (summary: string) => Promise<boolean>;
+  onStep?: (info: { phase: 'attempt' | 'result'; tool: string; args: Record<string, unknown>; ok?: boolean; detail?: string }) => void;
 }
 
 
@@ -309,7 +311,15 @@ export class CompanionScenarios {
     const details: string[] = [];
     const pending: string[] = [];
     for (const step of steps) {
+      if (hooks?.signal?.aborted) {
+        details.push('ABORTED: companion session ended');
+        failed = steps.length - ok;
+        break;
+      }
+      const call = stepToolCall(step);
+      if (call) hooks?.onStep?.({ phase: 'attempt', tool: call.id, args: call.args });
       const r = await runStep(step, hooks);
+      if (call) hooks?.onStep?.({ phase: 'result', tool: call.id, args: call.args, ok: r.ok, detail: r.detail });
       if (r.ok) {
         ok++;
         if (r.pending) pending.push(step.value);

@@ -10,7 +10,7 @@ import {
   type Diagnostic as StageDiagnostic,
   stripStageTags,
 } from '../utils/stage-tags';
-import { pickNextActor, visibleHistoryFor, buildFullCharacterActorPrompt, audiblePlayerActionFor, type ActorWorldDigest } from '../stage/engine/actors';
+import { detectDirectAddress, pickNextActor, visibleHistoryFor, buildFullCharacterActorPrompt, audiblePlayerActionFor, type ActorWorldDigest } from '../stage/engine/actors';
 import {
   buildActorKnowledgeBlock,
   computePresentActors,
@@ -548,6 +548,7 @@ export class StageStore {
           if (c?.companion && lowered.has(String(c.companion).toLowerCase())) {
             delete (c as any).companion;
           }
+          if (c.recipient && lowered.has(c.recipient.toLowerCase())) c.recipient = null;
         }
       }
       if (Array.isArray(session.relations) && session.relations.length > 0) {
@@ -899,6 +900,7 @@ export class StageStore {
       if (Array.isArray(state.pendingChoices)) {
         for (const c of state.pendingChoices) {
           if (same(c?.companion, oldTarget)) { c.companion = newTarget; touched = true; }
+          if (same(c?.recipient, oldTarget)) { c.recipient = newTarget; touched = true; }
         }
       }
       if (Array.isArray(state.chatLog)) {
@@ -2542,10 +2544,18 @@ export class StageStore {
 
         if (!stillMine()) return;
         const arbiterRaw = arbiterResponse?.text || '';
+        const activeNpcIds = new Set((session.npcs || []).filter((npc) => npc.active).map((npc) => npc.id));
         this.applyArbiterJson(arbiterRaw);
+        if (!session.whisperTo && mode !== 'think') {
+          const arrivals = (session.npcs || []).filter((npc) => npc.active && !activeNpcIds.has(npc.id));
+          const names = arrivals.map((npc) => npc.name);
+          const arrival = detectDirectAddress(playerActionPrompt, names) || names[0];
+          if (arrival) await this.runActorTurnCycle(narration, playerActionPrompt, stillMine, mode, arrival);
+        }
       } catch (arbiterErr) {
         appLogger.warn('Soul Stage', `Arbiter pass encountered issue: ${String(arbiterErr)}`);
       }
+      if (!stillMine()) return;
       void runStageMemoryAgent(scene, session, this.providerSnapshot(scene), {
         onApplied: () => {
           if (this.session === session && this.sessionGeneration === sessionGeneration) this.persistSession();
@@ -2633,6 +2643,7 @@ export class StageStore {
     playerActionPrompt?: string,
     isCurrent?: () => boolean,
     mode: TurnMode = 'say',
+    arrivingNpc?: string,
   ) {
     const scene = this.activeScene;
     const session = this.session;
@@ -2640,24 +2651,27 @@ export class StageStore {
     if (session.pendingCheck) return;
     const owns = isCurrent ?? (() => true);
 
-    const isMeta = mode === 'director' || /^\s*\[(director|scene event|check (?:result|skipped))/i.test(playerActionPrompt || '');
+    const isCheckOutcome = /^\s*\[check (?:result|skipped)/i.test(playerActionPrompt || '');
+    const isMeta = mode === 'director' || /^\s*\[(director|scene event)/i.test(playerActionPrompt || '');
     const isThought = mode === 'think';
 
 
-    const actionForActors = isMeta || isThought ? undefined : playerActionPrompt;
+    const actionForActors = isMeta || isThought || (isCheckOutcome && !session.targetActor)
+      ? undefined
+      : playerActionPrompt;
 
     const party = this.partyNames(scene);
     const activeNpcs = (session.npcs || []).filter((n) => n.active).map((n) => n.name);
     const whisperTarget = (session.whisperTo || '').trim().toLowerCase();
     const isWhisperTurn = whisperTarget.length > 0;
     const allCast = [...party, ...activeNpcs];
-    const cast = isWhisperTurn
+    const cast = arrivingNpc ? [arrivingNpc] : isWhisperTurn
       ? allCast.filter((c) => c.trim().toLowerCase() === whisperTarget)
       : allCast;
     if (cast.length === 0) return;
 
     let depth = 0;
-    const maxDepth = scene.max_actor_depth ?? 3;
+    const maxDepth = arrivingNpc ? Math.min(scene.max_actor_depth ?? 3, 1) : scene.max_actor_depth ?? 3;
     const recentSpeakers: string[] = [];
 
     const zoneNode = session.zoneGraph ? currentZoneNode(session, scene) : null;
@@ -2668,7 +2682,7 @@ export class StageStore {
 
     while (depth < maxDepth) {
       const nextSpeaker = pickNextActor({
-        manual: session.targetActor || (isWhisperTurn ? cast[0] : null),
+        manual: arrivingNpc || (isWhisperTurn ? cast[0] : session.targetActor),
         cast,
         lastText: lastNarration,
         playerAction: actionForActors,
@@ -2682,6 +2696,7 @@ export class StageStore {
       });
 
       if (nextSpeaker === 'PLAYER' || !nextSpeaker) break;
+      if (session.targetActor === nextSpeaker && !arrivingNpc) session.targetActor = '';
 
       this.currentActorThinking = nextSpeaker;
       this.streamingActorName = nextSpeaker;
@@ -2716,9 +2731,6 @@ export class StageStore {
       lastNarration = reply;
       depth++;
 
-      if (session.targetActor === nextSpeaker) {
-        session.targetActor = '';
-      }
     }
   }
 
@@ -3025,11 +3037,6 @@ export class StageStore {
     } catch {}
 
 
-    if (parsed.choices.length > 0) {
-      const ensured = this.ensureNextStepChoices(scene, s, parsed.choices);
-      this.setPendingChoices(ensured);
-    }
-
     const npcIdsBefore = new Set((s.npcs || []).map((n) => n.id));
     const liveThreatsBefore = (s.threats || []).filter((t) => t && Number(t.hp) > 0).length;
     const diags = applyStateCommands(s, parsed.commands.filter((c) => c.verb !== 'check'), {
@@ -3043,6 +3050,9 @@ export class StageStore {
 
     for (const n of s.npcs || []) {
       if (n.active && !npcIdsBefore.has(n.id)) void ensureSoulMemoryIpc(n.name);
+    }
+    if (parsed.choices.length > 0) {
+      this.setPendingChoices(this.ensureNextStepChoices(scene, s, parsed.choices));
     }
 
     this.advanceSpine();
@@ -4061,6 +4071,15 @@ private pushDiagnostics(list: StageDiagnostic[]) {
       const freeRollLine = this.takeFreeRollLine();
       if (freeRollLine) actionText = `${actionText}\n${freeRollLine}`;
     }
+    const cast = [
+      ...this.partyNames(this.activeScene),
+      ...(this.session.npcs || []).filter((npc) => npc.active).map((npc) => npc.name),
+    ];
+    const preferred = (choice.recipient === undefined ? choice.companion : choice.recipient)?.trim().toLowerCase();
+    const recipient = cast.find((name) => name.toLowerCase() === preferred)
+      || detectDirectAddress(choice.text, cast)
+      || detectDirectAddress(actionText, cast);
+    if (recipient) this.session.targetActor = recipient;
     this.executeChoice(actionText, choice.type || 'none');
     this.setPendingChoices([]);
 
@@ -4645,7 +4664,7 @@ private pushDiagnostics(list: StageDiagnostic[]) {
 
       if (hasForward) return list;
       const hasRest = list.some((c) => (c.type as string) === 'rest');
-      const hasTalk = list.some((c) => !!c.companion || /talk|ask|tell/i.test(`${c.text} ${c.prompt || ''}`));
+      const hasTalk = list.some((c) => !!c.recipient || /talk|ask|tell/i.test(`${c.text} ${c.prompt || ''}`));
       const mkId = () => `choice_ensured_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       const out = [...list];
       const openQuests = (session.activeQuests || []).filter((q) => q.status === 'active');
@@ -4665,7 +4684,7 @@ private pushDiagnostics(list: StageDiagnostic[]) {
           text: i18n.t.stage.choiceTalkTo.replace('{who}', who).replace('{about}', String(about).slice(0, 40)),
           prompt: i18n.t.stage.choiceTalkPrompt.replace('{who}', who).replace('{about}', about),
           type: 'none',
-          companion: who,
+          recipient: who,
         } as StageChoice);
       }
       if (!hasForward) {

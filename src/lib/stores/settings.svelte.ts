@@ -53,6 +53,7 @@ export interface SystemSettings {
   ttsCustomRegex: string;
   ttsAutoSpeak: boolean;
   sttEngine: SttEngine;
+  discordRpcEnabled: boolean;
   hardware: {
     ramGb: number;
     gpuName: string;
@@ -286,6 +287,7 @@ const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   ttsCustomRegex: '',
   ttsAutoSpeak: true,
   sttEngine: STT_ENGINE_DEFAULT,
+  discordRpcEnabled: true,
   hardware: {
     ramGb: 0,
     gpuName: '',
