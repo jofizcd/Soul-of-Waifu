@@ -99,7 +99,7 @@
         Soul of Waifu
       </span>
       <span class="text-[10.5px] font-mono font-medium text-[var(--accent)] tracking-normal translate-y-[0.5px]">
-        v3.0.1
+        v3.0.2
       </span>
       <span class="text-white/25 text-[10px] select-none font-light">/</span>
       <span class="flex items-center gap-1.5 text-[10.5px] font-medium text-white/45 tracking-wide">

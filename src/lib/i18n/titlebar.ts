@@ -16,7 +16,7 @@ export interface TitlebarTranslations {
 };
 export const ruTitlebar: TitlebarTranslations = {
   title: 'SOUL OF WAIFU',
-  version: 'v3.0.1',
+  version: 'v3.0.2',
   tagline: 'Soul Solstice',
   updateAvailable: 'Доступно обновление',
   logs: 'Журнал',
@@ -32,7 +32,7 @@ export const ruTitlebar: TitlebarTranslations = {
 };
 export const enTitlebar: TitlebarTranslations = {
   title: 'SOUL OF WAIFU',
-  version: 'v3.0.1',
+  version: 'v3.0.2',
   tagline: 'Soul Solstice',
   updateAvailable: 'Update available',
   logs: 'Logs',
