@@ -1,7 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
+import { mutateVariables } from '../ipc';
+import { analyzeCompanionUserText, buildCompanionPersonaProfile, canSendCompanionScreen, classifyForegroundApp, classifyTopic, clearCompanionScreenContext, companionSenseDiagnostics, companionSystemPolicy, createSoulSenseState, evaluateInitiativeDelivery, formatInitiativeBrief, formatSoulSenseContext, groundedInitiativeReply, isCompanionAttentionQuestion, noteInitiativeEvaluated, observeCompanion, refreshSoulSense, selectCompanionInitiative, syncCompanionMemoryThreads, type CompanionCapabilities, type CompanionMemoryThread, type CompanionPersonaProfile, type CompanionSelection, type CompanionSelectionOptions, type CompanionSenseDiagnostics, type CompanionSignal, type InitiativeCandidate, type SoulSenseState, type TopicCategory } from '../agents/soul-sense';
+import { applyCompanionPreferenceCorrection } from '../agents/companion-memory';
 import { appLogger } from '../utils/logger';
 import { clipTextSafe } from '../utils/bytes';
-import { CHAT_CONTEXT_FALLBACK_TOKENS, CHAT_DEFAULT_MAX_TOKENS, CHAT_MEMORY_TRUNC_CHARS, CHAT_USER_TRUNC_CHARS, CHAT_TOPIC_PREVIEW_CHARS, CHAT_TOPIC_TRUNC_CHARS, CHAT_RAG_QUERY_CHARS } from '../chat-constants';
+import { CHAT_CONTEXT_FALLBACK_TOKENS, CHAT_DEFAULT_MAX_TOKENS, CHAT_MEMORY_TRUNC_CHARS, CHAT_USER_TRUNC_CHARS, CHAT_TOPIC_TRUNC_CHARS, CHAT_RAG_QUERY_CHARS } from '../chat-constants';
 import type { CharacterItem } from './characters.svelte';
 import { charactersStore, compareShardMessages, isUsableShardName } from './characters.svelte';
 import { chatStore } from './chat.svelte';
@@ -39,7 +42,9 @@ import type { ProviderSettingsSnapshot } from '../api/chat-client';
 import {
   chatSendWithTools,
   resolveChatProvider as resolveChatProviderFromNames,
-  resetVisionCapability,
+  isVisionRejected,
+  resolveActiveProvider,
+  visionPolicy,
   looksLikeVisionRejection,
   markVisionRejected,
   stripImagesFromMessages,
@@ -94,6 +99,7 @@ import { modelsStore } from './models.svelte';
 import { isTauri, checkLocalServerHealth, invokeSafe } from '../ipc';
 import { isTransientNetworkError } from '../api/transport';
 import { describeToolCall } from '../tools/registry';
+import { isCompanionToolAllowed } from '../tools/registry';
 import {
   decideCompanionAction,
   buildCompanionDayEntry,
@@ -117,16 +123,17 @@ import {
   type CompanionEventType,
 } from './companion-events.svelte';
 import { companionReminders } from './companion-reminders.svelte';
-import { companionDreams } from './companion-dreams.svelte';
-import { companionScenarios } from './companion-scenarios.svelte';
+import { CompanionDreams } from './companion-dreams.svelte';
+import { extractScenarioProposal } from '../utils/scenario-proposal';
+import { companionScenarios, sanitizeScenarioProposal, type ScenarioProposal } from './companion-scenarios.svelte';
 import { companionWake } from './companion-wake.svelte';
 import { companionFocus } from './companion-focus.svelte';
 import {
-  companionScratchpad,
+  CompanionScratchpad,
   type ThoughtEntry,
 } from './companion-scratchpad.svelte';
 import {
-  visionEpisodeStore,
+  VisionEpisodeStore,
   type VisionEpisode,
 } from './companion-vision-episodes.svelte';
 import { planReactiveEffects, type ReactiveSnapshot } from '../agents/companion-reactive';
@@ -211,6 +218,7 @@ export interface PetPrefs {
 
 
   telemetryEnabled: boolean;
+  remoteVisionEnabled: boolean;
   passiveVisionEnabled: boolean;
   visionOnboarded: boolean;
 
@@ -223,11 +231,6 @@ export interface PetPrefs {
 }
 
 export type ProactivityPreset = 'quiet' | 'normal' | 'talkative';
-export const PROACTIVITY_PRESETS: Record<ProactivityPreset, { speakGapMin: number }> = {
-  quiet: { speakGapMin: 15 },
-  normal: { speakGapMin: 5 },
-  talkative: { speakGapMin: 3 },
-};
 
 
 
@@ -237,11 +240,21 @@ export const PROACTIVITY_PRESETS: Record<ProactivityPreset, { speakGapMin: numbe
 export interface CompanionDecisionTrace {
   ts: number;
   trigger: string;
+  initiativeReason?: InitiativeCandidate['reason'];
+  topic?: string;
   gate: string;
   relevance: number;
   driveMatched: boolean;
   action: string;
   spoke: boolean;
+  focus?: string;
+  basis?: string;
+  uncertainty?: string;
+  expectation?: string;
+  capability?: string;
+  suppressed?: string;
+  personaBasis?: string;
+  interruptionCost?: number;
 }
 
 export const PET_SPEAK_GAP_OPTIONS = [3, 5, 10, 15, 30, 60] as const;
@@ -266,6 +279,7 @@ export const DEFAULT_PET_PREFS: PetPrefs = {
   sleepAfterMin: PET_DEFAULT_SLEEP_AFTER_MIN,
   eyeTracking: true,
   telemetryEnabled: true,
+  remoteVisionEnabled: false,
   passiveVisionEnabled: false,
   visionOnboarded: false,
   visionIntervalSec: 120,
@@ -404,6 +418,7 @@ export interface CompanionDecisionPayload {
   emotion?: CompanionMood;
   inner_thought_text?: string;
   spoken_response?: string;
+  grounded_in?: string[];
 }
 
 export interface SystemMetrics {
@@ -436,31 +451,388 @@ export { PRIVACY_KEYWORDS };
 
 
 export function describeForegroundApp(title: string): string {
-  const t = String(title || '').trim();
-  if (!t) return 'unknown app';
-  const l = t.toLowerCase();
-  const table: Array<[RegExp, string]> = [
-    [/\b(visual studio code|code - |code\.exe)\b/, 'a code editor'],
-    [/\b(chrome|firefox|edge|opera|brave)\b/, 'a web browser'],
-    [/\b(explorer)\b/, 'the file manager'],
-    [/\b(word|excel|powerpoint|outlook)\b/, 'an office app'],
-    [/\b(photos|photoshop|gimp|paint)\b/, 'an image editor'],
-    [/\b(spotify|music|foobar)\b/, 'a music player'],
-    [/\b(steam|game)\b/, 'a game'],
-    [/\b(terminal|powershell|cmd|windows terminal|kitty|alacritty|gnome-terminal|konsole|finder|dolphin|nautilus|bash|zsh)\b/, 'a terminal'],
-    [/\b(soul of waifu)\b/, 'this app'],
-    [/\b(blender|unity|unreal)\b/, 'a 3D tool'],
-  ];
-  for (const [re, label] of table) {
-    if (re.test(l)) return `user switched to ${label}`;
-  }
-  return 'user switched to another app';
+  const classified = classifyForegroundApp(title);
+  return `user switched to ${classified.label}`;
 }
 
 export class CompanionStore {
-  scenarioProposal = <any>(null);
-  acceptScenarioProposal() { this.scenarioProposal = null; }
-  dismissScenarioProposal() { this.scenarioProposal = null; }
+  sessionChatId = $state('default');
+  sessionChatLabel = $state('');
+  private sessionReady = false;
+  private scratchpad = new CompanionScratchpad({ storageKey: 'sow_companion_unbound_thoughts' });
+  private visionEpisodes = new VisionEpisodeStore('sow_companion_unbound_vision');
+  private dreams = new CompanionDreams('sow_companion_unbound_dream');
+  private sessionCharacter = '';
+  private sense = $state.raw<SoulSenseState>(createSoulSenseState());
+  private observationSequence = 0;
+  private lastInitiativeAt = 0;
+  private memoryThreadKey = '';
+  private capabilityKey = '';
+  private lastCaptureFailureAt = 0;
+  private senseSelection = $state<CompanionSelection | null>(null);
+  private lastSuppressedKey = '';
+
+  async bindCharacter(character: CharacterItem & { companionChatId?: string; companionChatLabel?: string }): Promise<void> {
+    this.sessionGeneration += 1;
+    this.rootAbort?.abort();
+    const generation = this.sessionGeneration;
+    this.voiceTurn += 1;
+    this.turnSeq += 1;
+    this.turnAbortController?.abort();
+    this.approveCurrentTool(false);
+    this.chainPreApprovedTurnId = null;
+    void ttsStore.stop().catch(() => {});
+    this.endToolChain();
+    this.clearSpeechQueue();
+    this.speechBubbleText = '';
+    this.thoughtBubbleText = '';
+    this.scenarioProposal = null;
+    this.thinking = false;
+    this.lastSpokenText = '';
+    this.lastInitiativeAt = 0;
+    this.lastSpokeTimestamp = 0;
+    this.lastVisionHash = '';
+    this.pendingScreenshot = null;
+    this.sessionReady = false;
+    this.sessionCharacter = character.name;
+    this.sense = createSoulSenseState();
+    this.senseSelection = null;
+    this.memoryThreadKey = '';
+    this.capabilityKey = '';
+    this.decisionTrace = null;
+    this.eventLog = [];
+    companionEventBus.clear();
+    this.lastForegroundTitle = '';
+    this.activeCharacter = character;
+    this.sessionChatId = character.companionChatId || 'default';
+    this.sessionChatLabel = character.companionChatLabel || this.sessionChatId;
+    const shard = await charactersStore.reloadActiveShard(character.name);
+    if (generation !== this.sessionGeneration || !shard || shard.character_name !== character.name) return;
+    this.sessionChatId = character.companionChatId || shard?.current_chat || 'default';
+    const session = shard?.chats?.[this.sessionChatId] as { name?: string; display_name?: string } | undefined;
+    this.sessionChatLabel = character.companionChatLabel || session?.display_name || session?.name || this.sessionChatId;
+    const scope = encodeURIComponent(JSON.stringify([character.name, this.sessionChatId]));
+    this.scratchpad.saveNow();
+    this.visionEpisodes.saveNow();
+    this.scratchpad = new CompanionScratchpad({ storageKey: 'sow_companion_thoughts:' + scope });
+    this.visionEpisodes = new VisionEpisodeStore('sow_companion_vision:' + scope);
+    this.dreams = new CompanionDreams('sow_companion_dream:' + scope);
+    this.syncThoughts();
+    this.sessionReady = Boolean(shard.chats?.[this.sessionChatId]);
+    if (this.sessionReady && this.memoryEnabled()) {
+      await memoryStore.loadMemory(character.name, this.sessionChatId);
+      if (generation === this.sessionGeneration) this.recalculateMood();
+    }
+    if (generation === this.sessionGeneration) this.refreshSenseMemoryThreads();
+  }
+
+  private observe(signal: CompanionSignal): string {
+    const id = 'event-' + (++this.observationSequence);
+    const observation = { id, at: Date.now(), signal };
+    this.sense = observeCompanion(this.sense, observation, {
+      now: observation.at,
+      persona: this.sensePersona(),
+      memoryThreads: this.memoryThreads(),
+    });
+    companionEventBus.push({
+      type: 'sense.observed',
+      detail: signal.kind,
+      ts: observation.at,
+      turn: this.voiceTurn,
+      observation,
+    });
+    if (signal.kind === 'schedule') persistEventHistory();
+    return id;
+  }
+
+  private memoryEnabled(): boolean {
+    return settingsStore.modules.enableSoulMemory;
+  }
+
+  private hasScopedMemory(): boolean {
+    const name = this.activeCharacter?.name;
+    return this.memoryEnabled() && !!name && memoryStore.hasLoadedMemory(name, this.sessionChatId);
+  }
+
+  private async ensureSessionMemory(): Promise<void> {
+    const char = this.activeCharacter;
+    if (!char || !this.sessionReady || !this.memoryEnabled() || this.hasScopedMemory()) return;
+    const generation = this.sessionGeneration;
+    try {
+      await memoryStore.loadMemory(char.name, this.sessionChatId);
+      if (generation !== this.sessionGeneration) return;
+      this.recalculateMood();
+      this.refreshSenseMemoryThreads();
+    } catch {}
+  }
+
+  private sensePersona(): CompanionPersonaProfile {
+    const char = this.activeCharacter;
+    const shard: any = charactersStore.activeShard;
+    const cardText = [
+      shard?.character_name === this.sessionCharacter ? shard?.character_information : '',
+      char?.description,
+      char?.personality,
+      char?.scenario,
+    ].filter(Boolean).join('\n');
+    const scoped = this.hasScopedMemory();
+    return buildCompanionPersonaProfile({
+      name: char?.name || 'Companion',
+      cardText,
+      memoryAvailable: scoped,
+      agenda: scoped ? memoryStore.charState.cognitive_drive?.active_agenda : '',
+      immediateFocus: scoped ? memoryStore.charState.cognitive_drive?.immediate_focus : '',
+      want: scoped ? memoryStore.charState.want : '',
+      fear: scoped ? memoryStore.charState.fear : '',
+      habit: scoped ? memoryStore.charState.habit_forming : '',
+      relationship: scoped ? memoryStore.userState.dynamic_description : '',
+      sharedExperience: scoped ? memoryStore.userState.shared_milestones_promises.map((item) => item.text) : [],
+    });
+  }
+
+  private memoryThreads(): CompanionMemoryThread[] {
+    if (!this.hasScopedMemory()) return [];
+    const out: CompanionMemoryThread[] = [];
+    const seen = new Set<string>();
+    const add = (text: string, id: string, status: CompanionMemoryThread['status'], summary?: string) => {
+      const clean = String(text || '').replace(/\s+/g, ' ').trim();
+      if (!clean) return;
+      const topic = classifyTopic(clean);
+      const key = topic.topic + '|' + clean.slice(0, 40);
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({
+        id,
+        topic: topic.topic,
+        topicLabel: topic.label,
+        category: topic.category,
+        summary: clipTextSafe(summary || clean, 180),
+        status,
+        evidenceRef: 'memory:' + id,
+      });
+    };
+    for (const [index, promise] of memoryStore.userState.promises.entries()) {
+      if ((promise.status || 'open') !== 'open') continue;
+      add(promise.text, `promise-${index}`, 'open');
+    }
+    for (const [index, milestone] of memoryStore.userState.shared_milestones_promises.entries()) {
+      add(milestone.text, `milestone-${index}`, 'completed', milestone.text);
+    }
+    for (const [index, topic] of memoryStore.topics.filter((item) => !item.is_diary).slice(-8).entries()) {
+      add(topic.name, `topic-${index}`, 'open', topic.name + ': ' + topic.content);
+    }
+    return out.slice(0, 8);
+  }
+
+  private refreshSenseMemoryThreads(): void {
+    const threads = this.memoryThreads();
+    const key = threads.map((item) => `${item.id}|${item.status}|${item.summary.slice(0, 60)}`).join(';');
+    if (key === this.memoryThreadKey) return;
+    this.memoryThreadKey = key;
+    this.sense = syncCompanionMemoryThreads(this.sense, threads);
+  }
+
+  private canSendScreen(snapshot = this.providerSnapshot()): boolean {
+    return !!snapshot && canSendCompanionScreen(
+      snapshot.activeProvider,
+      snapshot.localEndpoint || 'http://127.0.0.1:48596',
+      this.loadPetPrefs().remoteVisionEnabled,
+    );
+  }
+
+  private canUseScreenContext(snapshot = this.providerSnapshot()): boolean {
+    let tool = false;
+    try {
+      tool = isCompanionToolAllowed('take_screenshot') || isCompanionToolAllowed('capture_screen_region');
+    } catch {}
+    return tool && this.isTelemetryAllowed() && this.canSendScreen(snapshot);
+  }
+
+  private providerKey(snapshot = this.providerSnapshot()): string {
+    if (!snapshot) return 'none';
+    try {
+      const provider = resolveActiveProvider(snapshot);
+      return [snapshot.activeProvider, provider.method, provider.model].join('|');
+    } catch {
+      return snapshot.activeProvider || 'none';
+    }
+  }
+
+  private currentCapabilities(): CompanionCapabilities {
+    const prefs = this.loadPetPrefs();
+    const snapshot = this.providerSnapshot();
+    let screenTool = false;
+    try {
+      screenTool = isCompanionToolAllowed('take_screenshot') || isCompanionToolAllowed('capture_screen_region');
+    } catch {}
+    let provider = 'none';
+    let model = '';
+    let modelKey = 'none';
+    let localModel = false;
+    let imageInput: CompanionCapabilities['imageInput'] = 'unknown';
+    if (snapshot) {
+      localModel = snapshot.activeProvider === 'Local LLM';
+      try {
+        const resolved = resolveActiveProvider(snapshot);
+        provider = resolved.method;
+        model = resolved.model;
+        modelKey = [snapshot.activeProvider, resolved.method, resolved.model].join('|');
+        imageInput = visionPolicy(resolved.method, resolved.model) !== 'skip'
+          && !isVisionRejected(resolved.method, resolved.model) ? 'supported' : 'unsupported';
+      } catch {
+        provider = snapshot.activeProvider;
+        modelKey = snapshot.activeProvider || 'none';
+      }
+    }
+    const screenShare: CompanionCapabilities['screenShare'] = !screenTool || !prefs.telemetryEnabled
+      ? 'disabled'
+      : Date.now() - this.lastCaptureFailureAt < 60_000
+        ? 'capture_failed'
+        : !this.screenModelAvailable(snapshot)
+          ? 'model_unsupported'
+          : !this.canSendScreen(snapshot)
+            ? 'remote_denied'
+            : 'available';
+    const screenCapture: CompanionCapabilities['screenCapture'] = !screenTool || !prefs.telemetryEnabled
+      ? 'disabled'
+      : Date.now() - this.lastCaptureFailureAt < 60_000 ? 'failed' : 'available';
+    return {
+      modelKey,
+      provider,
+      model,
+      localModel,
+      imageInput,
+      remoteScreen: prefs.remoteVisionEnabled ? 'allowed' : 'denied',
+      screenCapture,
+      screenShare,
+      memory: this.memoryEnabled(),
+      tools: (settingsStore as any)?.tools?.enableToolCalling !== false,
+    };
+  }
+
+  private noteScreenCaptureFailure(): void {
+    this.lastCaptureFailureAt = Date.now();
+    this.syncCapabilities(true);
+  }
+
+  private noteScreenCaptureSuccess(): void {
+    if (!this.lastCaptureFailureAt) return;
+    this.lastCaptureFailureAt = 0;
+    this.syncCapabilities(true);
+  }
+
+  private syncCapabilities(force = false, abortCurrent = true): CompanionCapabilities {    const next = this.currentCapabilities();
+    const key = JSON.stringify(next);
+    if (!force && key === this.capabilityKey) return next;
+    const prev = this.sense.capabilities;
+    if (!prev || JSON.stringify(prev) !== key) {
+      this.sense = observeCompanion(this.sense, { id: 'capability-' + Date.now(), at: Date.now(), signal: { kind: 'capability', capabilities: next, change: 'capabilities updated' } }, {
+        now: Date.now(),
+        persona: this.sensePersona(),
+        memoryThreads: this.memoryThreads(),
+      });
+      const screenLost = !!prev && (
+        (prev.screenShare === 'available' && next.screenShare !== 'available')
+        || (prev.imageInput === 'supported' && next.imageInput !== 'supported')
+      );
+      if (screenLost) {
+        this.pendingScreenshot = null;
+        this.pendingToolResult = null;
+        this.lastVisionHash = '';
+        try { this.clearVisionEpisodes(); } catch {}
+        this.sense = clearCompanionScreenContext(this.sense, `screen context cleared: ${next.screenShare}`, Date.now());
+      }
+      const modelChanged = !!prev && prev.modelKey !== next.modelKey;
+      const memoryChanged = !!prev && prev.memory !== next.memory;
+      if ((modelChanged || memoryChanged) && abortCurrent) {
+        this.turnAbortController?.abort();
+        this.voiceTurn += 1;
+        this.clearSpeechQueue();
+        this.pendingScreenshot = null;
+        this.pendingToolResult = null;
+        this.pushEvent(memoryChanged ? 'Soul Memory availability changed — stale turn dropped' : `model capabilities changed: ${next.provider}/${next.model}`.slice(0, 120));
+      }
+      this.capabilityKey = key;
+    }
+    return next;
+  }
+
+  private recentSenseEvents(screenAllowed: boolean): string {
+    const now = Date.now();
+    const lines: string[] = [];
+    for (const item of this.sense.observations.slice(-8)) {
+      if (now - item.at > 300_000) continue;
+      const signal = item.signal;
+      if (!screenAllowed && ['foreground', 'vision-change', 'vision-observation'].includes(signal.kind)) continue;
+      if (signal.kind === 'user-message') {
+        lines.push(`user_message id=${signal.messageId || '?'} source=${signal.memoryOrigin || 'user_report'}`);
+      } else if (signal.kind === 'foreground') {
+        lines.push(`foreground category=${signal.category || 'unknown'} app=${signal.application || 'unknown'}`);
+      } else if (signal.kind === 'result') {
+        lines.push(`tool_result tool=${signal.tool || '?'} ok=${signal.succeeded === true} operation=${clipTextSafe(signal.operation || '', 100)}`);
+      } else if (signal.kind === 'tool-attempt') {
+        lines.push(`tool_attempt tool=${signal.tool || '?'} operation=${clipTextSafe(signal.operation || '', 100)}`);
+      } else if (signal.kind === 'vision-change') {
+        lines.push('vision_change image_changed=true');
+      } else if (signal.kind === 'vision-observation') {
+        lines.push('vision_observation available=true');
+      } else {
+        lines.push(`sense ${signal.kind}`);
+      }
+    }
+    return lines.length ? '[SOULSENSE RECENT EVENTS]\n' + lines.join('\n') : '';
+  }
+
+  private runtimeContext(screenAttached = false): string {
+    const snapshot = this.providerSnapshot();
+    const screenAllowed = this.canUseScreenContext(snapshot);
+    const now = Date.now();
+    const sense = formatSoulSenseContext(this.sense, {
+      now,
+      persona: this.sensePersona(),
+      screenContextAllowed: screenAllowed,
+    });
+    const runtime = [
+      '[SOULSENSE RUNTIME]',
+      `microphone=${this.voiceOn ? 'listening' : 'off'}`,
+      `passive_vision=${this.isPassiveVisionAllowed() ? 'enabled' : 'disabled'}`,
+      `screenshot_in_request=${screenAttached}`,
+      `screen_context_allowed=${screenAllowed}`,
+      `image_support=${this.screenModelAvailable(snapshot) ? 'available' : 'unavailable'}`,
+      `focus_phase=${companionFocus.phase}`,
+      `sleeping=${this.isSleeping}`,
+    ].join('\n');
+    return [sense, runtime, this.recentSenseEvents(screenAllowed)].filter(Boolean).join('\n\n');
+  }
+
+  private screenModelAvailable(snapshot = this.providerSnapshot()): boolean {
+    if (!snapshot) return false;
+    try {
+      const provider = resolveActiveProvider(snapshot);
+      return visionPolicy(provider.method, provider.model) !== 'skip'
+        && !isVisionRejected(provider.method, provider.model);
+    } catch {
+      return false;
+    }
+  }
+
+  private scopedMemoryContext(): string {
+    if (!this.hasScopedMemory()) return '';
+    return ['[SOUL MEMORY]', clipTextSafe(memoryStore.memoryMd || '', 1800),
+      clipTextSafe(memoryStore.userMd || '', 900)].join('\n');
+  }
+
+  scenarioProposal = $state<ScenarioProposal | null>(null);
+
+  acceptScenarioProposal(): void {
+    const proposal = this.scenarioProposal;
+    if (!proposal || !this.addScenario(proposal)) return;
+    this.scenarioProposal = null;
+  }
+
+  dismissScenarioProposal(): void {
+    this.scenarioProposal = null;
+  }
 
 
   energy = $state<number>(0.85);
@@ -490,7 +862,6 @@ export class CompanionStore {
   private clickThroughLiftedForHover = false;
 
 
-  private lastEventType: CompanionEventType = 'heartbeat';
 
   private seenFirstOsEvent = false;
 
@@ -498,30 +869,30 @@ export class CompanionStore {
 
 
   private syncThoughts(): void {
-    this.thoughts = companionScratchpad.list();
+    this.thoughts = this.scratchpad.list();
   }
 
 
   rememberThought(text: string, origin: ThoughtEntry['origin'] = 'inner_thought'): ThoughtEntry | null {
     const screened = this.filterPrivacy(String(text || '')).sanitizedText || String(text || '');
-    const entry = companionScratchpad.add(screened, origin);
+    const entry = this.scratchpad.add(screened, origin);
     this.syncThoughts();
     return entry;
   }
 
 
   pinThought(id: string, pinned = true): void {
-    companionScratchpad.pin(id, pinned);
+    this.scratchpad.pin(id, pinned);
     this.syncThoughts();
   }
 
   removeThought(id: string): void {
-    companionScratchpad.remove(id);
+    this.scratchpad.remove(id);
     this.syncThoughts();
   }
 
   clearThoughts(): void {
-    companionScratchpad.clearUnpinned();
+    this.scratchpad.clearUnpinned();
     this.syncThoughts();
   }
 
@@ -547,7 +918,7 @@ export class CompanionStore {
 
 
 
-  private speechQueue: Array<{ text: string; emotion?: CompanionMood | string; energyCost: number; noDedup?: boolean }> = [];
+  private speechQueue: Array<{ text: string; emotion?: CompanionMood | string; energyCost: number; origin: 'companion_dialogue' | 'companion_output' | 'companion_screen_output' }> = [];
   private speechPumpTimer: ReturnType<typeof setTimeout> | null = null;
   private speechBubbleTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -571,9 +942,6 @@ export class CompanionStore {
   private approvalTimer: ReturnType<typeof setTimeout> | null = null;
 
 
-  private mindTimer: ReturnType<typeof setInterval> | null = null;
-  private static readonly MIND_TICK_MS = 7 * 60_000;
-  private static readonly MIND_IDLE_MIN = 5;
 
 
   private lastPetLineAt = 0;
@@ -602,6 +970,7 @@ export class CompanionStore {
   private afk = false;
 
   private static readonly IDLE_AWAY_MIN = 5;
+  private lastSystemInputAt = $state<number | null>(null);
 
 
   userName = $state<string>('Friend');
@@ -655,7 +1024,6 @@ export class CompanionStore {
           userName: this.userName,
           lastUserInteraction: this.lastUserInteraction,
           lastSpokeTimestamp: this.lastSpokeTimestamp,
-          eventLog: this.eventLog.slice(-12),
           declinedCount: this.declinedCount,
           interruptCount: this.interruptCount,
           savedAt: Date.now(),
@@ -690,12 +1058,7 @@ export class CompanionStore {
       if (typeof data.lastSpokeTimestamp === 'number' && Number.isFinite(data.lastSpokeTimestamp)) {
         this.lastSpokeTimestamp = data.lastSpokeTimestamp;
       }
-      if (Array.isArray(data.eventLog)) {
-        this.eventLog = data.eventLog
-          .filter((e: unknown): e is string => typeof e === 'string')
-          .slice(-24)
-          .map((e: string) => e.slice(0, 120));
-      }
+
       if (typeof data.declinedCount === 'number' && Number.isFinite(data.declinedCount)) {
         this.declinedCount = Math.max(0, Math.min(8, Math.trunc(data.declinedCount)));
       }
@@ -805,14 +1168,15 @@ export class CompanionStore {
 
   private memoryBaseMood(): CompanionMood | null {
     try {
-      const st: any = (memoryStore as any)?.charState;
+      if (!this.hasScopedMemory()) return null;
+      const st = memoryStore.charState;
       const mood = st?.mood as { warmth?: number; energy?: number } | undefined;
       if (!mood || typeof mood.warmth !== 'number') return null;
       if (!memoryStore.memoryMd?.trim() && !memoryStore.charName) return null;
-      const wRaw = typeof mood.warmth === 'number' ? mood.warmth : 5;
-      const eRaw = typeof mood.energy === 'number' ? mood.energy : 5;
-      const w = Math.max(0, Math.min(10, wRaw)) / 10;
-      const e = Math.max(0, Math.min(10, eRaw)) / 10;
+      const wRaw = mood.warmth;
+      const eRaw = mood.energy ?? 0;
+      const w = (Math.max(-1, Math.min(1, wRaw)) + 1) / 2;
+      const e = (Math.max(-1, Math.min(1, eRaw)) + 1) / 2;
       const emo = String(st?.internal_state?.primary_emotion || '').toLowerCase();
       if (/sad|grief|lonel|melanch/.test(emo) && w < 0.45) return 'melancholy';
       if (/fear|anx|nerv|anger|tens/.test(emo)) return 'concerned';
@@ -865,7 +1229,6 @@ export class CompanionStore {
     try { companionFocus.resumeIfPending(); } catch {}
     this.startHeartbeat();
     this.startOsWatch();
-    this.startMindTick();
     this.startVisionTick();
     this.startReminderScheduler();
 
@@ -882,7 +1245,6 @@ export class CompanionStore {
     this.lifecycleState = 'SUSPENDED';
     this.stopHeartbeat();
     this.stopOsWatch();
-    this.stopMindTick();
     this.stopVisionTick();
 
     this.voiceTurn += 1;
@@ -908,7 +1270,6 @@ export class CompanionStore {
     try { companionFocus.resumeIfPending(); } catch {}
     this.startHeartbeat();
     this.startOsWatch();
-    this.startMindTick();
     this.startVisionTick();
     this.lastUserInteraction = Date.now();
     this.pushEvent('resumed');
@@ -936,13 +1297,15 @@ export class CompanionStore {
 
       this.stopHeartbeat();
       this.stopOsWatch();
-      this.stopMindTick();
-      this.stopVisionTick();
+        this.stopVisionTick();
       this.stopReminderScheduler();
       this.stopVoice();
       return;
     }
     this.lifecycleState = 'TEARDOWN';
+    this.sessionReady = false;
+    this.sense = createSoulSenseState();
+    this.senseSelection = null;
     this.sessionGeneration += 1;
 
     this.voiceTurn += 1;
@@ -957,7 +1320,6 @@ export class CompanionStore {
     this.turnAbortController = null;
     this.stopHeartbeat();
     this.stopOsWatch();
-    this.stopMindTick();
     this.stopVisionTick();
     this.stopReminderScheduler();
     this.stopVoice();
@@ -982,10 +1344,10 @@ export class CompanionStore {
     this.thoughtBubbleText = '';
 
 
-    try { companionScratchpad.saveNow(); } catch {}
+    try { this.scratchpad.saveNow(); } catch {}
     try { companionReminders.saveNow(); } catch {}
     try { companionScenarios.saveNow(); } catch {}
-    try { visionEpisodeStore.saveNow(); } catch {}
+    try { this.visionEpisodes.saveNow(); } catch {}
     try { flushEventHistory(); } catch {}
     try {
       this.persistNow();
@@ -1020,9 +1382,15 @@ export class CompanionStore {
       }
     }
     if (character) this.activeCharacter = character;
+    const launchShard = charactersStore.activeShard;
+    const matchingShard = launchShard?.character_name === targetName ? launchShard : null;
+    const companionChatId = chatStore.activeCharacter?.name === targetName
+      ? chatStore.activeChatId || matchingShard?.current_chat
+      : matchingShard?.current_chat;
+    const launchCharacter = character ? { ...character, companionChatId } : null;
     try {
       if (typeof localStorage !== 'undefined' && character) {
-        localStorage.setItem(COMPANION_CHAR_STASH_KEY, JSON.stringify(character));
+        localStorage.setItem(COMPANION_CHAR_STASH_KEY, JSON.stringify(launchCharacter));
       }
     } catch (err) {
       console.warn('[CompanionStore] char stash failed:', err);
@@ -1030,7 +1398,7 @@ export class CompanionStore {
     try {
       await invoke('open_companion_window', {
         charName: targetName,
-        character: character ? JSON.parse(JSON.stringify(character)) : null,
+        character: character ? JSON.parse(JSON.stringify(launchCharacter)) : null,
       });
     } catch (err) {
       console.warn('open_companion_window failed:', err);
@@ -1144,6 +1512,7 @@ export class CompanionStore {
         sleepAfterMin: oneOf(data.sleepAfterMin, PET_SLEEP_AFTER_OPTIONS, PET_DEFAULT_SLEEP_AFTER_MIN),
         eyeTracking: data.eyeTracking !== false,
         telemetryEnabled: data.telemetryEnabled !== false,
+        remoteVisionEnabled: data.remoteVisionEnabled === true,
         passiveVisionEnabled: data.passiveVisionEnabled === true,
         visionOnboarded: data.visionOnboarded === true,
         visionIntervalSec: oneOfNum(data.visionIntervalSec, VISION_INTERVAL_OPTIONS, 120),
@@ -1184,6 +1553,7 @@ export class CompanionStore {
         ),
         eyeTracking: patch.eyeTracking ?? current.eyeTracking,
         telemetryEnabled: patch.telemetryEnabled ?? current.telemetryEnabled,
+        remoteVisionEnabled: patch.remoteVisionEnabled ?? current.remoteVisionEnabled,
         passiveVisionEnabled: patch.passiveVisionEnabled ?? current.passiveVisionEnabled,
         visionOnboarded: patch.visionOnboarded ?? current.visionOnboarded,
         visionIntervalSec: (VISION_INTERVAL_OPTIONS as readonly number[]).includes(patch.visionIntervalSec ?? current.visionIntervalSec)
@@ -1198,6 +1568,32 @@ export class CompanionStore {
           : current.opacity,
       };
       companionStorage.set(PET_PREFS_KEY, JSON.stringify(merged));
+      if ((current.remoteVisionEnabled && !merged.remoteVisionEnabled)
+        || (current.passiveVisionEnabled && !merged.passiveVisionEnabled)
+        || (current.telemetryEnabled && !merged.telemetryEnabled)) {
+        const stillAllowed = this.canSendScreen(this.providerSnapshot());
+        const shouldClear = !merged.telemetryEnabled || !merged.passiveVisionEnabled || !stillAllowed;
+        if (shouldClear) {
+          this.turnAbortController?.abort();
+          this.voiceTurn += 1;
+          this.clearSpeechQueue();
+          this.pendingScreenshot = null;
+          this.pendingToolResult = null;
+          this.lastVisionHash = '';
+          this.clearVisionEpisodes();
+          this.thinking = false;
+          this.lastForegroundTitle = '';
+          const reason = !merged.telemetryEnabled
+            ? 'screen access disabled in settings'
+            : !merged.remoteVisionEnabled
+              ? 'remote screen sharing disabled in settings'
+              : 'passive screen observation disabled in settings';
+          this.sense = clearCompanionScreenContext(this.sense, reason, Date.now());
+          companionEventBus.clear();
+          this.eventLog = [];
+        }
+        this.syncCapabilities(true);
+      }
       if (
         patch.visionIntervalSec !== undefined ||
         patch.passiveVisionEnabled !== undefined ||
@@ -1423,8 +1819,13 @@ export class CompanionStore {
       this.osPendingTitle = null;
       if (!settled || settled === this.lastForegroundTitle) return;
       this.lastForegroundTitle = settled;
+      const safe = this.filterPrivacy(settled);
+      const foreground = safe.isSensitive
+        ? { label: 'unknown app', category: 'unknown' as const }
+        : classifyForegroundApp(settled);
+      this.observe({ kind: 'foreground', application: foreground.label, category: foreground.category });
       this.lastUserInteraction = Date.now();
-      this.onNewOsEvent(describeForegroundApp(settled));
+      this.onNewOsEvent(`user switched to ${foreground.label}`);
     }, CompanionStore.OS_DEBOUNCE_MS);
   }
 
@@ -1562,7 +1963,6 @@ export class CompanionStore {
 
 
   private lastVisionHash = '';
-  private lastVisionAt = 0;
 
 
   private lastToolOutcome: 'ran' | 'refused' | 'declined' | 'failed' = 'ran';
@@ -1983,6 +2383,25 @@ export class CompanionStore {
     if (this.voiceOn) this.voiceState = 'listening';
   }
 
+  private async executeScenario(entry: Parameters<typeof companionScenarios.run>[0]) {
+    const signal = this.ensureRootAbort();
+    const result = await companionScenarios.run(entry, {
+      signal,
+      speak: (text) => { if (!signal.aborted) this.speakLine(text, 'warm'); },
+      approve: (summary) => signal.aborted ? Promise.resolve(false) : this.approveScenario(summary),
+      onStep: (info) => {
+        if (signal.aborted) return;
+        const operation = describeToolCall(info.tool, info.args);
+        if (info.phase === 'attempt') {
+          this.observe({ kind: 'tool-attempt', tool: info.tool, operation });
+        } else if (!/^(PERMISSION_DENIED|APPROVAL_REQUIRED|USER_DENIED|UNKNOWN_TOOL|TOOL_NOT_ADVERTISED)/.test(String(info.detail || ''))) {
+          this.observe({ kind: 'result', tool: info.tool, succeeded: info.ok === true, operation: info.detail ? `${operation}: ${info.detail}` : operation });
+        }
+      },
+    });
+    return signal.aborted ? null : result;
+  }
+
   private async approveScenario(summary: string): Promise<boolean> {
     return await this.requestToolApproval('scenario', {}, summary);
   }
@@ -2032,7 +2451,7 @@ export class CompanionStore {
   }
 
 
-  private async runApprovedTool(call: ToolCall, opts?: { internalPassive?: boolean }): Promise<boolean> {
+  private async runApprovedTool(call: ToolCall): Promise<boolean> {
     const { isCompanionToolAllowed, executeTool, describeToolCall, callNeedsApproval, validateToolArgs } = await import('../tools/registry');
     if (!isCompanionToolAllowed(call.name)) {
       this.lastToolOutcome = 'refused';
@@ -2046,47 +2465,12 @@ export class CompanionStore {
 
 
 
-    const args = (call.args ?? {}) as Record<string, unknown>;
-    const wantsPassive = (args as any)._passiveVision === true;
-    const isPassiveCapture = call.name === 'take_screenshot' && wantsPassive && opts?.internalPassive === true;
-    if (isPassiveCapture) {
-      if (!this.isPassiveVisionAllowed()) {
-        this.lastToolOutcome = 'declined';
-        this.pushEvent('passive vision is off (opt-in required)');
-        return false;
-      }
-      try {
-        const { monitor, max_edge, prev_hash, threshold } = args as Record<string, unknown>;
-        const tick = await invoke('sys_vision_tick', {
-          monitor: typeof monitor === 'number' ? monitor : 0,
-          maxEdge: typeof max_edge === 'number' ? max_edge : 768,
-          prevHash: typeof prev_hash === 'string' ? prev_hash : null,
-          threshold: typeof threshold === 'number' ? threshold : this.loadPetPrefs().visionThreshold,
-        }) as { changed: boolean; hash: string; distance: number; data_url?: string; width?: number; height?: number };
-        if (!tick?.changed || !tick?.data_url) {
-          this.lastVisionHash = typeof tick?.hash === 'string' ? tick.hash : this.lastVisionHash;
-          return false;
-        }
-        this.lastVisionHash = tick.hash;
-        this.lastVisionAt = Date.now();
-        this.lastToolOutcome = 'ran';
-        this.pendingScreenshot = { dataUrl: tick.data_url, width: tick.width, height: tick.height, at: Date.now() };
-        this.pendingToolResult = { tool: 'take_screenshot', text: `passive vision: screen changed (hash ${tick.hash.slice(0, 12)}…)`, at: Date.now() };
-        return true;
-      } catch (err) {
-
-        try {
-          const { executeTool: exec2 } = await import('../tools/registry');
-          const result = await exec2('take_screenshot', {}, { approved: true });
-          const shot = screenshotFromToolResult(result);
-          if (!shot) return false;
-          this.pendingScreenshot = { ...shot, at: Date.now() };
-          return true;
-        } catch {
-          return false;
-        }
-      }
+    if (['take_screenshot', 'capture_screen_region'].includes(call.name) && !this.canSendScreen()) {
+      this.lastToolOutcome = 'refused';
+      return false;
     }
+    const args = (call.args ?? {}) as Record<string, unknown>;
+
 
 
 
@@ -2134,7 +2518,26 @@ export class CompanionStore {
     }
 
     try {
+      this.observe({ kind: 'tool-attempt', tool: call.name, operation: describeToolCall(call.name, call.args) });
       const result = await executeTool(call.name, call.args, { approved: chainPreApproved || alwaysAsk || gatedCall });
+      const resultError = result && typeof result === 'object'
+        ? String((result as any).error || ((result as any).ok === false ? 'TOOL_FAILED' : ''))
+        : '';
+      if (resultError) {
+        const refused = /^(UNKNOWN_TOOL|PERMISSION_DENIED|TOOL_NOT_ADVERTISED)/.test(resultError);
+        const declined = /^(APPROVAL_REQUIRED|USER_DENIED)/.test(resultError);
+        this.lastToolOutcome = refused ? 'refused' : declined ? 'declined' : 'failed';
+        const failedSummary = JSON.stringify(result ?? null);
+        this.pendingToolResult = {
+          tool: call.name,
+          text: this.screenToolResultText(failedSummary),
+          at: Date.now(),
+        };
+        this.emitEvent('tool.result', `${call.name} ${declined ? 'declined' : refused ? 'refused' : 'failed'}`);
+        this.rememberThought(`${call.name} failed: ${this.screenToolResultText(failedSummary).slice(0, 140)}`, 'tool');
+        this.persist();
+        return !refused && !declined;
+      }
       this.lastToolOutcome = 'ran';
       const shot = call.name === 'take_screenshot' || call.name === 'capture_screen_region'
         ? screenshotFromToolResult(result)
@@ -2188,7 +2591,8 @@ export class CompanionStore {
   async lookAtScreen(opts?: { forceApproved?: boolean }): Promise<CompanionLookResult> {
     const rt = i18n.pick(companionRuntimeRu, companionRuntimeEn);
     this.wakeUp();
-    resetVisionCapability();
+    const generation = this.sessionGeneration;
+    const turn = this.voiceTurn;
 
     if (!this.providerSnapshot()) {
       this.thinking = false;
@@ -2196,6 +2600,14 @@ export class CompanionStore {
       return 'no-model';
     }
 
+    if (!this.screenModelAvailable()) {
+      this.speechBubbleText = rt.visionTextOnly;
+      return 'no-model';
+    }
+    if (!this.canSendScreen()) {
+      this.speechBubbleText = i18n.pick(ruCompanion, enCompanion).overlay.remoteVisionDisabled;
+      return 'unavailable';
+    }
     this.thinking = true;
     this.speechBubbleText = overlayStatus('statusTakingScreenshot');
 
@@ -2217,11 +2629,16 @@ export class CompanionStore {
         return 'failed';
       }
       try {
+        this.observe({ kind: 'tool-attempt', tool: 'take_screenshot', operation: 'take_screenshot' });
         const result = await executeTool('take_screenshot', {}, { approved: true });
         if (result.error) {
           this.lastToolOutcome = 'failed';
           this.thinking = false;
           this.speechBubbleText = rt.screenshotFailed;
+          this.noteScreenCaptureFailure();
+          if (!/^(PERMISSION_DENIED|APPROVAL_REQUIRED|UNKNOWN_TOOL)/.test(String(result.error))) {
+            this.observe({ kind: 'result', tool: 'take_screenshot', succeeded: false, operation: String(result.error) });
+          }
           return 'failed';
         }
         shot = screenshotFromToolResult(result);
@@ -2229,24 +2646,33 @@ export class CompanionStore {
           this.lastToolOutcome = 'failed';
           this.thinking = false;
           this.speechBubbleText = rt.screenshotProcessFailed;
+          this.noteScreenCaptureFailure();
+          this.observe({ kind: 'result', tool: 'take_screenshot', succeeded: false, operation: 'screenshot process failed' });
           return 'failed';
         }
         this.lastToolOutcome = 'ran';
+        this.observe({ kind: 'result', tool: 'take_screenshot', succeeded: true, operation: 'take_screenshot' });
         this.pendingScreenshot = { ...shot, at: Date.now() };
         this.pushEvent(`can see the screen now (${shot.width ?? '?'}x${shot.height ?? '?'})`);
       } catch {
         this.lastToolOutcome = 'failed';
         this.thinking = false;
         this.speechBubbleText = rt.screenshotFailed;
+        this.noteScreenCaptureFailure();
+        this.observe({ kind: 'result', tool: 'take_screenshot', succeeded: false, operation: 'take_screenshot failed' });
         return 'failed';
       }
     } else {
       this.lastToolOutcome = 'ran';
       const ran = await this.runApprovedTool({ name: 'take_screenshot', args: {} });
+      if (this.toolOutcome() === 'ran' || this.toolOutcome() === 'failed') {
+        this.observe({ kind: 'result', tool: 'take_screenshot', succeeded: this.toolOutcome() === 'ran', operation: 'take_screenshot' });
+      }
       if (!ran) {
         this.thinking = false;
         const outcome = this.toolOutcome();
         const isUnavailable = outcome === 'refused' || outcome === 'declined';
+        if (!isUnavailable) this.noteScreenCaptureFailure();
         this.speechBubbleText = isUnavailable
           ? rt.screenshotDeclined
           : rt.screenshotFailed;
@@ -2255,43 +2681,17 @@ export class CompanionStore {
       shot = this.takePendingScreenshot() ?? null;
       if (!shot) {
         this.thinking = false;
+        this.noteScreenCaptureFailure();
         return 'failed';
       }
     }
 
+    if (generation !== this.sessionGeneration || turn !== this.voiceTurn || !this.canSendScreen()) {
+      if (generation === this.sessionGeneration && turn === this.voiceTurn) this.thinking = false;
+      return 'unavailable';
+    }
+    this.noteScreenCaptureSuccess();
     this.speechBubbleText = overlayStatus('statusLookingAtScreen');
-    this.thinking = true;
-
-    try {
-      await Promise.race([
-        decideCompanionAction(
-          {
-          characterName: this.activeCharacter?.name || 'Companion',
-          userName: this.playerName,
-          energy: this.energy,
-          mood: this.mood,
-          isSleeping: this.isSleeping,
-            lang: i18n.localeCode,
-            minutesSinceLastSpeech: 0,
-            minutesSinceLastInteraction: 5,
-            recentEvents: this.eventLog,
-            trigger: 'the user asked what is on the screen',
-            allowedTools: await this.allowedToolNames(),
-            screenshot: shot,
-          },
-          this.providerSnapshot(),
-
-
-
-          undefined,
-          { maxAttempts: 1 },
-        ),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 4000)),
-      ]);
-    } catch {}
-
-    resetVisionCapability();
-
     const directive = companionPrompts.visionDirective;
     const prompt = companionPrompts.visionPrompt;
 
@@ -2347,6 +2747,8 @@ export class CompanionStore {
     this.toolChainStep = step;
     this.emitEvent('chain.step', `step ${step}/${COMPANION_MAX_TOOL_STEPS}: ${call.name}`);
     const ran = await this.runApprovedTool(call);
+    if (turnAtEntry !== this.voiceTurn) return;
+    if (this.toolOutcome() === 'ran' || this.toolOutcome() === 'failed') this.observe({ kind: 'result', tool: call.name, succeeded: this.toolOutcome() === 'ran', operation: describeToolCall(call.name, (call.args as Record<string, any>) || {}) });
     if (!ran) {
 
 
@@ -2524,8 +2926,7 @@ export class CompanionStore {
     } else {
       this.stopHeartbeat();
       this.stopOsWatch();
-      this.stopMindTick();
-      this.stopVisionTick();
+        this.stopVisionTick();
     }
     this.stopVoice();
     void ttsStore.stop();
@@ -2541,25 +2942,7 @@ export class CompanionStore {
     }
     this.startHeartbeat();
     this.startOsWatch();
-    this.startMindTick();
     this.startVisionTick();
-  }
-
-
-  private startMindTick(): void {
-    if (this.mindTimer) return;
-    if (!this.isPetContext()) return;
-    if (this.lifecycleState === 'TEARDOWN') return;
-    this.mindTimer = setInterval(() => {
-      void this.wanderingMindTick().catch((err) =>
-        appLogger.warn('companion', `mind tick failed: ${String((err as Error)?.message || err).slice(0, 200)}`),
-      );
-    }, CompanionStore.MIND_TICK_MS);
-  }
-
-  private stopMindTick(): void {
-    if (this.mindTimer) clearInterval(this.mindTimer);
-    this.mindTimer = null;
   }
 
 
@@ -2604,49 +2987,35 @@ export class CompanionStore {
   }
 
   private async passiveVisionTick(): Promise<void> {
-    if (this.lifecycleState !== 'ACTIVE') return;
-    if (!this.isPassiveVisionAllowed()) return;
-    if (this.isSleeping || this.thinking || this.toolChainSteps > 0) return;
-    if (!this.isTelemetryAllowed()) return;
-    const prefs = this.loadPetPrefs();
-    const genAtEntry = this.sessionGeneration;
-    const ran = await this.runApprovedTool({
-      name: 'take_screenshot',
-      args: {
-        _passiveVision: true,
-        prev_hash: this.lastVisionHash || null,
-        threshold: prefs.visionThreshold,
-      },
-    }, { internalPassive: true });
-
-
-    if (genAtEntry !== this.sessionGeneration || this.lifecycleState !== 'ACTIVE') return;
-    if (ran) {
-      this.lastVisionAt = Date.now();
-      this.pushEvent('passive vision: screen changed');
-      const shot = this.takePendingScreenshot();
-      if (shot) {
-        try {
-          await this.runCompanionTurn(
-            'You just glanced at the screen on your own. If something is genuinely interesting or relevant to your current mood/focus, comment on it briefly. If not, stay silent.',
-            {
-              screenshot: shot,
-              ephemeralTurn: true,
-              systemDirective:
-                'Passive vision: you noticed the screen changed. React only if it matters; do not narrate the screenshot mechanically.',
-            },
-          );
-        } catch (err) {
-          appLogger.warn('companion', `passive vision reaction failed: ${String((err as Error)?.message || err).slice(0, 200)}`);
-        }
+    if (!this.isPassiveVisionAllowed() || !this.isTelemetryAllowed()) return;
+    if (this.lifecycleState !== 'ACTIVE' || this.thinking || this.isSleeping || this.isFocusQuiet()) return;
+    const generation = this.sessionGeneration;
+    try {
+      const result = await invoke<{ changed: boolean; hash: string }>('sys_vision_tick', {
+        monitor: 0,
+        maxEdge: 256,
+        hashOnly: true,
+        prevHash: this.lastVisionHash || null,
+        threshold: this.loadPetPrefs().visionThreshold,
+      });
+      if (generation !== this.sessionGeneration || !this.isPassiveVisionAllowed()) return;
+      const hadPrevHash = !!this.lastVisionHash;
+      this.noteScreenCaptureSuccess();
+      if (result.changed && hadPrevHash) {
+        this.lastVisionHash = result.hash;
+        this.observe({ kind: 'vision-change' });
+      } else if (!hadPrevHash) {
+        this.lastVisionHash = result.hash;
       }
+    } catch (error) {
+      this.noteScreenCaptureFailure();
+      appLogger.debug('companion', 'Passive screen observation unavailable: ' + String(error));
     }
   }
 
-
   private driveRelevance(): { score: number; matched: boolean } {
     try {
-      const drive: any = (memoryStore as any)?.charState?.cognitive_drive;
+      const drive = this.hasScopedMemory() ? memoryStore.charState.cognitive_drive : undefined;
       const focus = `${drive?.active_agenda || ''} ${drive?.immediate_focus || ''}`.toLowerCase();
       const title = (this.lastForegroundTitle || '').toLowerCase();
       if (!focus.trim() || !title.trim()) return { score: 0, matched: false };
@@ -2684,65 +3053,13 @@ export class CompanionStore {
 
 
 
-  async wanderingMindTick(): Promise<void> {
-    const genAtEntry = this.sessionGeneration;
-    if (this.lifecycleState !== 'ACTIVE') return;
-    if (this.isSleeping || this.thinking || this.toolChainSteps > 0) return;
-
-    if (this.isFocusQuiet()) return;
-    const now = Date.now();
-    const idleMin = (now - this.lastUserInteraction) / 60_000;
-    if (idleMin < CompanionStore.MIND_IDLE_MIN) return;
-    if (this.energy <= 0.3) return;
-    const { matched } = this.driveRelevance();
-    const quietMin = this.lastSpokeTimestamp ? (now - this.lastSpokeTimestamp) / 60_000 : 999;
-    const maySpeak = matched && quietMin * 60_000 >= this.effectiveSpeakGapMs();
-
-    const drive: any = (() => {
-      try {
-        return (memoryStore as any)?.charState?.cognitive_drive;
-      } catch {
-        return null;
-      }
-    })();
-    const agenda = drive?.active_agenda || '';
-    const focus = drive?.immediate_focus || '';
-    const prompt = `Quiet reflection (do NOT speak aloud): in one short sentence, note what is on your mind right now${agenda ? ` given your agenda: ${agenda}` : ''}${focus ? ` (focus: ${focus})` : ''}. Reply with [INNER] your thought. Only if this feels genuinely worth saying to the user, add [SPEAK] one sentence.`;
-    const directive = 'WANDERING_MIND_LIGHT: Produce a brief inner thought. Default to silence; speak only when relevance is high.';
-    const myTurn = ++this.voiceTurn;
-    try {
-
-
-      if (genAtEntry !== this.sessionGeneration || this.isSleeping || this.thinking || this.toolChainSteps > 0) return;
-      await this.runCompanionTurn(prompt, {
-        systemDirective: directive,
-        ephemeralTurn: true,
-        light: true,
-
-
-        suppressSpeech: !maySpeak,
-      });
-      if (genAtEntry !== this.sessionGeneration || myTurn !== this.voiceTurn) return;
-
-
-      if (!maySpeak) {
-        this.pushEvent('mind: stayed quiet');
-      } else {
-        this.pushEvent('mind: spoke on DRIVE match');
-      }
-    } catch (err) {
-      appLogger.warn('companion', `wandering mind failed: ${String((err as Error)?.message || err).slice(0, 200)}`);
-    }
-  }
-
-
   rememberVisionEpisode(caption: string, windowTitle?: string): VisionEpisode | null {
-    const entry = visionEpisodeStore.add(caption, windowTitle ?? this.lastForegroundTitle);
+    const entry = this.visionEpisodes.add(caption, windowTitle ?? this.lastForegroundTitle);
     return entry;
   }
 
   clearVisionEpisodes(): number {
-    return visionEpisodeStore.clear();
+    return this.visionEpisodes.clear();
   }
 
 
@@ -2762,7 +3079,11 @@ export class CompanionStore {
     this.syncSleepState();
     if (genAtEntry !== this.sessionGeneration) return;
 
-    const idleMin = (Date.now() - this.lastUserInteraction) / 60_000;
+    const osIdle = this.isTelemetryAllowed() && isTauri()
+      ? await invokeSafe<number | null>('companion_get_idle_ms', {}, null) : null;
+    if (genAtEntry !== this.sessionGeneration || this.lifecycleState !== 'ACTIVE') return;
+    this.lastSystemInputAt = osIdle === null ? null : Date.now() - osIdle;
+    const idleMin = (osIdle ?? (Date.now() - this.lastUserInteraction)) / 60_000;
     if (!this.afk && idleMin >= CompanionStore.IDLE_AWAY_MIN) {
       this.afk = true;
       this.emitEvent('idle.away', `idle away ${Math.round(idleMin)}m`);
@@ -2773,75 +3094,71 @@ export class CompanionStore {
 
 
 
-    if (this.isPetContext()) {
-      try {
-        const fired = await this.checkReminders();
-        if (fired) return;
-      } catch {}
-
-      try {
-        if (await this.checkMilestones()) return;
-      } catch {}
-    }
-
-
-
-
-    if (this.afk) {
-      this.traceDecision({
-        trigger: 'idle heartbeat',
-        gate: `away (${Math.round(idleMin)}m idle)`,
-        relevance: 0,
-        driveMatched: false,
-        action: 'idle',
-        spoke: false,
-      });
-      return;
-    }
-
-
-
-    if (this.isFocusQuiet()) {
-      this.traceDecision({
-        trigger: 'idle heartbeat',
-        gate: 'focus mode (quiet until the session ends)',
-        relevance: 0,
-        driveMatched: false,
-        action: 'idle',
-        spoke: false,
-      });
-      return;
-    }
-
-    if (this.isSleeping) return;
+    if (!this.isPetContext() || !this.sessionReady || genAtEntry !== this.sessionGeneration) return;
+    this.syncCapabilities();
+    await this.ensureSessionMemory();
+    if (genAtEntry !== this.sessionGeneration || this.lifecycleState !== 'ACTIVE') return;
+    this.refreshSenseMemoryThreads();
     const now = Date.now();
-    if (now - this.lastSpokeTimestamp < this.effectiveSpeakGapMs()) {
-      this.traceDecision({
-        trigger: 'idle heartbeat',
-        gate: `speak-gap (effective ${Math.round(this.effectiveSpeakGapMs() / 60_000)}m)`,
-        relevance: 0,
-        driveMatched: false,
-        action: 'idle',
-        spoke: false,
-      });
+    this.sense = refreshSoulSense(this.sense, now);
+    const candidate = this.sense.candidate;
+    const preset = this.loadPetPrefs().proactivityPreset;
+    const persona = this.sensePersona();
+    const blockedReason = osIdle !== null && osIdle < 2500 ? 'user-active'
+      : this.afk ? 'user-away'
+        : this.isSleeping ? 'sleeping'
+          : this.thinking ? 'busy'
+            : this.toolChainSteps > 0 ? 'tool-chain'
+              : this.isFocusQuiet() ? 'focus-quiet'
+                : this.speechActiveLine ? 'speaking'
+                  : now - this.lastInitiativeAt < this.effectiveSpeakGapMs() ? 'speak-gap'
+                    : undefined;
+    const selection = selectCompanionInitiative(this.sense, {
+      now,
+      preset,
+      persona,
+      blockedReason,
+      focusQuiet: this.isFocusQuiet(),
+      sleeping: this.isSleeping,
+      busy: this.thinking || this.toolChainSteps > 0,
+      userTyping: osIdle !== null && osIdle < 2500,
+      recentRejection: !!this.sense.suppression.lastRejectedAt && now - (this.sense.suppression.lastRejectedAt || 0) < 10 * 60_000,
+    });
+    this.senseSelection = selection;
+    if (genAtEntry !== this.sessionGeneration || this.lifecycleState !== 'ACTIVE') return;
+    if (!selection.candidate) {
+      if (candidate && selection.reason !== 'no-basis') {
+        const key = candidate.id + '|' + selection.reason;
+        if (key !== this.lastSuppressedKey) {
+          this.lastSuppressedKey = key;
+          this.traceDecision({
+            trigger: candidate.reason + ' [' + candidate.id + ']',
+            initiativeReason: candidate.reason,
+            topic: candidate.topic,
+            gate: 'suppressed:' + selection.reason,
+            relevance: selection.relevance,
+            driveMatched: false,
+            action: 'idle',
+            spoke: false,
+            focus: candidate.topicLabel,
+            basis: candidate.userBasis,
+            expectation: candidate.reason,
+            personaBasis: candidate.personaBasis,
+            interruptionCost: selection.interruptionCost,
+            suppressed: selection.reason,
+          });
+        }
+      }
       return;
     }
-
-    const petOpen = await this.isPetWindowOpen();
-    if (this.isPetContext()) {
-      if (!petOpen) return;
-    } else {
-
-
-
+    this.lastSuppressedKey = '';
+    if (this.sense.candidate?.id !== selection.candidate.id) return;
+    if (selection.candidate.reason === 'return_after_conversation' && await this.checkMilestones()) {
+      if (this.sense.candidate?.id === selection.candidate.id) this.sense = { ...this.sense, candidate: undefined };
       return;
     }
-
-    const trigger = this.isLonely ? 'idle heartbeat (lonely)' : 'idle heartbeat';
-    this.emitEvent('heartbeat', trigger);
-    await this.thinkAndAct(trigger);
+    await this.thinkAndAct(selection.candidate);
   }
-
 
   private isPetContext(): boolean {
     try {
@@ -2887,8 +3204,7 @@ export class CompanionStore {
 
 
   applyProactivityPreset(preset: ProactivityPreset): void {
-    const gap = PROACTIVITY_PRESETS[preset]?.speakGapMin ?? PET_DEFAULT_SPEAK_GAP_MIN;
-    this.savePetPrefs({ proactivityPreset: preset, speakGapMin: gap as 3 | 5 | 10 | 15 | 30 | 60 });
+    this.savePetPrefs({ proactivityPreset: preset });
     this.pushEvent(`proactivity preset: ${preset}`);
     this.persist();
   }
@@ -2910,6 +3226,33 @@ export class CompanionStore {
 
   private traceDecision(t: Omit<CompanionDecisionTrace, 'ts'>): void {
     this.decisionTrace = { ...t, ts: Date.now() };
+  }
+
+  private currentInitiativeBlockedReason(now = Date.now()): string | undefined {
+    return this.isTelemetryAllowed() && this.lastSystemInputAt !== null && now - this.lastSystemInputAt < 2500 ? 'user-active'
+      : this.afk ? 'user-away'
+      : this.isSleeping ? 'sleeping'
+        : this.thinking ? 'busy'
+          : this.toolChainSteps > 0 ? 'tool-chain'
+            : this.isFocusQuiet() ? 'focus-quiet'
+              : this.speechActiveLine ? 'speaking'
+                : now - this.lastInitiativeAt < this.effectiveSpeakGapMs() ? 'speak-gap'
+                  : undefined;
+  }
+
+  senseDiagnostics(now = Date.now()): CompanionSenseDiagnostics {
+    const preset = this.loadPetPrefs().proactivityPreset;
+    const persona = this.sensePersona();
+    return companionSenseDiagnostics(this.sense, {
+      now,
+      preset,
+      persona,
+      blockedReason: this.currentInitiativeBlockedReason(now),
+      focusQuiet: this.isFocusQuiet(),
+      sleeping: this.isSleeping,
+      busy: this.thinking || this.toolChainSteps > 0,
+      recentRejection: !!this.sense.suppression.lastRejectedAt && now - (this.sense.suppression.lastRejectedAt || 0) < 10 * 60_000,
+    });
   }
 
   private static readonly MILESTONES_KEY = 'sow_companion_celebrated_v1';
@@ -2945,7 +3288,7 @@ export class CompanionStore {
 
 
   async checkMilestones(): Promise<boolean> {
-    if (this.isSleeping) return false;
+    if (!this.hasScopedMemory() || this.isSleeping) return false;
     let items: Array<{ text?: string; date?: string }>;
     try {
       items = (memoryStore as any)?.userState?.shared_milestones_promises || [];
@@ -2956,14 +3299,16 @@ export class CompanionStore {
     const celebrated = this.loadCelebrated();
     const fresh = items.filter((m) => {
       const t = String(m?.text || '').trim();
-      return t.length > 0 && !celebrated.has(this.milestoneKey(t, (m as any)?.date));
+      const today = new Date().toLocaleDateString('sv-SE');
+      return t.length > 0 && m.date === today && !celebrated.has(this.milestoneKey(t, (m as any)?.date));
     });
     if (fresh.length === 0) return false;
-    if (Date.now() - this.lastSpokeTimestamp < this.effectiveSpeakGapMs()) return false;
+    if (this.speechActiveLine) return false;
     const first = fresh[0];
     const text = String(first.text || '').trim().slice(0, 200);
     celebrated.add(this.milestoneKey(text, (first as any)?.date));
     this.saveCelebrated(celebrated);
+    this.lastInitiativeAt = Date.now();
     this.speakLine(i18n.t.companion.view.milestoneCheer.replace('{m}', text), 'warm');
     this.pushEvent('milestone celebrated');
     this.persist();
@@ -2975,8 +3320,10 @@ export class CompanionStore {
 
 
   async reviewDay(): Promise<void> {
+    const generation = this.sessionGeneration;
     this.wakeUp();
     const entry = await this.summarizeDayToDiary();
+    if (generation !== this.sessionGeneration) return;
     if (!entry || !String(entry).trim()) {
       this.speakLine(i18n.t.companion.view.diaryEmpty, 'neutral');
       return;
@@ -2994,26 +3341,22 @@ export class CompanionStore {
 
 
   async summarizeDayToDiary(): Promise<string | null> {
-    const char: any = this.activeCharacter || chatStore.activeCharacter || charactersStore.activeCharacter;
+    const char = this.activeCharacter;
 
 
-    if (!isUsableShardName(char?.name)) return null;
+    if (!char || !this.sessionReady || !isUsableShardName(char.name)) return null;
     const built = buildCompanionDayEntry({
       userName: this.playerName,
       charName: char.name,
       dialogue: this.recentDialogueLines(14),
-      episodes: visionEpisodeStore.list().slice(-12).map((e) => ({
-        windowTitle: e.windowTitle,
-        caption: e.caption,
-      })),
-      thoughts: companionScratchpad.list().slice(-8).map((t: any) => String(t?.text || '')),
+      episodes: [],
+      thoughts: [],
     });
     if (!built) return null;
     try {
       const shard: any = charactersStore.activeShard;
-      const cid = (chatStore.activeCharacter?.name === char.name && chatStore.activeChatId)
-        ? chatStore.activeChatId
-        : (shard?.current_chat || 'default');
+      const cid = this.sessionChatId;
+      if (!this.memoryEnabled()) return built.text;
       const out = await invoke<string>('generate_diary_entry', {
         charName: char.name,
         chatId: cid,
@@ -3029,26 +3372,107 @@ export class CompanionStore {
   }
 
 
-  private async thinkAndAct(trigger: string): Promise<void> {
-    const myTurn = ++this.voiceTurn;
-    const genAtEntry = this.sessionGeneration;
-    const result = await this.think(trigger);
-    if (genAtEntry !== this.sessionGeneration) return;
-    if (myTurn !== this.voiceTurn) return;
-    if (result.fellBackToHeuristic) {
-      this.noteBrainFallback(result.modelError || 'unknown');
+  private async thinkAndAct(candidate: InitiativeCandidate): Promise<void> {
+    const turn = ++this.voiceTurn;
+    const generation = this.sessionGeneration;
+    const providerKey = this.providerKey();
+    const result = await this.think(candidate.reason + ' [' + candidate.id + ']', candidate.id, candidate);
+    if (generation !== this.sessionGeneration || turn !== this.voiceTurn || this.lifecycleState !== 'ACTIVE') return;
+    if (this.providerKey() !== providerKey) {
+      this.sense = { ...this.sense, candidate: undefined };
       this.traceDecision({
-        trigger,
-        gate: `heuristic-fallback (${result.modelError || 'unknown'})`,
-        relevance: 0,
+        trigger: candidate.reason + ' [' + candidate.id + ']',
+        initiativeReason: candidate.reason,
+        topic: candidate.topic,
+        gate: 'model-changed',
+        relevance: candidate.relevance,
         driveMatched: false,
-        action: result.decision.action,
+        action: 'idle',
         spoke: false,
+        focus: candidate.topicLabel,
+        basis: candidate.userBasis,
+        suppressed: 'model-changed',
       });
+      return;
     }
-    this.triggerProactiveAction(result.decision);
+    const now = Date.now();
+    const delivery = evaluateInitiativeDelivery(this.sense, candidate, {
+      now,
+      preset: this.loadPetPrefs().proactivityPreset,
+      persona: this.sensePersona(),
+      focusQuiet: this.isFocusQuiet(),
+      sleeping: this.isSleeping,
+      busy: this.thinking || this.toolChainSteps > 0,
+      recentRejection: !!this.sense.suppression.lastRejectedAt && now - (this.sense.suppression.lastRejectedAt || 0) < 10 * 60_000,
+    });
+    if (!delivery.candidate) {
+      this.sense = { ...this.sense, candidate: undefined };
+      this.traceDecision({
+        trigger: candidate.reason + ' [' + candidate.id + ']',
+        initiativeReason: candidate.reason,
+        topic: candidate.topic,
+        gate: 'suppressed:' + delivery.reason,
+        relevance: delivery.relevance,
+        driveMatched: false,
+        action: 'idle',
+        spoke: false,
+        focus: candidate.topicLabel,
+        basis: candidate.userBasis,
+        personaBasis: candidate.personaBasis,
+        interruptionCost: delivery.interruptionCost,
+        suppressed: delivery.reason,
+      });
+      return;
+    }
+    const reply = result.fellBackToHeuristic
+      ? undefined
+      : groundedInitiativeReply(this.sense, delivery.candidate, result.decision, {
+        now,
+        preset: this.loadPetPrefs().proactivityPreset,
+        persona: this.sensePersona(),
+        focusQuiet: this.isFocusQuiet(),
+        sleeping: this.isSleeping,
+        busy: this.thinking || this.toolChainSteps > 0,
+      });
+    const action = result.decision.action;
+    const spoke = !!reply;
+    this.sense = noteInitiativeEvaluated(this.sense, delivery.candidate, spoke ? 'initiative delivered' : 'initiative stayed silent', now);
+    this.traceDecision({
+      trigger: candidate.reason + ' [' + candidate.id + ']',
+      initiativeReason: candidate.reason,
+      topic: candidate.topic,
+      gate: result.fellBackToHeuristic
+        ? 'model-unavailable'
+        : spoke
+          ? 'grounded-initiative'
+          : action === 'speak'
+            ? 'ungrounded-initiative'
+            : 'initiative-silent',
+      relevance: delivery.relevance,
+      driveMatched: candidate.scope === 'character_interest',
+      action: spoke ? 'speak' : action,
+      spoke,
+      focus: candidate.topicLabel,
+      basis: candidate.userBasis,
+      expectation: candidate.expectationId ? 'linked expectation' : 'scene evidence',
+      personaBasis: candidate.personaBasis,
+      interruptionCost: delivery.interruptionCost,
+      capability: this.sense.capabilities ? `${this.sense.capabilities.screenShare}/${this.sense.capabilities.imageInput}` : undefined,
+    });
+    if (reply) {
+      this.lastInitiativeAt = Date.now();
+      this.speakLine(reply, result.decision.emotion);
+    } else if (action === 'inner_thought' && result.decision.inner_thought_text) {
+      this.rememberThought(result.decision.inner_thought_text, 'decision');
+      this.thoughtBubbleText = result.decision.inner_thought_text.slice(0, 200);
+      setTimeout(() => {
+        this.thoughtBubbleText = '';
+      }, 6000);
+    } else if (action === 'micro_react') {
+      this.nudgeAffect(0.03, 0.05);
+      if (result.decision.emotion) this.setMoodHysteresis(result.decision.emotion);
+    }
   }
-
 
   async runCompanionTurn(
     userText: string,
@@ -3077,6 +3501,7 @@ export class CompanionStore {
       chainPreApproved?: boolean;
     },
   ): Promise<void> {
+    if (!this.sessionReady) return;
     if (this.thinking) {
       this.turnAbortController?.abort();
     }
@@ -3092,23 +3517,30 @@ export class CompanionStore {
     const clean = String(userText || '').trim();
 
     try {
-      const char: any = this.activeCharacter || chatStore.activeCharacter || charactersStore.activeCharacter;
-      if (!isUsableShardName(char?.name)) {
+      const char = this.activeCharacter;
+      if (!char || !this.sessionReady || !isUsableShardName(char.name)) {
         this.thinking = false;
         return;
       }
-      const shard: any = charactersStore.activeShard;
-      const cid = (chatStore.activeCharacter?.name === char.name && chatStore.activeChatId)
-        ? chatStore.activeChatId
-        : (shard?.current_chat || 'default');
+      const shard = charactersStore.activeShard;
+      if (shard?.character_name !== this.sessionCharacter || char.name !== this.sessionCharacter) return;
+      const cid = this.sessionChatId;
       const session = shard?.chats?.[cid];
 
       const personaName = chatStore.activePersona?.name || this.playerName;
       const userMsgId = `msg-${Date.now()}-user`;
       const ts = Date.now();
+      const userAnalysis = clean && !opts?.ephemeralTurn ? analyzeCompanionUserText(clean) : undefined;
 
       if (clean && !opts?.ephemeralTurn) {
         this.onUserSpoke();
+        this.observe({
+          kind: 'user-message',
+          text: clean,
+          messageId: userMsgId,
+          memoryOrigin: userAnalysis?.correction ? 'user_correction' : 'user_report',
+          fromVoice: !!opts?.fromVoice,
+        });
         this.pushEvent(`user: ${clean.slice(0, 100)}`);
         void charactersStore.appendMessageToActiveShard({
           messageId: userMsgId,
@@ -3118,7 +3550,7 @@ export class CompanionStore {
           timestamp: ts,
           charName: char.name,
           chatId: cid,
-          extra: { source: 'companion', from_voice: !!opts?.fromVoice },
+          extra: { source: 'companion', memory_origin: userAnalysis?.correction ? 'user_correction' : 'user_report', from_voice: !!opts?.fromVoice },
         }).catch((err) => console.warn('[CompanionStore] append user msg error:', err));
         try {
           chatStore.appendExternalMessage({
@@ -3133,8 +3565,26 @@ export class CompanionStore {
         } catch {}
       }
 
+      if (clean && !opts?.ephemeralTurn && userAnalysis?.preference?.correction) {
+        const correction = await applyCompanionPreferenceCorrection({
+          charName: char.name,
+          chatId: cid,
+          text: clean,
+          messageId: userMsgId,
+          memoryEnabled: this.memoryEnabled(),
+          analysis: userAnalysis,
+        });
+        if (genAtEntry !== this.sessionGeneration) return;
+        if (correction.applied) {
+          this.pushEvent(`memory fact corrected (${correction.evidenceRef})`.slice(0, 120));
+          this.refreshSenseMemoryThreads();
+        }
+      }
+
       const activeProvider = resolveChatProviderFromNames(char?.provider, (settingsStore as any).apiProviders?.activeProvider);
       const snapshot = chatStore.buildChatSnapshot(activeProvider) as ProviderSettingsSnapshot;
+      const providerKey = this.providerKey(snapshot);
+      this.syncCapabilities(false, false);
 
 
       if (activeProvider === 'Local LLM') {
@@ -3159,15 +3609,14 @@ export class CompanionStore {
       }
 
 
-      const modules: any = (settingsStore as any).modules;
-      const enableMemory = Boolean(modules?.enableSoulMemory);
+      const enableMemory = this.memoryEnabled();
       const memoryBlocks: string[] = [];
       if (enableMemory && char?.name) {
-        if (memoryStore.charName !== char.name || memoryStore.chatId !== cid || !memoryStore.memoryMd) {
+        if (!memoryStore.hasLoadedMemory(char.name, cid)) {
           await memoryStore.loadMemory(char.name, cid);
         }
-        const memMd = (memoryStore.charName === char.name ? memoryStore.memoryMd : '') || '';
-        const usrMd = (memoryStore.charName === char.name ? memoryStore.userMd : '') || '';
+        const memMd = this.hasScopedMemory() ? memoryStore.memoryMd || '' : '';
+        const usrMd = this.hasScopedMemory() ? memoryStore.userMd || '' : '';
         const memCapped = memMd.trim().length > CHAT_MEMORY_TRUNC_CHARS ? clipTextSafe(memMd.trim(), CHAT_MEMORY_TRUNC_CHARS) + '\n…[MEMORY TRUNCATED]' : memMd.trim();
         const usrCapped = usrMd.trim().length > CHAT_USER_TRUNC_CHARS ? clipTextSafe(usrMd.trim(), CHAT_USER_TRUNC_CHARS) + '\n…[USER TRUNCATED]' : usrMd.trim();
         if (memCapped) memoryBlocks.push(`[CHARACTER PSYCHOLOGY & COGNITIVE CACHE]\n${memCapped}`);
@@ -3187,13 +3636,12 @@ export class CompanionStore {
             const topicBlocks = hits.map((h) => {
               const degradedTag = h.degraded ? ' [lexical-fallback]' : '';
               if (String(h.id || '').toLowerCase().startsWith('diary_')) {
-                const preview = h.content.length > CHAT_TOPIC_PREVIEW_CHARS ? '... ' + h.content.slice(-CHAT_TOPIC_PREVIEW_CHARS) : h.content;
-                return `--- [DIARY ENTRY: ${h.title}]${degradedTag} ---\n${preview.trim()}`;
+                return `--- [DIARY ENTRY: ${h.title}]${degradedTag} ---\n${h.content.trim()}`;
               }
               const body = h.content.length > CHAT_TOPIC_TRUNC_CHARS ? h.content.slice(0, CHAT_TOPIC_TRUNC_CHARS) + '\n…[TOPIC TRUNCATED]' : h.content;
               return `--- [DEEP MEMORY: ${h.title}]${degradedTag} ---\n${body.trim()}`;
             });
-            memoryBlocks.push(`[RELEVANT DEEP MEMORY TOPICS]\n${topicBlocks.join('\n\n')}`);
+            memoryBlocks.push(...topicBlocks);
           }
           }
         } catch {}
@@ -3215,28 +3663,27 @@ export class CompanionStore {
         arousal: this.affectArousal,
         lonely: this.isLonely,
       });
+      const screenContextAllowed = this.canUseScreenContext(snapshot);
       const osBlock = buildOsContextBlock({
-        foregroundTitle: this.lastForegroundTitle,
-        foregroundLabel: this.lastForegroundTitle ? describeForegroundApp(this.lastForegroundTitle) : '',
+        foregroundTitle: '',
+        foregroundLabel: screenContextAllowed && this.lastForegroundTitle ? `user switched to ${classifyForegroundApp(this.lastForegroundTitle).label}` : '',
       });
-      const directiveBlock = opts?.systemDirective ? `[DIRECTIVE]\n${opts.systemDirective}` : '';
-      const presenceHead = [
-        '[DESKTOP COMPANION PRESENCE]',
-        `You are living on ${personaName}'s desktop as their companion (Soul Companion).`,
-        'You are physically visible and present beside the user on their screen. Speak and react in first-person as your character. You have agency and can use tools whenever helpful or requested.',
-      ].join('\n');
+      const attentionAnswer = clean && !opts?.ephemeralTurn && isCompanionAttentionQuestion(clean)
+        ? '[SOULSENSE ANSWER] The user is asking about your attention or your basis. Answer only from [SOULSENSE]: name the gathered signal, the current focus, the uncertainty and any known result. If the focus is only an observed window, say the task is unknown. If a result exists, state its source. Do not invent a different task or observation.'
+        : '';
+      const directiveBlock = [opts?.systemDirective ? `[DIRECTIVE]\n${opts.systemDirective}` : '', attentionAnswer].filter(Boolean).join('\n');
 
-      memoryBlocks.unshift(presenceHead);
       memoryBlocks.push(envBlock, osBlock);
-      const visionBlock = visionEpisodeStore.toPromptBlock();
-      if (visionBlock) memoryBlocks.push(visionBlock);
+      const visionBlock = this.canUseScreenContext(snapshot) ? this.visionEpisodes.toPromptBlock() : '';
       if (directiveBlock) memoryBlocks.push(directiveBlock);
 
+      let creationMode = false;
       try {
         const scBlock = companionScenarios.toPromptBlock();
         if (scBlock) memoryBlocks.push(scBlock);
         const { isCreationModeEnabled } = await import('../tools/registry');
-        if (isCreationModeEnabled()) {
+        creationMode = isCreationModeEnabled();
+        if (creationMode) {
           memoryBlocks.push('[CREATION MODE] You may propose new user scenarios when you notice a repeated routine: reply with a "scenario_proposal" JSON {name, trigger, steps} in your text and the UI will offer to save it. Never invent trigger words that collide with existing ones.');
         }
       } catch {}
@@ -3250,19 +3697,20 @@ export class CompanionStore {
         }
       } catch {}
 
+      const allowedTools = (opts?.ephemeralTurn ? [] : await this.allowedToolNames()).filter((id) =>
+        this.canSendScreen(snapshot) || !['take_screenshot', 'capture_screen_region'].includes(id));
       let companionToolBlock = '';
       if (settingsStore.tools?.enableToolCalling) {
-        const { resolveEnabledTools, isCompanionToolAllowed, buildToolCapabilitiesPrompt } = await import('../tools/registry');
-        const allowedIds = resolveEnabledTools().filter((id) => isCompanionToolAllowed(id));
-        companionToolBlock = buildToolCapabilitiesPrompt(allowedIds) || '';
+        const { buildToolCapabilitiesPrompt } = await import('../tools/registry');
+        companionToolBlock = buildToolCapabilitiesPrompt(allowedTools) || '';
       }
 
 
-      let turns = chatStore.buildPromptHistory();
-      if (opts?.light && turns.length > 4) turns = turns.slice(-4);
+      const turns: ReturnType<typeof chatStore.buildPromptHistory> = [];
       if (turns.length === 0 && session?.chat_content) {
         const sorted = (Object.values(session.chat_content) as any[]).sort(compareShardMessages);
-        for (const m of sorted) {
+        for (const m of opts?.light ? sorted.slice(-4) : sorted) {
+          if (m.memory_origin === 'companion_screen_output' && !this.canUseScreenContext(snapshot)) continue;
           const text = stripReasoningForPrompt(
             m.variants?.find((v: any) => v.variant_id === m.current_variant_id)?.text ??
             m.variants?.[0]?.text ??
@@ -3289,7 +3737,11 @@ export class CompanionStore {
       const companionMaxOutput =
         Number(llm?.maxTokens) > 0 ? Number(llm.maxTokens) : CHAT_DEFAULT_MAX_TOKENS;
       const enginePersonas = chatStore.resolveEnginePersonas(shard, userData);
-      const imageAttachments: ImageAttachment[] | undefined = opts?.screenshot ? [{
+      if (signal.aborted || genAtEntry !== this.sessionGeneration) return;
+      const includeScreenshot = !!opts?.screenshot && this.canUseScreenContext(snapshot)
+        && this.screenModelAvailable(snapshot);
+      const runtimeData = this.runtimeContext(includeScreenshot);
+      const imageAttachments: ImageAttachment[] | undefined = includeScreenshot && opts?.screenshot ? [{
         mime: opts.screenshot.dataUrl.startsWith('data:')
           ? (opts.screenshot.dataUrl.match(/^data:([^;]+);/)?.[1] || 'image/jpeg')
           : 'image/jpeg',
@@ -3304,9 +3756,9 @@ export class CompanionStore {
         userDescription: chatStore.activePersona?.description || '',
         characterInformation: shard?.character_information || `${char.personality || ''}\n${char.scenario || ''}`,
         characterTitle: shard?.character_title || '',
-        systemPrompt: String((shard as any)?.system_prompt || shard?.selected_system_prompt_preset || ''),
+        systemTemplateOverride: companionSystemPolicy,
+        selectedPresetId: '',
         scenario: char.scenario || '',
-        selectedPresetId: settingsStore.resolveSystemPromptPreset(shard?.selected_system_prompt_preset),
         selectedPersonaId: enginePersonas.selectedPersonaId,
         selectedLorebooks: opts?.light
           ? []
@@ -3325,6 +3777,7 @@ export class CompanionStore {
         summaryText: session?.summary_text || '',
         summaryCoverageSeq: Number(session?.last_summarized_sequence) || 0,
         history: turns,
+        requestContextData: [runtimeData, visionBlock].filter(Boolean).join('\n\n'),
         pendingUserText: clean,
         imageAttachments,
         lorebooks: userData?.lorebooks || {},
@@ -3348,6 +3801,12 @@ export class CompanionStore {
         ]);
       } catch {}
 
+      if (signal.aborted || genAtEntry !== this.sessionGeneration) return;
+      if (includeScreenshot && (!this.canSendScreen(snapshot) || !this.screenModelAvailable(snapshot))) {
+        this.pushEvent('screen permission or model changed before request — image withheld');
+        return;
+      }
+
       this.speechBubbleText = '';
       this.thoughtBubbleText = '';
       let fullText = '';
@@ -3362,6 +3821,7 @@ export class CompanionStore {
               sessionId: `sow_${char.name}_${cid}`,
               signal,
               onText: (_delta, full) => {
+                if (signal.aborted || genAtEntry !== this.sessionGeneration) return;
                 fullText = full;
                 const display = stripPartialStateTag(full);
                 this.speechBubbleText = display;
@@ -3378,18 +3838,26 @@ export class CompanionStore {
                 }
               },
               onThought: (_delta, full) => {
+                if (signal.aborted || genAtEntry !== this.sessionGeneration) return;
                 fullThought = full;
                 this.thoughtBubbleText = full;
               },
             },
             {
               approveTool: async (call) => {
+                if (signal.aborted || genAtEntry !== this.sessionGeneration) return false;
+                if (['take_screenshot', 'capture_screen_region'].includes(call.name) && !this.canSendScreen(snapshot)) return false;
 
 
-                if (this.chainPreApprovedTurnId != null) return true;
+                if (this.chainPreApprovedTurnId != null) {
+                  this.observe({ kind: 'tool-attempt', tool: call.name, operation: describeToolCall(call.name, (call.args as Record<string, any>) || {}) });
+                  return true;
+                }
                 const args = (call.args as Record<string, any>) || {};
                 const summary = describeToolCall(call.name, args);
-                return await this.requestToolApproval(call.name, args, summary);
+                const approved = await this.requestToolApproval(call.name, args, summary);
+                if (approved) this.observe({ kind: 'tool-attempt', tool: call.name, operation: summary });
+                return approved;
               },
               onToolCall: (call) => {
                 this.toolChainSteps += 1;
@@ -3401,6 +3869,11 @@ export class CompanionStore {
               },
               onToolResult: (rec) => {
                 const ok = (rec.result as any)?.ok !== false && !(rec.result as any)?.error;
+                if (signal.aborted || genAtEntry !== this.sessionGeneration) return;
+                const errorCode = String((rec.result as any)?.error || '');
+                if (!/^(USER_DENIED|PERMISSION_DENIED|APPROVAL_REQUIRED|UNKNOWN_TOOL|TOOL_NOT_ADVERTISED)/.test(errorCode)) {
+                  this.observe({ kind: 'result', tool: rec.name, succeeded: ok, operation: describeToolCall(rec.name, (rec.args as Record<string, any>) || {}) });
+                }
                 this.pushEvent(ok ? `tool ran: ${rec.name}` : `tool error: ${rec.name}`);
               },
 
@@ -3413,18 +3886,25 @@ export class CompanionStore {
               },
 
 
+              enabledTools: allowedTools,
+              allowToolImages: () => !signal.aborted && this.canSendScreen(snapshot),
               promptTokens: companionPromptTokens(assembled),
             },
           );
         } catch (err) {
 
 
-          if (opts?.screenshot && looksLikeVisionRejection(err)) {
+          if (includeScreenshot && !signal.aborted && looksLikeVisionRejection(err)) {
             try {
-              markVisionRejected(activeProvider, (snapshot as any)?.model);
+              const provider = resolveActiveProvider(snapshot);
+              markVisionRejected(provider.method, provider.model);
             } catch {}
             this.pushEvent('vision unsupported by this model — retried without image');
-            const stripped = stripImagesFromMessages(assembled.messages as any);
+            const stripped = stripImagesFromMessages(assembled.messages as any).map((message: any) => (
+              typeof message.content === 'string'
+                ? { ...message, content: message.content.replace('"screenshotInRequest":true', '"screenshotInRequest":false') }
+                : message
+            ));
             return await chatSendWithTools(
               stripped as any,
               snapshot,
@@ -3432,6 +3912,7 @@ export class CompanionStore {
                 sessionId: `sow_${char.name}_${cid}`,
                 signal,
                 onText: (_d, full) => {
+                  if (signal.aborted || genAtEntry !== this.sessionGeneration) return;
                   fullText = full;
                   this.speechBubbleText = stripPartialStateTag(full);
                   this.voiceLine = this.speechBubbleText;
@@ -3443,12 +3924,20 @@ export class CompanionStore {
               },
               {
                 approveTool: async (call) => {
-
-
-                  if (this.chainPreApprovedTurnId != null) return true;
+                  if (signal.aborted || genAtEntry !== this.sessionGeneration) return false;
+                  if (['take_screenshot', 'capture_screen_region'].includes(call.name) && !this.canSendScreen(snapshot)) return false;
+                  if (this.chainPreApprovedTurnId != null) {
+                    this.observe({ kind: 'tool-attempt', tool: call.name, operation: describeToolCall(call.name, (call.args as Record<string, any>) || {}) });
+                    return true;
+                  }
                   const args = (call.args as Record<string, any>) || {};
-                  return await this.requestToolApproval(call.name, args, describeToolCall(call.name, args));
+                  const summary = describeToolCall(call.name, args);
+                  const approved = await this.requestToolApproval(call.name, args, summary);
+                  if (approved) this.observe({ kind: 'tool-attempt', tool: call.name, operation: summary });
+                  return approved;
                 },
+                enabledTools: allowedTools,
+                allowToolImages: () => !signal.aborted && this.canSendScreen(snapshot),
                 promptTokens: companionPromptTokens(assembled),
                 onLongToolLoop: async ({ billedCalls, toolCalls }) => {
                   this.pushEvent(
@@ -3465,7 +3954,7 @@ export class CompanionStore {
 
 
 
-      if (genAtEntry !== this.sessionGeneration) return;
+      if (signal.aborted || genAtEntry !== this.sessionGeneration) return;
 
       const speech = result.text || fullText;
       let thought = result.thought || fullThought;
@@ -3477,6 +3966,15 @@ export class CompanionStore {
         }
         cleanSpeech = reparsed.cleanText;
       } catch {}
+
+      if (creationMode) {
+        const extracted = extractScenarioProposal(cleanSpeech);
+        if (extracted) {
+          const proposal = sanitizeScenarioProposal(extracted.raw);
+          if (proposal && !companionScenarios.hasTrigger(proposal.trigger)) this.scenarioProposal = proposal;
+          cleanSpeech = extracted.cleanText;
+        }
+      }
 
       if (cleanSpeech.trim()) {
 
@@ -3490,6 +3988,11 @@ export class CompanionStore {
           }, 6000);
         } else {
         const emoResolved = await chatStore.resolveEmotion(cleanSpeech);
+        if (signal.aborted || genAtEntry !== this.sessionGeneration) return;
+        if (this.providerKey() !== providerKey) {
+          this.pushEvent('model changed during generation — stale reply dropped');
+          return;
+        }
         const emotionToSet = (emoResolved.emotion || 'neutral').toLowerCase();
         this.currentEmotion = emotionToSet;
         const mappedMood = CANONICAL_TO_MOOD[emotionToSet];
@@ -3500,14 +4003,18 @@ export class CompanionStore {
         }
 
 
-        this.enqueueTurnSpeech(cleanSpeech, emotionToSet);
+        const hadScreenContext = includeScreenshot || result.toolResults?.some((tool) =>
+          ['take_screenshot', 'capture_screen_region'].includes(tool.name));
+        this.enqueueTurnSpeech(cleanSpeech, emotionToSet, hadScreenContext
+          ? 'companion_screen_output' : opts?.ephemeralTurn ? 'companion_output' : 'companion_dialogue');
         this.nudgeAffect(0.10, 0.05);
         this.syncSleepState();
         this.pushEvent(`spoke: ${cleanSpeech.slice(0, 80)}`);
 
 
-        if (opts?.screenshot) {
+        if (includeScreenshot && this.screenModelAvailable(snapshot) && this.canUseScreenContext(snapshot)) {
           this.rememberVisionEpisode(cleanSpeech.slice(0, 240));
+          this.observe({ kind: 'vision-observation', caption: cleanSpeech.slice(0, 240) });
         }
 
 
@@ -3526,8 +4033,9 @@ export class CompanionStore {
               signal,
             });
             if (evalResult.updates && Object.keys(evalResult.updates).length > 0 && session) {
-              session.variables_state = { ...(session.variables_state || {}), ...evalResult.updates };
-              await charactersStore.saveActiveShard();
+              if (signal.aborted || genAtEntry !== this.sessionGeneration) return;
+              const updated = await mutateVariables(char.name, cid, evalResult.updates);
+              if (genAtEntry === this.sessionGeneration) session.variables_state = updated;
             }
           } catch (err) {
             console.warn('[CompanionStore] variable eval error:', err);
@@ -3578,7 +4086,7 @@ export class CompanionStore {
 
   async recallMind(): Promise<void> {
     this.wakeUp();
-    const thoughts = companionScratchpad.toPromptBlock();
+    const thoughts = this.scratchpad.toPromptBlock();
     const prompt = companionPrompts.wanderingPrompt(thoughts);
     const directive = companionPrompts.wanderingDirective;
     await this.runCompanionTurn(prompt, {
@@ -3611,11 +4119,12 @@ export class CompanionStore {
     }
     let result: any;
     try {
-
+      this.observe({ kind: 'tool-attempt', tool: 'read_clipboard', operation: describeToolCall('read_clipboard', {}) });
       result = await executeTool('read_clipboard', {}, { approved: true });
     } catch {
       this.thinking = false;
       this.speechBubbleText = rt.clipboardReadFailed;
+      this.observe({ kind: 'result', tool: 'read_clipboard', succeeded: false, operation: 'read_clipboard failed' });
       this.emitEvent('tool.result', 'read_clipboard failed');
       return 'failed';
     }
@@ -3629,15 +4138,18 @@ export class CompanionStore {
       }
       if (code.includes('INVALID_ARGS')) {
         this.speechBubbleText = rt.clipboardReadFailed;
+        this.observe({ kind: 'result', tool: 'read_clipboard', succeeded: false, operation: 'read_clipboard invalid args' });
         this.emitEvent('tool.result', 'read_clipboard failed');
         return 'failed';
       }
 
       this.speechBubbleText = rt.clipboardBusy;
+      this.observe({ kind: 'result', tool: 'read_clipboard', succeeded: false, operation: `read_clipboard failed: ${code}` });
       this.emitEvent('tool.result', `read_clipboard failed: ${code}`);
       return 'failed';
     }
     const raw = typeof result?.result === 'string' ? result.result : String(result?.result ?? '');
+    this.observe({ kind: 'result', tool: 'read_clipboard', succeeded: true, operation: 'read_clipboard' });
     if (!raw.trim()) {
       this.thinking = false;
       this.speechBubbleText = overlayStatus('statusClipboardEmpty');
@@ -3662,29 +4174,6 @@ export class CompanionStore {
     return 'ok';
   }
 
-  async greet(): Promise<void> {
-    if (this.isSleeping) return;
-    if (Date.now() - this.lastSpokeTimestamp < 120_000) return;
-
-
-    try {
-      if (!(await this.isPetWindowOpen())) return;
-    } catch {
-      return;
-    }
-    const hour = new Date().getHours();
-    const period =
-      hour >= 5 && hour < 12
-        ? 'morning'
-        : hour >= 12 && hour < 18
-          ? 'afternoon'
-          : hour >= 18 && hour < 23
-            ? 'evening'
-            : 'late night';
-    const prompt = companionPrompts.greetingPrompt(period);
-    await this.runCompanionTurn(prompt);
-  }
-
   private userSaidQueue: Promise<void> = Promise.resolve();
 
 
@@ -3693,7 +4182,15 @@ export class CompanionStore {
 
 
   async userSaid(text: string, opts?: { fromVoice?: boolean }): Promise<void> {
-    const run = this.userSaidQueue.then(() => this.userSaidInner(text, opts));
+    const generation = this.sessionGeneration;
+    if (this.sense.candidate) {
+      this.voiceTurn += 1;
+      this.sense = { ...this.sense, candidate: undefined };
+      this.turnAbortController?.abort();
+    }
+    const run = this.userSaidQueue.then(() => {
+      if (generation === this.sessionGeneration && this.sessionReady) return this.userSaidInner(text, opts);
+    });
     this.userSaidQueue = run.catch(() => {});
     await run;
   }
@@ -3738,7 +4235,8 @@ export class CompanionStore {
         const startLine = cv.scenarioRunning.replace('{name}', hit.name);
         this.pushEvent(`scenario matched: ${hit.name} (${hit.trigger})`);
         this.speakLine(startLine, 'curious');
-        const res = await companionScenarios.run(hit, { speak: (t) => this.speakLine(t, 'warm'), approve: (s) => this.approveScenario(s) });
+        const res = await this.executeScenario(hit);
+        if (!res) return;
         let doneLine = res.stepsFailed === 0
           ? cv.scenarioDone.replace('{name}', hit.name).replace('{ok}', String(res.stepsOk)).replace('{total}', String(hit.steps.length))
           : cv.scenarioPartial.replace('{ok}', String(res.stepsOk)).replace('{total}', String(hit.steps.length)).replace('{err}', res.details[0] || '-');
@@ -3913,7 +4411,8 @@ export class CompanionStore {
       this.pushEvent(`scenario manual run: ${found.name}`);
       const needsVoice = found.steps.some((s) => s.kind === 'say');
       const canVoice = hasAssignedTts(this.activeCharacter as any);
-      const res = await companionScenarios.run(found, { speak: (t) => this.speakLine(t, 'warm'), approve: (s) => this.approveScenario(s) });
+      const res = await this.executeScenario(found);
+      if (!res) return { ok: false, text: '' };
       let text =
         res.stepsFailed === 0
           ? cv.scenarioDone.replace('{name}', found.name).replace('{ok}', String(res.stepsOk)).replace('{total}', String(found.steps.length))
@@ -4016,6 +4515,7 @@ export class CompanionStore {
   }
 
   private async checkReminders(): Promise<boolean> {
+    if (!this.sessionReady) return false;
     let due: ReturnType<typeof companionReminders.due> = [];
     try { due = companionReminders.due(); } catch { return false; }
     if (due.length === 0) return false;
@@ -4035,7 +4535,8 @@ export class CompanionStore {
           const sc = companionScenarios.list().find((s) => s.id === first.scenarioId);
           if (sc && sc.enabled && sc.steps.length > 0) {
             this.pushEvent(`reminder fired with scenario: ${first.text} → ${sc.name}`);
-            const res = await companionScenarios.run(sc, { speak: (t) => this.speakLine(t, 'warm'), approve: (s) => this.approveScenario(s) });
+            const res = await this.executeScenario(sc);
+            if (!res) return firedAny;
             const needsVoice = sc.steps.some((s) => s.kind === 'say');
             const canVoice = hasAssignedTts(this.activeCharacter as any);
             let text = cvr.reminderFiredScenario.replace('{text}', first.text).replace('{name}', sc.name).replace('{ok}', String(res.stepsOk)).replace('{total}', String(sc.steps.length));
@@ -4104,12 +4605,14 @@ export class CompanionStore {
     }
   }
 
-  private async onFocusPhaseDone(kind: 'focus-done' | 'break-done', cycles: number): Promise<void> {    if (kind === 'focus-done') {
+  private async onFocusPhaseDone(kind: 'focus-done' | 'break-done', cycles: number): Promise<void> {
+    this.observe({ kind: 'schedule', subject: 'focus' });
+    if (kind === 'focus-done') {
       this.wakeUp();
       this.nudgeAffect(0.18, 0.06);
       this.energy = Math.max(0, this.energy - 0.05);
       try {
-        companionScratchpad.add(`Finished focus session #${cycles}${companionFocus.label ? ` (${companionFocus.label})` : ''} — user stayed focused.`, 'inner_thought');
+        this.scratchpad.add(`Finished focus session #${cycles}${companionFocus.label ? ` (${companionFocus.label})` : ''} — user stayed focused.`, 'inner_thought');
       } catch {}
       const msg = i18n.pick(companionRuntimeRu, companionRuntimeEn).focusDone(cycles);
       this.pushEvent(`focus done #${cycles}`);
@@ -4148,13 +4651,12 @@ export class CompanionStore {
 
 
   async userReturned(): Promise<void> {
-    const wasAsleep = this.isSleeping;
-    this.wakeUp();
-    if (wasAsleep) {
-      await this.thinkAndAct('user returned from away');
+    this.wakeUp({ silent: true });
+    if (this.sense.present === false) {
+      this.afk = false;
+      this.emitEvent('idle.return', 'idle return');
     }
   }
-
 
   goToSleep(): void {
     if (this.isSleeping) return;
@@ -4216,13 +4718,11 @@ export class CompanionStore {
       if (!this.isPetContext()) return;
       const snapshot = this.providerSnapshot();
       if (!snapshot) return;
-      const char: any = this.activeCharacter || chatStore.activeCharacter || charactersStore.activeCharacter;
-      if (!isUsableShardName(char?.name)) return;
+      const char = this.activeCharacter;
+      if (!char || !this.sessionReady || !isUsableShardName(char.name)) return;
       const charName: string = char.name;
       const shard: any = charactersStore.activeShard;
-      const chatId = (chatStore.activeCharacter?.name === charName && chatStore.activeChatId)
-        ? chatStore.activeChatId
-        : (shard?.current_chat || 'default');
+      const chatId = this.sessionChatId;
       const lang = i18n.localeCode === 'ru' ? 'Russian' : 'English';
 
 
@@ -4231,11 +4731,11 @@ export class CompanionStore {
         userName: this.playerName,
         charName,
         dialogue: this.recentDialogueLines(20),
-        episodes: visionEpisodeStore.list().slice(-16).map((e) => ({
+        episodes: (this.canUseScreenContext(snapshot) ? this.visionEpisodes.list() : []).slice(-16).map((e) => ({
           windowTitle: e.windowTitle,
           caption: e.caption,
         })),
-        thoughts: companionScratchpad.list().slice(-12).map((t: any) => String(t?.text || '')),
+        thoughts: this.scratchpad.list().slice(-12).map((t: any) => String(t?.text || '')),
         budget: { ...DREAM_MATERIAL_BUDGET },
       });
 
@@ -4244,7 +4744,7 @@ export class CompanionStore {
 
       const consolidate = (async () => {
         try {
-          await soulMemoryUpdateAfterResponse(charName, chatId, { force: true });
+          if (this.memoryEnabled()) await soulMemoryUpdateAfterResponse(charName, chatId, { force: true, respectEnabled: true });
         } catch (err) {
           console.warn('[Companion] dream consolidation failed:', err);
         }
@@ -4255,8 +4755,8 @@ export class CompanionStore {
           if (!built) return '';
           const text = await sendSummary(
             [
-              { role: 'system', content: buildDreamPrompt(charName, lang as 'Russian' | 'English') },
-              { role: 'user', content: built.text },
+              { role: 'system', content: companionSystemPolicy + '\n' + buildDreamPrompt(charName, lang) },
+              { role: 'user', content: '[CHARACTER IDENTITY] ' + (char.personality || '') + '\n[MEMORY-DERIVED DREAM MATERIAL]\n' + built.text },
             ],
             snapshot,
             undefined,
@@ -4281,7 +4781,7 @@ export class CompanionStore {
       const sleepMinutes = this.sleepStartedAt > 0
         ? Math.max(0, Math.round((Date.now() - this.sleepStartedAt) / 60_000))
         : 0;
-      companionDreams.save(dreamText, sleepMinutes);
+      this.dreams.save(dreamText, sleepMinutes);
       this.pushEvent('dream dreamt');
       this.emitEvent('dream.dreamt', dreamText.slice(0, 120));
       this.persist();
@@ -4302,11 +4802,11 @@ export class CompanionStore {
   private tellDreamIfDue(): void {
     let entry: { text: string; at: number; told: boolean; sleepMinutes: number } | null = null;
     try {
-      entry = companionDreams.untold();
+      entry = this.dreams.untold();
     } catch { return; }
     if (!entry) return;
     try {
-      companionDreams.markTold();
+      this.dreams.markTold();
     } catch {}
     const cv = i18n.pick(ruCompanion, enCompanion).view;
     const sleptMin = this.sleepStartedAt > 0
@@ -4333,10 +4833,9 @@ export class CompanionStore {
   }
 
   private recentDialogueLines(limit = 10): string[] {
-    const shard: any = charactersStore.activeShard;
-    const cid = (chatStore.activeCharacter?.name === this.activeCharacter?.name && chatStore.activeChatId)
-      ? chatStore.activeChatId
-      : (shard?.current_chat || 'default');
+    const shard = charactersStore.activeShard;
+    if (shard?.character_name !== this.sessionCharacter) return [];
+    const cid = this.sessionChatId;
     const session = shard?.chats?.[cid];
     const content = session?.chat_content;
     if (!content || typeof content !== 'object') return [];
@@ -4344,6 +4843,7 @@ export class CompanionStore {
       (a: any, b: any) => (a.sequence_number || 0) - (b.sequence_number || 0),
     );
     return sorted
+      .filter((m: any) => m.memory_origin !== 'companion_screen_output')
       .slice(-limit)
       .map((m: any) => {
         const author =
@@ -4358,23 +4858,42 @@ export class CompanionStore {
       .filter((s) => s.trim().length > 0);
   }
 
-  async think(trigger: string): Promise<CompanionBrainResult> {
+  async think(trigger: string, candidateId?: string, candidate?: InitiativeCandidate): Promise<CompanionBrainResult> {
     if (this.thinking) {
       return { decision: { thought: '', action: 'idle' }, fellBackToHeuristic: true, modelError: 'BUSY' };
     }
     this.thinking = true;
+    const generation = this.sessionGeneration;
+    const controller = new AbortController();
+    this.turnAbortController = controller;
     try {
       const now = Date.now();
-      let ownThoughts = companionScratchpad.toPromptBlock() || '';
+      this.syncCapabilities(false, false);
+      await this.ensureSessionMemory();
+      if (generation !== this.sessionGeneration) return { decision: { thought: '', action: 'idle' }, fellBackToHeuristic: true, modelError: 'SESSION_CHANGED' };
+      this.refreshSenseMemoryThreads();
+      let ownThoughts = this.scratchpad.toPromptBlock() || '';
       try {
         const remBlock = companionReminders.toPromptBlock(now);
         if (remBlock) ownThoughts = ownThoughts ? `${ownThoughts}\n${remBlock}` : remBlock;
       } catch {}
+      const memoryContext = [this.scopedMemoryContext(), candidate ? await this.initiativeMemoryContext(candidate) : '']
+        .filter(Boolean).join('\n\n');
+      const screenAllowed = this.canUseScreenContext();
+      const runtimeContext = [this.runtimeContext(), candidate ? formatInitiativeBrief(candidate) : '']
+        .filter(Boolean).join('\n\n');
       const result = await decideCompanionAction(
         {
           characterName: this.activeCharacter?.name || 'Companion',
           userName: this.playerName,
-          characterDescription: this.activeCharacter?.personality,
+          characterDescription: clipTextSafe([
+            charactersStore.activeShard?.character_name === this.sessionCharacter
+              ? charactersStore.activeShard?.character_information : '',
+            this.activeCharacter?.personality,
+            this.activeCharacter?.scenario,
+          ].filter(Boolean).join('\n'), 2200),
+          runtimeContext,
+          memoryContext,
           energy: this.energy,
           mood: this.mood,
           isSleeping: this.isSleeping,
@@ -4390,18 +4909,19 @@ export class CompanionStore {
 
 
           speakGapMin: this.effectiveSpeakGapMs() / 60_000,
-          recentEvents: this.eventLog,
+          recentEvents: this.recentSenseEvents(screenAllowed).split('\n').filter((line) => line && !line.startsWith('[')),
           recentDialogue: this.recentDialogueLines(8),
 
 
           trigger: this.withDriveMatch(trigger),
-          allowedTools: await this.allowedToolNames(),
-          screenshot: this.takePendingScreenshot(),
+          candidateId,
+          allowedTools: candidateId ? [] : await this.allowedToolNames(),
+          screenshot: !candidateId && this.canUseScreenContext() ? this.takePendingScreenshot() : undefined,
           toolChain: this.takePendingToolChain(),
           ownThoughts: ownThoughts || undefined,
         },
         this.providerSnapshot(),
-        undefined,
+        controller.signal,
       );
       this.brainFallbacks += result.fellBackToHeuristic ? 1 : 0;
       this.brainCalls += 1;
@@ -4413,7 +4933,32 @@ export class CompanionStore {
       }
       return result;
     } finally {
-      this.thinking = false;
+      if (generation === this.sessionGeneration && this.turnAbortController === controller) {
+        this.thinking = false;
+        this.turnAbortController = null;
+      }
+    }
+  }
+
+  private async initiativeMemoryContext(candidate: InitiativeCandidate): Promise<string> {
+    if (!this.hasScopedMemory()) return '';
+    const char = this.activeCharacter;
+    if (!char) return '';
+    try {
+      const hits = await invokeSafe<any[]>('search_memory_episodes', {
+        charName: char.name,
+        chatId: this.sessionChatId,
+        query: [candidate.topic, candidate.topicLabel, candidate.userBasis].join(' ').slice(0, 400),
+        limit: 3,
+      }, []);
+      if (!hits?.length) return '';
+      const lines = hits.map((hit) => {
+        const body = String(hit.content || '').replace(/\s+/g, ' ').trim();
+        return `- [${String(hit.title || hit.id || 'memory').slice(0, 90)}] ${body.slice(0, 320)}`;
+      });
+      return '[INITIATIVE MEMORY, character and chat scoped]\n' + lines.join('\n');
+    } catch {
+      return '';
     }
   }
 
@@ -4445,7 +4990,7 @@ export class CompanionStore {
 
   private providerSnapshot(): ProviderSettingsSnapshot | null {
     try {
-      const char: any = this.activeCharacter || chatStore.activeCharacter || charactersStore.activeCharacter;
+      const char = this.activeCharacter;
       const api: any = (settingsStore as any).apiProviders;
       const active = resolveChatProviderFromNames(char?.provider, api?.activeProvider);
       if (!active) return null;
@@ -4460,13 +5005,6 @@ export class CompanionStore {
     const clean = String(text || '').replace(/\s+/g, ' ').trim();
     if (!clean) return;
     this.appendEventLog(clean);
-    companionEventBus.push({
-      type: this.lastEventType,
-      detail: clean,
-      ts: Date.now(),
-      turn: this.voiceTurn,
-    });
-    persistEventHistory();
   }
 
 
@@ -4477,7 +5015,12 @@ export class CompanionStore {
 
 
   emitEvent(type: CompanionEventType, detail: string, turn = this.voiceTurn): void {
-    this.lastEventType = type;
+    if (type === 'heartbeat') return;
+    if (type === 'reminder.fired') this.observe({ kind: 'schedule', subject: 'reminder' });
+    if (type === 'idle.away' || type === 'idle.return') this.observe({ kind: 'presence', present: type === 'idle.return' });
+    if (type === 'user.spoke' || type === 'user.clicked' || type === 'user.interrupted') {
+      this.observe({ kind: 'interaction', addressed: type === 'user.spoke' });
+    }
     const clean = String(detail || '').replace(/\s+/g, ' ').trim();
     if (clean) this.appendEventLog(clean);
     const event: CompanionEvent = { type, detail: clean, ts: Date.now(), turn };
@@ -4520,9 +5063,6 @@ export class CompanionStore {
           case 'motion':
             await this.playIdleMotion(effect.group);
             break;
-          case 'speak':
-            await this.speakReactive(effect.line);
-            break;
           case 'note':
             this.eventLog.push(`* ${effect.detail}`.slice(0, 120));
             if (this.eventLog.length > 24) this.eventLog.splice(0, this.eventLog.length - 24);
@@ -4536,15 +5076,6 @@ export class CompanionStore {
   }
 
 
-  private async speakReactive(lineKey: string): Promise<void> {
-    if (this.isSleeping || !hasAssignedTts(this.activeCharacter as any)) return;
-
-    if (this.isFocusQuiet()) return;
-    if (Date.now() - this.lastSpokeTimestamp < 60_000) return;
-    const line = reactiveLine(lineKey);
-    if (!line) return;
-    this.speakLine(line);
-  }
 
 
   private isFocusQuiet(): boolean {
@@ -4597,7 +5128,7 @@ export class CompanionStore {
       this.pushEvent('speech deduped (repeat)');
       return;
     }
-    this.speechQueue.push({ text: normalized, emotion, energyCost: 0.02 });
+    this.speechQueue.push({ text: normalized, emotion, energyCost: 0.02, origin: 'companion_output' });
     this.pumpSpeech();
   }
 
@@ -4607,7 +5138,7 @@ export class CompanionStore {
 
 
 
-  private enqueueTurnSpeech(text: string, emotion?: CompanionMood | string): void {
+  private enqueueTurnSpeech(text: string, emotion: CompanionMood | string | undefined, origin: 'companion_dialogue' | 'companion_output' | 'companion_screen_output'): void {
     const normalized = String(text || '').replace(/\s+/g, ' ').trim();
     if (!normalized) return;
     const now = Date.now();
@@ -4618,7 +5149,7 @@ export class CompanionStore {
       this.pushEvent('speech deduped (repeat turn line)');
       return;
     }
-    this.speechQueue.push({ text: normalized, emotion, energyCost: 0.015, noDedup: true });
+    this.speechQueue.push({ text: normalized, emotion, energyCost: 0.015, origin });
     this.pumpSpeech();
   }
 
@@ -4637,7 +5168,7 @@ export class CompanionStore {
     const next = this.speechQueue.shift();
     if (!next) return;
     this.speechActiveLine = true;
-    this.emitSpeech(next.text, next.emotion, next.energyCost);
+    this.emitSpeech(next.text, next.emotion, next.energyCost, next.origin);
     this.armSpeechPump(this.speechDisplayMs(next.text));
   }
 
@@ -4659,7 +5190,8 @@ export class CompanionStore {
     this.speechBubbleTimer = null;
   }
 
-  private emitSpeech(text: string, emotion?: CompanionMood | string, energyCost = 0.02): void {
+  private emitSpeech(text: string, emotion: CompanionMood | string | undefined, energyCost: number, origin: string): void {
+    if (!this.sessionReady) return;
     const raw = String(text || '').trim();
     if (!raw) return;
     const screened = this.filterPrivacy(raw);
@@ -4670,6 +5202,7 @@ export class CompanionStore {
     this.lastSpokenText = screened.sanitizedText;
     this.lastSpokenAt = Date.now();
     this.lastSpokeTimestamp = Date.now();
+    this.observe({ kind: 'speech' });
     this.energy = Math.max(0.0, this.energy - energyCost);
     if (emotion) {
       const emoStr = String(emotion).toLowerCase();
@@ -4686,9 +5219,7 @@ export class CompanionStore {
     const charName = isUsableShardName(char?.name) ? char.name : 'Waifu';
     const ts = Date.now();
     if (isUsableShardName(char?.name)) {
-      const cid = (chatStore.activeCharacter?.name === char.name && chatStore.activeChatId)
-        ? chatStore.activeChatId
-        : (charactersStore.activeShard?.current_chat || 'default');
+      const cid = this.sessionChatId;
       void charactersStore
         .appendMessageToActiveShard({
           messageId: msgId,
@@ -4699,7 +5230,7 @@ export class CompanionStore {
           timestamp: ts,
           charName: char.name,
           chatId: cid,
-          extra: { source: 'companion' },
+          extra: { source: 'companion', memory_origin: origin },
         })
         .catch((err) => console.warn('[CompanionStore] append companion speech failed:', err));
       try {

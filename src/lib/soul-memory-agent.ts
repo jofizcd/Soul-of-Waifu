@@ -1,11 +1,11 @@
-import { charactersStore } from './stores/characters.svelte';
+import { charactersStore, getMirrorShard } from './stores/characters.svelte';
 import { settingsStore } from './stores/settings.svelte';
-import { memoryStore } from './stores/memory.svelte';
+import { memoryStore, type SoulMemoryResponse } from './stores/memory.svelte';
 import { sow_toast } from './stores/toast.svelte';
 import { i18n } from './i18n/translations.svelte';
 import { invoke } from '@tauri-apps/api/core';
 import { sendSummary, resolveLocalEndpoint, resolveChatProvider, resolveAgentMaxTokens } from './api/chat-client';
-import { isTauri, updateSoulMemory, commitMemoryUpdate } from './ipc';
+import { getCharacterShard, isTauri, updateSoulMemory } from './ipc';
 import { appLogger } from './utils/logger';
 import { resolveContextSize } from './core/context';
 import { CHAT_CONTEXT_FALLBACK_TOKENS } from './chat-constants';
@@ -28,7 +28,9 @@ export function soulMemoryDedupeDirective(): string {
     `synonyms, different inflection, word order or extra detail — DO NOT add a reworded copy: one fact ` +
     `must stay one bullet. If the new information refines or corrects an existing bullet, emit *_remove ` +
     `with a unique substring of the OLD bullet and exactly one updated *_add item. For debts: keep one ` +
-    `bullet per debt; only change it when the amount, creditor, status or terms actually change.`
+    `bullet per debt; only change it when the amount, creditor, status or terms actually change. ` +
+    `A bullet marked [superseded by ...] is historical: never treat it as current and never invent its provenance. ` +
+    `An explicit [source=user_correction] line wins over an older conflicting preference or habit.`
   );
 }
 
@@ -53,7 +55,7 @@ export function routerSystemFull(character: string, userName: string): string {
     `{\n` +
     `  "no_significant_change": false,\n` +
     `  "character_memory_patch": {\n` +
-    `    "core_identity_add": ["NEW unbreakable beliefs / self-conceptions / flaws of ${character} revealed here"],\n` +
+    `    "core_identity_add": [{"text": "NEW unbreakable belief / self-conception / flaw of ${character} revealed here", "evidence": "ref copied from the supporting user message when known"}],\n` +
     `    "core_identity_remove": ["unique substring of an outdated fact contradicted by a new truth"],\n` +
     `    "internal_state": {"primary_emotion": "dominant emotion now", "intensity": 3, ` +
     `"psychological_tension": "mental dilemma / comfort level", ` +
@@ -85,6 +87,7 @@ export function routerSystemFull(character: string, userName: string): string {
     `latest_realization may echo the diary but never contradict it. ` +
     `becoming_add ONLY when a belief/behavior was observably replaced; prefer revise-in-place ` +
     `(core_identity_remove + core_identity_add) for contradictions. ` +
+    `For core_identity_add include the [ref=...] of the supporting message as evidence when one exists; never invent a reference. ` +
     `DEBTS: one debt = one bullet. If TENSION already lists the same obligation in different words, ` +
     `refine that bullet (debts_remove + debts_add) instead of appending a copy. ` +
     `topic_plan episodes need importance 1-10 (8+ = life-changing). ` +
@@ -144,6 +147,7 @@ export function userProfilerSystem(character: string, userName: string): string 
     `and MUST be replaced with real information whenever the dialogue allows it. Never treat a placeholder as a set value. ` +
     `The name "User" is a placeholder ONLY when it is not the active persona's name: the human's current name is ` +
     `"${userName}" — always record values under this exact name and never substitute another name seen in history or in the old profile.\n\n` +
+    `A Companion reply is evidence of what the character said. Require a user report or corroboration before recording its guesses as user facts.\n` +
     `Extract DURABLE, factual information about ${userName}: identity/role, physical/social/skill attributes, ` +
     `relationship dynamics, trust level, preferences/habits, and shared milestones/promises.\n\n` +
     `OUTPUT — a field patch. Fill every field the dialogue supports; omit only fields that are genuinely unknown. ` +
@@ -156,9 +160,9 @@ export function userProfilerSystem(character: string, userName: string): string 
     `    "relationship_metadata": {"trust_level": "<EXACTLY ONE of: Distrustful | Wary | Neutral | Developing Trust | Deeply Bound | Unstable>", ` +
     `"trust_score": 5, "intimacy_score": 2, ` +
     `"dynamic_description": "how ${character} perceives ${userName}", "unspoken_tension": "what is kept secret or secretly hoped for"},\n` +
-    `    "promises_add": [{"text": "explicit commitment", "status": "open"}], "promises_remove": [],\n` +
-    `    "preferences_habits_add": [], "preferences_habits_remove": [],\n` +
-    `    "shared_milestones_promises_add": [], "shared_milestones_promises_remove": []\n` +
+    `    "promises_add": [{"text": "explicit commitment", "status": "open", "evidence": "ref copied from the message"}], "promises_remove": [],\n` +
+    `    "preferences_habits_add": [{"text": "durable preference or habit", "evidence": "ref copied from the message"}], "preferences_habits_remove": [],\n` +
+    `    "shared_milestones_promises_add": [{"text": "shared milestone", "evidence": "ref copied from the message"}], "shared_milestones_promises_remove": []\n` +
     `  },\n` +
     `  "complete": true\n` +
     `}\n\n` +
@@ -170,6 +174,10 @@ export function userProfilerSystem(character: string, userName: string): string 
     `Describe only observable behavior in the dynamic and tension fields. Keep early impressions tentative, ` +
     `and distinguish established backstory from trust actually earned during the conversation. ` +
     `promises: record EXPLICIT commitments only (promised, swore, will do) — never infer obligations. ` +
+    `Every durable fact should carry an "evidence" value copied from the [ref=...] of the supporting user message. ` +
+    `A line with [source=user_correction] is an explicit correction: remove or supersede the older conflicting fact and add the corrected one, never keep both as equally current. ` +
+    `A single incidental mention (for example one cup of coffee) does not rewrite an established preference; only an explicit correction does. ` +
+    `Never invent a reference: if no message supports a fact, omit the fact or leave evidence empty and mark the wording as tentative. ` +
     `days_known counts from the first known contact up to TODAY (see above); last_seen is the date of the latest message. ` +
     `Always try to fill role_in_story, known_attributes and unspoken_tension, and add any preference (tastes, habits) ` +
     `or promise/milestone the dialogue reveals. ` +
@@ -216,11 +224,11 @@ export function diarySystem(character: string, userName: string): string {
     `You are ${character}. Write a secret internal diary entry reflecting on your recent conversation with ${userName}. ` +
     `You are NOT roleplaying and NOT talking to ${userName} — you are alone, recording private thoughts.\n` +
     `${agentDateContext()}\n` +
-    `VOICE (critical): the entry is written BY ${character} ABOUT herself/himself, so the narrator is ALWAYS "I". ` +
-    `Every thought, feeling and action of the narrator uses first-person forms ("I felt", "I thought", "я почувствовала"). ` +
+    `VOICE (critical): "I" and "my" always refer to the diary owner, ${character}. ` +
+    `Use first-person forms ("I feel", "I think", "я чувствую", "я думаю"). Follow ${character}'s established voice and gendered forms from the dialogue. ` +
     `It is FORBIDDEN to describe ${character} from the outside in the third person — never write sentences like ` +
     `"${character} felt happy" or "${character} smiled"; write "I felt happy" / "I smiled" instead. ` +
-    `Do not mention your own name inside the entry at all, except never as its subject.\n` +
+    `Use only CHARACTER lines as evidence for what "I" said or did. INTERLOCUTOR lines belong to ${userName}, including when they use "I".\n` +
     `PERSPECTIVE: write about ${userName} strictly in the third person. Never write as ${userName}, never put ` +
     `${userName}'s words or actions in the first person, and never sign or attribute the entry to ${userName}.\n` +
     `LANGUAGE: write the entry in the SAME language and script as the RECENT DIALOGUE below — ` +
@@ -244,12 +252,17 @@ function escapeDiaryRegExp(s: string): string {
 export function diaryPerspectiveIssue(
   text: string,
   character: string,
-  _userName: string,
+  userName: string,
 ): string | null {
   const t = (text || '').trim();
   if (!t) return 'empty';
   const charName = character.trim();
   if (!charName) return null;
+  const interlocutor = userName.trim();
+  if (interlocutor && interlocutor.toLowerCase() !== charName.toLowerCase()) {
+    const identity = new RegExp(`(?:^|[^\\p{L}])(?:I am|I['’]m|my name is|я(?:\\s*[-—–]\\s*|\\s+)|меня зовут)\\s*${escapeDiaryRegExp(interlocutor)}(?=$|[^\\p{L}\\p{N}])`, 'iu');
+    if (identity.test(t)) return 'interlocutor-voice';
+  }
   const nameRe = new RegExp(escapeDiaryRegExp(charName), 'gi');
   const mentions = t.match(nameRe)?.length ?? 0;
 
@@ -269,7 +282,7 @@ export function diaryLanguageIssue(text: string, dialogue: string): string | nul
     latin: (s.match(/[A-Za-z]/g) || []).length,
     cyrillic: (s.match(/[А-Яа-яЁё]/g) || []).length,
   });
-  const d = scriptOf(dialogue || '');
+  const d = scriptOf((dialogue || '').replace(/(?:CHARACTER|INTERLOCUTOR) \([^\n]*?\): /g, ''));
   const t = scriptOf(text || '');
   const dTotal = d.latin + d.cyrillic;
   const tTotal = t.latin + t.cyrillic;
@@ -281,8 +294,9 @@ export function diaryLanguageIssue(text: string, dialogue: string): string | nul
   return null;
 }
 export function dialogueScriptName(dialogue: string): string | null {
-  const latin = ((dialogue || '').match(/[A-Za-z]/g) || []).length;
-  const cyrillic = ((dialogue || '').match(/[А-Яа-яЁё]/g) || []).length;
+  const speech = (dialogue || '').replace(/(?:CHARACTER|INTERLOCUTOR) \([^\n]*?\): /g, '');
+  const latin = (speech.match(/[A-Za-z]/g) || []).length;
+  const cyrillic = (speech.match(/[А-Яа-яЁё]/g) || []).length;
   const total = latin + cyrillic;
   if (total < 20) return null;
   if (latin / total >= 0.8) return 'Latin';
@@ -358,7 +372,7 @@ export function diaryRetryInstruction(character: string, userName: string, issue
     return (
       `You wrote about ${character} in the third person, using her/his name as the narrator. ` +
       `Rewrite the entry ENTIRELY in the first person: the narrator IS ${character}, so every feeling ` +
-      `and action of the narrator uses "I" ("I felt", "I thought", "я почувствовала") and the name ` +
+      `and action of the narrator uses "I" ("I feel", "I think", "я чувствую") and the name ` +
       `${character} must not appear as the subject of any sentence. Refer to ${userName} in the third ` +
       `person. Output only the diary prose.`
     );
@@ -540,10 +554,121 @@ export function extractJsonObject(text: string): Record<string, any> | null {
   return null;
 }
 
+function patchItemText(v: unknown): string {
+  if (typeof v === 'string') return v.trim();
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+  if (v && typeof v === 'object') {
+    const o = v as Record<string, unknown>;
+    for (const key of ['text', 'fact', 'value', 'title', 'name', 'description']) {
+      const field = o[key];
+      if (typeof field === 'string' && field.trim()) return field.trim();
+      if (typeof field === 'number' || typeof field === 'boolean') return String(field);
+    }
+  }
+  return '';
+}
+
 function coercePatchList(value: unknown): string[] {
-  if (Array.isArray(value)) return value.map((v) => String(v ?? '')).filter((s) => s.trim());
+  if (Array.isArray(value)) return value.map((v) => patchItemText(v)).filter(Boolean);
   if (typeof value === 'string' && value.trim()) return [value.trim()];
   return [];
+}
+
+interface EvidencedFact {
+  text: string;
+  evidence?: string;
+}
+
+function coerceEvidencedFacts(value: unknown): EvidencedFact[] {
+  const source = Array.isArray(value) ? value : typeof value === 'string' && value.trim() ? [value] : [];
+  const out: EvidencedFact[] = [];
+  for (const item of source) {
+    if (typeof item === 'string') {
+      if (item.trim()) out.push({ text: item.trim() });
+    } else if (item && typeof item === 'object') {
+      const text = String((item as any).text ?? (item as any).fact ?? '').trim();
+      const evidence = String((item as any).evidence ?? (item as any).ref ?? (item as any).source ?? '').trim();
+      if (text) out.push({ text, evidence: evidence || undefined });
+    }
+  }
+  return out;
+}
+
+function formatEvidencedFact(item: EvidencedFact, date: string): string {
+  const reference = item.evidence ? ` [ref: ${item.evidence}]` : '';
+  return `- ${item.text}${reference} (since ${date})`;
+}
+
+const OBJECT_JUNK_LINE = /^\s*-\s*\[object Object\](\s|$)/;
+
+function reviseEvidencedFacts(
+  lines: string[],
+  start: number,
+  end: number,
+  removePatterns: unknown,
+  addItems: unknown,
+  date: string,
+  cap: number,
+  evictNewest = false,
+): ReviseResult {
+  const pats = coercePatchList(removePatterns).map(normalizeFact).filter(Boolean);
+  const items = coerceEvidencedFacts(addItems);
+  const originalBody = lines.slice(start, end);
+  const body = originalBody.filter((l) => !OBJECT_JUNK_LINE.test(l));
+  const junkRemoved = originalBody.length - body.length;
+  if (!pats.length && !items.length) {
+    if (junkRemoved > 0) lines.splice(start, end - start, ...body);
+    return { removed: junkRemoved, added: 0 };
+  }
+  const bullets: Array<{ pos: number; norm: string }> = [];
+  body.forEach((l, i) => {
+    if (isBullet(l)) {
+      bullets.push({ pos: i, norm: normalizeFact(stripDateSuffix(l.replace(/^\s*-\s?/, ''))) });
+    }
+  });
+  const used = new Set<number>();
+  const findBullet = (p: string): number => {
+    for (let i = 0; i < bullets.length; i++) {
+      if (used.has(i)) continue;
+      const n = bullets[i].norm;
+      if (n === p || (p.length >= 8 && n.includes(p)) || (n.length >= 8 && p.includes(n))) return i;
+    }
+    return -1;
+  };
+  let removed = 0;
+  let added = 0;
+  for (const p of pats) {
+    let bi = findBullet(p);
+    while (bi >= 0) {
+      body[bullets[bi].pos] = '';
+      used.add(bi);
+      removed++;
+      bi = findBullet(p);
+    }
+  }
+  for (const item of items) {
+    if (!normalizeFact(item.text)) continue;
+    const dup = body.some(
+      (l) => isBullet(l) && !/\[superseded by /i.test(l) && areMemoryFactsNearDuplicate(l.replace(/^\s*-\s?/, ''), item.text),
+    );
+    if (dup) continue;
+    body.push(formatEvidencedFact(item, date));
+    added++;
+  }
+  let filtered = body.filter((l) => l !== '');
+  let bulletPos: number[] = [];
+  filtered.forEach((l, i) => { if (isBullet(l)) bulletPos.push(i); });
+  while (bulletPos.length > cap) {
+    if (evictNewest) {
+      filtered.splice(bulletPos.pop()!, 1);
+    } else {
+      filtered.splice(bulletPos.shift()!, 1);
+    }
+    bulletPos = [];
+    filtered.forEach((l, i) => { if (isBullet(l)) bulletPos.push(i); });
+  }
+  lines.splice(start, end - start, ...filtered);
+  return { removed, added };
 }
 
 function legacyCharToPatch(legacy: Record<string, any>): Record<string, any> {
@@ -723,7 +848,7 @@ export function parseRouterResponse(text: string): RouterResult {
     }
     const healing = Array.isArray(data.healing_log_add) ? data.healing_log_add : data.healing_log;
     if (Array.isArray(healing)) {
-      result.healingAdd = healing.map((h) => String(h ?? '')).filter((s) => s.trim());
+      result.healingAdd = healing.map((h) => patchItemText(h)).filter(Boolean);
     }
     const plan = data.topic_plan;
     if (plan && typeof plan === 'object' && !Array.isArray(plan)) {
@@ -879,8 +1004,9 @@ export function agentDateContext(): string {  const now = new Date();
 
 export interface SoulMemoryDeltaMessage {
   role: string;
+  source?: 'user_report' | 'user_correction' | 'companion_dialogue' | 'companion_output';
   content: string;
-
+  ref?: string;
   date?: string;
 }
 
@@ -895,7 +1021,7 @@ export interface SoulMemoryDeltaMessage {
 
 
 
-export function resolveActiveUserName(): string {
+export function resolveActiveUserName(shard = charactersStore.activeShard): string {
   try {
     const personas: Record<string, any> =
       (settingsStore as any)?.userData?.personas || {};
@@ -915,7 +1041,6 @@ export function resolveActiveUserName(): string {
       }
       return null;
     };
-    const shard: any = (charactersStore as any)?.activeShard;
     const selected = findByKey(shard?.selected_persona);
     if (selected) return selected;
     const def = findByKey((settingsStore as any)?.userData?.default_persona);
@@ -982,16 +1107,18 @@ export function soulMemoryPersonaDirective(active: string, others: string[]): st
 }
 
 
-function formatDeltaLine(m: { role: string; content: string; date?: string }): string {
+function formatDeltaLine(m: SoulMemoryDeltaMessage): string {
   const date = (m?.date || '').trim();
-  return date ? `[${date}] ${m.role}: ${m.content}` : `${m.role}: ${m.content}`;
+  const source = m.source ? `[source=${m.source}] ` : '';
+  const ref = m.ref ? `[ref=${m.ref}] ` : '';
+  return `${date ? `[${date}] ` : ''}${source}${ref}${m.role}: ${m.content}`;
 }
 
 
 export function formatDeltaMessages(
-  delta: Array<{ role: string; content: string; date?: string }>,
+  delta: SoulMemoryDeltaMessage[],
 ): string {
-  return (delta || []).map(formatDeltaLine).join('\n');
+  return (delta || []).filter((item) => item.source !== 'companion_output').map(formatDeltaLine).join('\n');
 }
 
 
@@ -1005,9 +1132,15 @@ export function formatMillisDate(ts: unknown): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-function normalizeFact(text: string): string {
+function stripFactMarkers(text: string): string {
   return String(text ?? '')
+    .replace(/\s*\[(?:ref|superseded by):[^\]]*\]\s*/gi, ' ')
     .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeFact(text: string): string {
+  return stripFactMarkers(text)
     .trim()
     .toLowerCase()
     .replace(/^["'`«»<>!:;?.,]+|["'`«»<>!:;?.,]+$/g, '');
@@ -1220,7 +1353,7 @@ function reviseLabeledBullets(
     }
   }
   for (const it of items) {
-    const compareItem = it.replace(/%%(?:open|kept|broken)$/i, '');
+    const compareItem = it.replace(/%%(?:open|kept|broken)(?:%%[^%]*)?$/i, '');
     if (!normalizeFact(compareItem)) continue;
     let dup = false;
     for (let i = start; i < end; i++) {
@@ -1252,6 +1385,7 @@ function reviseLabeledBullets(
 interface PromisePatchItem {
   text: string;
   status: string;
+  evidence?: string;
 }
 
 
@@ -1265,7 +1399,8 @@ function normalizePromiseItems(value: unknown): PromisePatchItem[] {
       const text = String((e as any)?.text ?? '').trim();
       const rawStatus = String((e as any)?.status ?? 'open').trim().toLowerCase();
       const status = rawStatus === 'kept' || rawStatus === 'broken' ? rawStatus : 'open';
-      if (text) out.push({ text, status });
+      const evidence = String((e as any)?.evidence ?? (e as any)?.ref ?? '').trim();
+      if (text) out.push({ text, status, evidence: evidence || undefined });
     }
   }
   return out;
@@ -1289,7 +1424,7 @@ export function applyCharPatch(md: string, patch: Record<string, any>, date: str
   if (h >= 0) {
     const [s, e] = sectionRange(lines, h);
 
-    const rev = reviseFacts(lines, s, e, patch.core_identity_remove, patch.core_identity_add, date, CORE_IDENTITY_CAP, true);
+    const rev = reviseEvidencedFacts(lines, s, e, patch.core_identity_remove, patch.core_identity_add, date, CORE_IDENTITY_CAP, true);
     if (rev.removed) changes.push(`core_identity: -${rev.removed}`);
     if (rev.added) changes.push(`core_identity: +${rev.added}`);
   }
@@ -1419,10 +1554,10 @@ export function applyCharPatch(md: string, patch: Record<string, any>, date: str
     let insertAt = e2;
     for (const b of list) {
       if (!b || typeof b !== 'object') continue;
-      const after = String((b as any).after ?? '').trim();
+      const after = patchItemText((b as any).after);
       if (!after) continue;
-      const before = String((b as any).before ?? '').trim();
-      const episode = String((b as any).episode ?? '').trim();
+      const before = patchItemText((b as any).before);
+      const episode = patchItemText((b as any).episode);
       const key = `${before} ${after}`.trim();
       const dup = lines.slice(s2, insertAt).some((l) => {
         const m = l.match(/^-\s*\[[^\]]*\]\s*(.*?)(?:\s*\(episode:[^)]*\))?\s*$/);
@@ -1499,6 +1634,10 @@ export function applyUserPatch(md: string, patch: Record<string, any>, date: str
     const rel = patch.relationship_metadata;
     const [trustCeiling, intimacyCeiling] = relationshipCeilings(messages);
     let overstatesBond = normalizeTrustLevel(rel.trust_level) === 'Deeply Bound' && trustCeiling < 9;
+    let pacedTrust = 0;
+    let pacedIntimacy = 0;
+    const hasRelationshipAssessment = typeof rel.trust_score === 'number' && Number.isFinite(rel.trust_score)
+      && typeof rel.intimacy_score === 'number' && Number.isFinite(rel.intimacy_score);
     const score = typeof rel.trust_score === 'number' && Number.isFinite(rel.trust_score)
       ? Math.max(0, Math.min(10, Math.round(rel.trust_score)))
       : null;
@@ -1522,6 +1661,7 @@ export function applyUserPatch(md: string, patch: Record<string, any>, date: str
       const proposed = score ?? (label ? labelScore(label) : null) ?? curScore;
       overstatesBond ||= proposed > Math.max(curScore, trustCeiling);
       const finalScore = paceRelationship(curScore, proposed, trustCeiling);
+      pacedTrust = finalScore;
       const finalLabel = finalScore >= 9 ? 'Deeply Bound' : finalScore >= 7 ? 'Developing Trust'
         : finalScore <= 2 ? 'Distrustful' : finalScore <= 4 ? (label === 'Unstable' ? label : 'Wary')
         : 'Neutral';
@@ -1535,15 +1675,18 @@ export function applyUserPatch(md: string, patch: Record<string, any>, date: str
       const proposed = Math.max(0, Math.min(10, Math.round(rel.intimacy_score)));
       overstatesBond ||= proposed > Math.max(previous, intimacyCeiling);
       const finalScore = paceRelationship(previous, proposed, intimacyCeiling);
+      pacedIntimacy = finalScore;
       if (ensureFieldLine(lines, /^#{1,2}\s+(?:RELATIONSHIP|ATTITUDE)/i, 'Intimacy', `${finalScore}/10`)) {
         changes.push('intimacy');
       }
     }
-    if (!overstatesBond && typeof rel.dynamic_description === 'string' && rel.dynamic_description.trim()) {
+    const establishedBond = !overstatesBond && hasRelationshipAssessment
+      && trustCeiling >= 9 && pacedTrust >= 9 && pacedIntimacy >= 6;
+    if (establishedBond && typeof rel.dynamic_description === 'string' && rel.dynamic_description.trim()) {
       replaceFieldLine(lines, s, e, 'Current Dynamic', rel.dynamic_description.trim());
       changes.push('dynamic');
     }
-    if (!overstatesBond && typeof rel.unspoken_tension === 'string' && rel.unspoken_tension.trim()) {
+    if (establishedBond && typeof rel.unspoken_tension === 'string' && rel.unspoken_tension.trim()) {
       replaceFieldLine(lines, s, e, 'Unspoken Tension', rel.unspoken_tension.trim());
       changes.push('tension');
     }
@@ -1562,15 +1705,16 @@ export function applyUserPatch(md: string, patch: Record<string, any>, date: str
     const [s, e] = sectionRange(lines, h);
 
     const pats = coercePatchList(patch.promises_remove);
-    const withStatus = normalizePromiseItems(patch.promises_add).map((p) => `${p.text}%%${p.status}`);
+    const withStatus = normalizePromiseItems(patch.promises_add).map((p) => `${p.text}%%${p.status}%%${p.evidence || ''}`);
     const rev = reviseLabeledBullets(
       lines, s, e,
       /^-\s*\[(?:open|kept|broken)\]\s*(.*)$/,
       (it, d) => {
-        const m = it.match(/^(.*)%%(open|kept|broken)$/);
+        const m = it.match(/^(.*)%%(open|kept|broken)%%(.*)$/);
         const text = m ? m[1] : it;
         const st = m ? m[2] : 'open';
-        return `- [${st}] ${text} (since ${d})`;
+        const evidence = m && m[3].trim() ? ` [ref: ${m[3].trim()}]` : '';
+        return `- [${st}] ${text}${evidence} (since ${d})`;
       },
       pats,
       withStatus,
@@ -1588,7 +1732,7 @@ export function applyUserPatch(md: string, patch: Record<string, any>, date: str
     h = findHeader(lines, headerRe);
     if (h < 0) continue;
     const [s, e] = sectionRange(lines, h);
-    const rev = reviseFacts(lines, s, e, patch[`${listKey}_remove`], patch[`${listKey}_add`], date, USER_LIST_CAP);
+    const rev = reviseEvidencedFacts(lines, s, e, patch[`${listKey}_remove`], patch[`${listKey}_add`], date, USER_LIST_CAP);
     if (rev.removed) changes.push(`${listKey}: -${rev.removed}`);
     if (rev.added) changes.push(`${listKey}: +${rev.added}`);
   }
@@ -1609,7 +1753,13 @@ export interface PreparePayload {
   msg_count: number;
   processed_until?: number;
   has_more?: boolean;
+  batch_stamp?: string | null;
 }
+
+type MemoryBatchChange =
+  | { kind: 'save'; fileType: string; content: string }
+  | { kind: 'delete'; fileName: string }
+  | { kind: 'diary'; content: string };
 
 export type SoulMemoryStatus =
   | 'ok'
@@ -1626,7 +1776,6 @@ export interface SoulMemoryRunResult {
   changes?: string[];
 }
 
-const TRACKER_KEY = 'sow_soulmem_tracker_v1';
 const BAD_TOPIC_NAMES = new Set([
   'example.md',
   'topic_name.md',
@@ -1638,46 +1787,7 @@ const BAD_TOPIC_NAMES = new Set([
 ]);
 
 const inflight = new Set<string>();
-const queuedRuns = new Map<string, { character?: string; chat?: string; force: boolean }>();
-
-function readLocalTracker(character: string, chat: string): number {
-  try {
-    const raw = localStorage.getItem(TRACKER_KEY);
-    if (!raw) return 0;
-    return Number(JSON.parse(raw)?.[`${character}::${chat}`] ?? 0) || 0;
-  } catch {
-    return 0;
-  }
-}
-
-  function writeLocalTracker(character: string, chat: string, count: number): void {
-    try {
-      const raw = localStorage.getItem(TRACKER_KEY);
-      const obj = raw ? JSON.parse(raw) : {};
-      obj[`${character}::${chat}`] = count;
-      localStorage.setItem(TRACKER_KEY, JSON.stringify(obj));
-    } catch {}
-  }
-
-
-
-
-
-
-
-
-  export function rewindLocalMemoryTracker(character: string, chat: string, remainingCount: number): void {
-    try {
-      const tracked = readLocalTracker(character, chat);
-      if (tracked > remainingCount) writeLocalTracker(character, chat, remainingCount);
-    } catch {}
-  }
-
-  export function resetLocalMemoryTracker(character: string, chat: string): void {
-    try {
-      writeLocalTracker(character, chat, 0);
-    } catch {}
-  }
+const queuedRuns = new Map<string, { character?: string; chat?: string; force: boolean; respectEnabled?: boolean }>();
 
 const REFLECTION_METER_KEY = 'sow_soulmem_reflect_meter_v1';
 export const SOUL_MEMORY_REFLECTION_THRESHOLD = 20;
@@ -1855,26 +1965,22 @@ export function agentContextLimit(): number {
 
 
 export function fitAgentPrompt(sections: { text: string; weight: number }[], maxTokens: number): string {
-  const counter = (s: string) => Math.ceil(s.length / 4);
-  const total = () => sections.reduce((a, s) => a + counter(s.text), 0);
-  if (maxTokens <= 0 || total() <= maxTokens) return sections.map((s) => s.text).join('\n\n');
-
-  const ordered = [...sections].sort((a, b) => b.weight - a.weight);
-  for (const section of ordered) {
-    if (total() <= maxTokens) break;
-    if (section.weight <= 0) continue;
-    const limit = Math.max(200, Math.floor(counter(section.text) * 0.5));
-    section.text = section.text.slice(0, limit * 4) + '\n…[truncated to fit the context window]';
+  let remaining = Math.max(0, Math.floor(maxTokens) * 3);
+  const fitted = sections.map((section) => ({ ...section, fitted: '' }));
+  for (const section of [...fitted].sort((a, b) => b.weight - a.weight)) {
+    if (remaining < 40) break;
+    const chars = Array.from(section.text);
+    section.fitted = chars.slice(0, remaining).join('').trimEnd();
+    remaining -= Math.min(chars.length, remaining) + 2;
   }
-  return sections.map((s) => s.text).join('\n\n');
+  return fitted.map((section) => section.fitted).filter(Boolean).join('\n\n');
 }
 
-export function buildAgentSnapshot() {
+export function buildAgentSnapshot(provider: string | null | undefined = charactersStore.activeCharacter?.provider) {
   const api: any = (settingsStore as any).apiProviders;
   const llm: any = (settingsStore as any).localLlm;
-  const char: any = (charactersStore as any).activeCharacter;
   return {
-    activeProvider: resolveChatProvider(char?.provider, api?.activeProvider),
+    activeProvider: resolveChatProvider(provider, api?.activeProvider),
     apiKeys: api?.apiKeys || {},
     baseUrls: api?.baseUrls || {},
     models: api?.models || {},
@@ -2002,9 +2108,11 @@ export function resolveTopicFile(
 export async function updateAfterResponse(
   character?: string,
   chat?: string,
-  opts?: { force?: boolean },
+  opts?: { force?: boolean; respectEnabled?: boolean },
 ): Promise<SoulMemoryRunResult> {
   const force = opts?.force === true;
+  const memoryDisabled = () => (!force || opts?.respectEnabled === true) && !settingsStore.modules.enableSoulMemory;
+  const skippedDisabled: SoulMemoryRunResult = { status: 'skipped', detail: 'soul memory disabled' };
 
 
 
@@ -2020,11 +2128,11 @@ export async function updateAfterResponse(
   if (!charName) return autoNote('skipped', 'no active character');
 
   const modules: any = (settingsStore as any).modules;
-  if (!force && !modules?.enableSoulMemory) return autoNote('skipped', 'soul memory disabled');
+  if ((!force || opts?.respectEnabled) && !modules?.enableSoulMemory) return autoNote('skipped', 'soul memory disabled');
 
   const key = `${charName}::${chatId}`;
   if (inflight.has(key)) {
-    queuedRuns.set(key, { character: charName, chat: chatId, force });
+    queuedRuns.set(key, { character: charName, chat: chatId, force, respectEnabled: opts?.respectEnabled });
     return autoNote('queued', 'queued until the current reflection finishes');
   }
 
@@ -2053,17 +2161,6 @@ export async function updateAfterResponse(
 
       return autoNote('accumulating', 'batch size is 0 (manual-only mode)');
     }
-    const session = shard?.chats?.[chatId];
-    const count = session?.chat_content ? Object.keys(session.chat_content).length : 0;
-
-
-
-
-    const tracked = readLocalTracker(charName, chatId);
-    const effectiveTracked = tracked > count ? count : tracked;
-    if (count - effectiveTracked < batch) {
-      return autoNote('accumulating', `batch not accumulated (local pre-check ${count - effectiveTracked}/${batch})`);
-    }
   }
 
   inflight.add(key);
@@ -2091,18 +2188,27 @@ export async function updateAfterResponse(
     return r;
   };
   try {
-    const userName = resolveActiveUserName();
+    const targetShard = shard?.character_name === charName ? shard : await getCharacterShard(charName);
+    const userName = resolveActiveUserName(targetShard);
+    const parts = resolveSoulMemoryParts(modules);
+    const routerPrompt = parts.topics ? routerSystemFull(charName, userName) : routerSystemLite(charName, userName);
+    const profilerPrompt = parts.user ? userProfilerSystem(charName, userName) : '';
+    const contextLimit = agentContextLimit();
+    const systemTokens = Math.ceil(Math.max(routerPrompt.length, profilerPrompt.length) / 3);
+    const responseBudget = Math.max(256, Math.min(routerMaxTokens(), Math.floor(contextLimit / 4)));
+    const inputBudget = Math.max(0, contextLimit - systemTokens - responseBudget - 96);
+    const maxDeltaChars = Math.max(2200, Math.floor(inputBudget * 2));
 
     let prep: PreparePayload | null;
     try {
-      prep = await updateSoulMemory(charName, chatId, force);
+      prep = await updateSoulMemory(charName, chatId, force, maxDeltaChars);
     } catch (err) {
       return autoNote('error', String(err));
     }
     if (!prep) {
       return autoNote('skipped', 'desktop pipeline unavailable');
     }
-    if (!prep.batch_ready && !force) {
+    if (!prep.batch_ready && !force && prep.msg_count > prep.last_count) {
       return autoNote('accumulating', `batch ${prep.msg_count - prep.last_count}/${prep.batch_size}`);
     }
     if (!prep.delta_messages?.length) {
@@ -2118,516 +2224,187 @@ export async function updateAfterResponse(
       } catch {}
     }
 
-    let payload: PreparePayload = prep;
-    const parts = resolveSoulMemoryParts(modules);
-    const runRouter = parts.character || parts.topics;
-    const runUser = parts.user;
-    const runTopics = parts.topics;
-    const runReflection = parts.reflection && parts.topics;
-    const runDiary = parts.diary;
-    const snapshot = buildAgentSnapshot();
+
+    const snapshot = buildAgentSnapshot(charactersStore.characters.find((entry) => entry.name === charName)?.provider ?? null);
     const date = todayIso();
     const allChanges: string[] = [];
-    const pendingTopicActions: Array<Record<string, any>> = [];
-    let lastDelta: PreparePayload['delta_messages'] = [];
-    let lastMemoryIndex = '';
+    let payload: PreparePayload = prep;
+    const ask = (system: string, context: string, maxTokens = responseBudget) => sendSummary(
+      [{ role: 'system', content: system }, { role: 'user', content: context }],
+      snapshot, undefined, { maxTokens: Math.min(maxTokens, responseBudget), stop: [] },
+    );
 
-    let allDeltas: PreparePayload['delta_messages'] = [];
-    let hadChange = false;
+    for (let batchNumber = 0; batchNumber < SOUL_MEMORY_MAX_BATCHES_PER_RUN; batchNumber++) {
+      if (!payload.batch_stamp || !payload.delta_messages.length) break;
+      const current = await invoke<SoulMemoryResponse>('get_soul_memory', { charName, chatId });
+      let charMd = current.memory_md;
+      let userMd = current.user_md;
+      const operations: MemoryBatchChange[] = [];
+      const changes: string[] = [];
+      const until = payload.processed_until ?? payload.msg_count;
+      const newMessages = payload.delta_messages.slice(-(until - payload.last_count));
+      const overlap = payload.delta_messages.slice(0, payload.delta_messages.length - newMessages.length);
+      const dialogue = formatDeltaMessages(newMessages);
+      let plans: RouterResult['topicPlan'] = [];
+      let router: RouterResult | undefined;
 
-    const commit = async (until: number) => {
-      try {
-        await commitMemoryUpdate(charName, chatId, until);
-      } catch (err) {
-        console.warn('[SoulMemory] commit tracker failed:', err);
-      }
-      writeLocalTracker(charName, chatId, until);
-    };
-
-    if (!runRouter && !runUser) {
-
-
-      lastDelta = payload.delta_messages || [];
-      lastMemoryIndex = payload.memory_index || '';
-      await commit(payload.processed_until ?? payload.msg_count);
-    } else {
-
-
-      let batches = 0;
-      while (true) {
-        const delta = payload.delta_messages || [];
-        lastDelta = delta;
-        lastMemoryIndex = payload.memory_index || '';
-        allDeltas.push(...delta);
-        let batchSaveFailed = false;
-        let router: RouterResult | null = null;
-
-        if (runRouter) {
-        const system =
-          runTopics ? routerSystemFull(charName, userName) : routerSystemLite(charName, userName);
-        const topicSection =
-          payload.relevant_topics?.length > 0
-            ? payload.relevant_topics.map((t) => `--- ${t.title || t.id} [file: ${t.id}] ---\n${t.content}`).join('\n\n')
-            : '(none — no topic files exist yet)';
-        const chatSummary = String((shard as any)?.chats?.[chatId]?.summary_text || '').trim().slice(0, 2500);
-        const routerLimit = agentContextLimit();
-        const routerBudget = routerLimit > 0
-          ? routerLimit - Math.ceil(system.length / 4) - routerMaxTokens() - 64
-          : 0;
-        const userContent = fitAgentPrompt(
-          [
-            { text: `=== CURRENT CHARACTER MEMORY (MEMORY.md) ===\n${payload.memory_index || '(empty)'}`, weight: 3 },
-            { text: `=== CURRENT USER PROFILE & RELATIONSHIP STATE (USER.md) ===\n${payload.user_profile || '(empty)'}`, weight: 2 },
-            { text: `=== RELEVANT TOPIC FILES (RAG-selected) ===\n${topicSection}`, weight: 2 },
-            { text: `=== CHAT SUMMARY (compressed older history, may overlap delta) ===\n${chatSummary || '(none)'}`, weight: 1 },
-            { text: `=== RECENT MESSAGES (delta; each line carries a [YYYY-MM-DD HH:MM] prefix when the timestamp is known) ===\n${formatDeltaMessages(delta)}`, weight: 1 },
-            { text: '=== TRIGGERED WORLD LORE ===\n(none)', weight: 0 },
-          ],
-          routerBudget,
-        );
-        const raw = await sendSummary(
-          [
-            { role: 'system', content: system },
-            { role: 'user', content: userContent },
-          ] as any,
-          snapshot as any,
-          undefined,
-          { maxTokens: routerMaxTokens(), stop: [] },
-        );
-        if (!raw || !raw.trim()) {
+      if (dialogue.trim() && (parts.character || parts.topics)) {
+        const topicSection = payload.relevant_topics.map((t) => `--- ${t.title} [file: ${t.id}] ---\n${t.content}`).join('\n\n');
+        const input = fitAgentPrompt([
+          { text: `=== CURRENT CHARACTER MEMORY (MEMORY.md) ===\n${payload.memory_index || '(empty)'}`, weight: 3 },
+          { text: `=== CURRENT USER PROFILE & RELATIONSHIP STATE (USER.md) ===\n${payload.user_profile || '(empty)'}`, weight: 2 },
+          { text: `=== RELEVANT TOPIC FILES ===\n${topicSection || '(none)'}`, weight: 2 },
+          { text: overlap.length ? `=== PREVIOUS MESSAGES (context only) ===\n${formatDeltaMessages(overlap)}` : '', weight: 1 },
+          { text: `=== RECENT MESSAGES (delta) ===\n${dialogue}`, weight: 100 },
+        ], inputBudget);
+        router = parseRouterResponse(await ask(routerPrompt, input) || '');
+        if (router.parseFailed || (!router.complete && !router.noSignificantChange)) {
           noteAgentFailure(charName, chatId);
-          return finishAuto({ status: 'parse_failed', detail: 'empty router output' });
+          return finishAuto({ status: 'parse_failed', detail: 'incomplete or invalid memory router response' });
         }
-        router = parseRouterResponse(raw);
-        if (!router || router.parseFailed) {
-          noteAgentFailure(charName, chatId);
-          return finishAuto({ status: 'parse_failed', detail: 'unparsable router JSON' });
-        }
-
-
-        if (!router.complete && !router.noSignificantChange) {
-          noteAgentFailure(charName, chatId);
-          return finishAuto({ status: 'parse_failed', detail: 'incomplete router output (missing complete sentinel)' });
-        }
-
-
-
-
-        try {
-          const deltaText = formatDeltaMessages(delta);
-          const droppedChar = dropMismatchedPatchValues(router.charPatch, deltaText);
-          const droppedHeal = dropMismatchedPatchValues(router.healingAdd, deltaText);
-          const droppedTopics = dropMismatchedPatchValues(router.topicPlan, deltaText);
-          const dropped = droppedChar + droppedHeal + droppedTopics;
-          if (dropped > 0) {
-            console.warn(`[SoulMemory] router: dropped ${dropped} patch value(s) in the wrong language (char=${droppedChar} heal=${droppedHeal} topics=${droppedTopics}).`);
-          }
-        } catch (err) {
-          console.warn('[SoulMemory] router language check failed (patch kept as-is):', err);
-        }
-
-        if (router.noSignificantChange) {
-          console.info('[SoulMemory] router: no significant change for this batch.');
-        } else {
+        if (!router.noSignificantChange) {
+          dropMismatchedPatchValues(router.charPatch, dialogue);
+          dropMismatchedPatchValues(router.healingAdd, dialogue);
+          dropMismatchedPatchValues(router.topicPlan, dialogue);
           if (parts.character) {
-            console.info(
-              `[SoulMemory] router patch: char=[${Object.keys(router.charPatch || {}).join(',') || '—'}] ` +
-                `healing=${router.healingAdd.length} topicActions=${router.topicPlan.length}`,
-            );
-            memoryStore.charName = charName;
-            memoryStore.chatId = chatId;
-            await memoryStore.loadMemory(charName, chatId);
-            const charApplied = applyCharPatch(
-              memoryStore.memoryMd,
-              mergeHealingSources(router.charPatch, router.healingAdd),
-              date,
-            );
-            if (charApplied.md.trim() !== memoryStore.memoryMd.trim()) {
-              const ok = await memoryStore.saveMemoryMd(charApplied.md, true);
-              if (ok) allChanges.push(...charApplied.changes.map((c) => `index:${c}`));
-              else {
-                console.warn('[SoulMemory] MEMORY.md save FAILED (backend rejected, see logs above) — MEMORY.json not synced.');
-                batchSaveFailed = true;
-              }
-              hadChange = true;
-            } else {
-              console.info('[SoulMemory] MEMORY.md unchanged (Router sent no character fields) — save skipped.');
+            const result = applyCharPatch(charMd, mergeHealingSources(router.charPatch, router.healingAdd), date);
+            if (result.md.trim() !== charMd.trim()) {
+              charMd = result.md;
+              operations.push({ kind: 'save', fileType: 'memory', content: charMd });
+              changes.push(...result.changes.map((change) => `index:${change}`));
             }
           }
-          if (runTopics && router.topicPlan?.length) {
-            pendingTopicActions.push(...router.topicPlan);
-          }
+          if (parts.topics) plans = router.topicPlan;
         }
-        }
-
-
-
-
-        let profilerWroteUser = false;
-        if (runUser) {
-        try {
-          const profRaw = await sendSummary(
-            [
-              { role: 'system', content: userProfilerSystem(charName, userName) },
-              {
-                role: 'user',
-                content:
-                  `=== CURRENT USER PROFILE & RELATIONSHIP STATE (USER.md) ===\n${payload.user_profile || '(empty)'}\n\n` +
-                  `=== RECENT MESSAGES (delta; each line carries a [YYYY-MM-DD HH:MM] prefix when the timestamp is known) ===\n${formatDeltaMessages(delta)}`,
-              },
-            ] as any,
-            snapshot as any,
-            undefined,
-            { maxTokens: routerMaxTokens(), stop: [] },
-          );
-            if (profRaw && profRaw.trim()) {
-              const prof = parseUserProfilerResponse(profRaw);
-              const profLen = profRaw.length;
-              if (prof.parseFailed) {
-                console.warn(`[SoulMemory] user profiler: unparsable JSON (rawLen=${profLen}) — USER.md unchanged for this batch.`);
-              } else if (!prof.complete && !prof.noChange) {
-                console.warn(`[SoulMemory] user profiler: incomplete output (missing complete sentinel, rawLen=${profLen}) — USER.md unchanged.`);
-              } else if (prof.noChange) {
-              console.info('[SoulMemory] user profiler: no durable user facts in this batch.');
-            } else if (!Object.keys(prof.patch).length) {
-              console.info('[SoulMemory] user profiler: empty patch — USER.md unchanged.');
-            } else if (!prof.parseFailed && !prof.noChange && Object.keys(prof.patch).length) {
-              console.info(`[SoulMemory] user profiler patch: ${Object.keys(prof.patch).join(', ')}`);
-              try {
-                const dropped = dropMismatchedPatchValues(prof.patch, formatDeltaMessages(delta));
-                if (dropped > 0) console.warn(`[SoulMemory] user profiler: dropped ${dropped} patch value(s) in the wrong language.`);
-              } catch (err) {
-                console.warn('[SoulMemory] profiler language check failed (patch kept as-is):', err);
-              }
-              memoryStore.charName = charName;
-              memoryStore.chatId = chatId;
-              await memoryStore.loadMemory(charName, chatId);
-              const applied = applyUserPatch(memoryStore.userMd, prof.patch, date, payload.processed_until ?? payload.msg_count);
-              if (applied.md.trim() !== memoryStore.userMd.trim()) {
-                const ok = await memoryStore.saveUserMd(applied.md, true);
-                if (ok) allChanges.push(...applied.changes.map((c) => `user:${c}`));
-                else {
-                  console.warn('[SoulMemory] USER.md save FAILED (profiler) — USER.json not synced.');
-                  batchSaveFailed = true;
-                }
-                hadChange = true;
-                profilerWroteUser = ok;
-              } else {
-                console.info('[SoulMemory] user profiler patch matched existing USER.md — save skipped.');
-                profilerWroteUser = true;
-              }
-            }
-          }
-        } catch (err) {
-          console.warn('[SoulMemory] user profiler failed:', err);
-        }
-        }
-
-        if (runUser && !profilerWroteUser && router && router.userPatch && Object.keys(router.userPatch).length > 0) {
-          console.info('[SoulMemory] profiler produced nothing — applying legacy router user patch as fallback.');
-          try {
-            const dropped = dropMismatchedPatchValues(router.userPatch, formatDeltaMessages(delta));
-            if (dropped > 0) console.warn(`[SoulMemory] router fallback: dropped ${dropped} patch value(s) in the wrong language.`);
-          } catch (err) {
-            console.warn('[SoulMemory] router fallback language check failed (patch kept as-is):', err);
-          }
-          memoryStore.charName = charName;
-          memoryStore.chatId = chatId;
-          await memoryStore.loadMemory(charName, chatId);
-          const userApplied = applyUserPatch(memoryStore.userMd, relationshipOnlyPatch(router.userPatch), date, payload.processed_until ?? payload.msg_count);
-          if (userApplied.md.trim() !== memoryStore.userMd.trim()) {
-            const ok = await memoryStore.saveUserMd(userApplied.md, true);
-            if (ok) allChanges.push(...userApplied.changes.map((c) => `user:${c}`));
-            else {
-              console.warn('[SoulMemory] USER.md save FAILED (router fallback) — USER.json not synced.');
-              batchSaveFailed = true;
-            }
-            hadChange = true;
-          }
-        }
-
-
-        if (batchSaveFailed) {
-          noteAgentFailure(charName, chatId);
-          return finishAuto({ status: 'error', detail: 'memory save failed; batch left uncommitted for retry' });
-        }
-
-        const until = payload.processed_until ?? payload.msg_count;
-        await commit(until);
-        batches++;
-
-        if (payload.has_more !== true || batches >= SOUL_MEMORY_MAX_BATCHES_PER_RUN) break;
-
-        let next: PreparePayload | null = null;
-        try {
-          next = await updateSoulMemory(charName, chatId, true);
-        } catch (err) {
-          console.warn('[SoulMemory] next batch prepare failed:', err);
-          break;
-        }
-        if (!next || !next.delta_messages?.length) break;
-        payload = next;
       }
-    }
 
-    if (!runTopics) {
-      console.info('[SoulMemory] topics skipped: episode topics part disabled (Archivist runs only with topics on).');
-    }
-    if (pendingTopicActions.length) {
-      memoryStore.charName = charName;
-      memoryStore.chatId = chatId;
-      await memoryStore.loadMemory(charName, chatId);
+      if (parts.user && dialogue.trim()) {
+        let patch: Record<string, any>;
+        try {
+          const raw = await ask(profilerPrompt, fitAgentPrompt([
+            { text: `=== CURRENT USER PROFILE & RELATIONSHIP STATE (USER.md) ===\n${payload.user_profile || '(empty)'}`, weight: 1 },
+            { text: `=== RECENT MESSAGES (delta) ===\n${dialogue}`, weight: 100 },
+          ], inputBudget));
+          const profile = parseUserProfilerResponse(raw || '');
+          if (profile.parseFailed || (!profile.complete && !profile.noChange)) throw new Error('incomplete or invalid user profile');
+          patch = profile.noChange ? {} : profile.patch;
+        } catch (error) {
+          patch = relationshipOnlyPatch(router?.userPatch);
+          if (!Object.keys(patch).length) throw error;
+        }
+        dropMismatchedPatchValues(patch, dialogue);
+        const result = applyUserPatch(userMd, patch, date, until);
+        if (result.md.trim() !== userMd.trim()) {
+          userMd = result.md;
+          operations.push({ kind: 'save', fileType: 'user', content: userMd });
+          changes.push(...result.changes.map((change) => `user:${change}`));
+        }
+      }
+
       const handled = new Set<string>();
-      for (const action of pendingTopicActions) {
-        try {
-          const rawName = String(action?.filename || '');
-          const actionType = String(action?.action || 'update').toUpperCase();
-
-
-
-          const resolved = resolveTopicFile(memoryStore.topics, rawName);
-          if (actionType === 'DELETE') {
-            if (!resolved) {
-              console.warn('[SoulMemory] topic delete skipped: no such file:', JSON.stringify(rawName));
-              continue;
-            }
-            if (handled.has(resolved)) continue;
-            handled.add(resolved);
-            const ok = await memoryStore.deleteTopic(resolved);
-            if (ok) allChanges.push(`topic:${resolved}`);
-            else console.warn(`[SoulMemory] topic delete FAILED: ${resolved} (backend rejected).`);
-            continue;
-          }
-          const filename = resolved ?? sanitizeTopicName(rawName);
-          if (!filename) {
-            console.warn('[SoulMemory] topic action dropped: bad/placeholder filename:', JSON.stringify(rawName));
-            continue;
-          }
-          if (handled.has(filename)) continue;
-          handled.add(filename);
-          const summary = String(action?.summary || '');
-          const existing =
-            memoryStore.topics.find((t) => t.file_name.toLowerCase() === filename)?.content || '';
-          const raw = await sendSummary(
-            [
-              { role: 'system', content: archivistSystem(charName, filename, summary, actionType) },
-              {
-                role: 'user',
-                content:
-                  `=== MEMORY INDEX (context) ===\n${(memoryStore.memoryMd || '').slice(0, 2500)}\n\n` +
-                  `=== EXISTING TOPIC CONTENT ===\n${existing || '(new topic — no existing content)'}\n\n` +
-                  `=== RECENT MESSAGES (each line carries a [YYYY-MM-DD HH:MM] prefix when the timestamp is known) ===\n${formatDeltaMessages(lastDelta)}`,
-              },
-            ] as any,
-            snapshot as any,
-            undefined,
-            { maxTokens: archivistMaxTokens(), stop: [] },
-          );
-          const content = extractTopicContent(raw || '');
-          if (content) {
-            const deltaText = formatDeltaMessages(lastDelta);
-            let finalContent = content;
-
-
-
-            if (diaryLanguageIssue(finalContent, deltaText) !== null) {
-              console.warn(`[SoulMemory] archivist: topic ${filename} drafted in the wrong language — retrying once.`);
-              try {
-                const retryRaw = await sendSummary(
-                  [
-                    { role: 'system', content: archivistSystem(charName, filename, summary, actionType) },
-                    {
-                      role: 'user',
-                      content:
-                        `=== MEMORY INDEX (context) ===\n${(memoryStore.memoryMd || '').slice(0, 2500)}\n\n` +
-                        `=== EXISTING TOPIC CONTENT ===\n${existing || '(new topic — no existing content)'}\n\n` +
-                        `=== RECENT MESSAGES (each line carries a [YYYY-MM-DD HH:MM] prefix when the timestamp is known) ===\n${deltaText}\n\n` +
-                        memoryLanguageRetryNote(deltaText),
-                    },
-                  ] as any,
-                  snapshot as any,
-                  undefined,
-                  { maxTokens: archivistMaxTokens(), stop: [] },
-                );
-                const retryContent = extractTopicContent(retryRaw || '');
-                finalContent = retryContent && diaryLanguageIssue(retryContent, deltaText) === null ? retryContent : '';
-                if (!finalContent) console.warn(`[SoulMemory] archivist: topic ${filename} still in the wrong language — dropped.`);
-              } catch (err) {
-                console.warn('[SoulMemory] archivist language retry failed (keeping first draft):', err);
-              }
-            }
-            if (!finalContent) continue;
-            const marked = topicImportanceMarker(action?.importance) + finalContent;
-            const ok = await memoryStore.saveTopic(filename.replace(/\.md$/, ''), marked, true);
-            if (ok) allChanges.push(`topic:${filename}`);
-            else console.warn(`[SoulMemory] topic save FAILED: ${filename} (backend rejected).`);
-          } else {
-            console.warn(`[SoulMemory] topic dropped: Archivist output for ${filename} unusable (len=${(raw || '').length}).`);
-          }
-        } catch (err) {
-          console.warn('[SoulMemory] archivist action failed:', err);
-        }
-      }
-    }
-
-    if (runReflection) {
-
-
-      try {
-        const topicImportanceSum = pendingTopicActions.reduce(
-          (sum, a) => sum + (Number(a?.importance) || 5),
-          0,
-        );
-        const appliedSignals = allChanges.filter(
-          (c) => c.startsWith('index:') || c.startsWith('user:') || c.startsWith('healing:'),
-        ).length;
-        const meter = readMeter(REFLECTION_METER_KEY, charName, chatId) + topicImportanceSum + appliedSignals;
-        if (meter >= SOUL_MEMORY_REFLECTION_THRESHOLD) {
-          memoryStore.charName = charName;
-          memoryStore.chatId = chatId;
-          await memoryStore.loadMemory(charName, chatId);
-          const reflectRaw = await sendSummary(
-            [
-              { role: 'system', content: reflectionSystem(charName, userName) },
-              {
-                role: 'user',
-                content:
-                  `=== CHARACTER MEMORY (MEMORY.md) ===\n${(memoryStore.memoryMd || '').slice(0, 3000)}\n\n` +
-                  `=== USER PROFILE (USER.md) ===\n${(memoryStore.userMd || '').slice(0, 2000)}\n\n` +
-                  `=== RECENT MESSAGES (each line carries a [YYYY-MM-DD HH:MM] prefix when the timestamp is known) ===\n${formatDeltaMessages(lastDelta)}`,
-              },
-            ] as any,
-            snapshot as any,
-            undefined,
-            { maxTokens: routerMaxTokens(), stop: [] },
-          );
-          const insight = (reflectRaw || '').replace(/^```.*$/gm, '').trim();
-          if (insight && !/^no_insight\b/i.test(insight)) {
-
-
-            const deltaText = formatDeltaMessages(lastDelta);
-            const cited = insight
-              .split('\n')
-              .map((l) => l.trim())
-              .filter((l) => l && /\[source:\s*[^\]]+\]/i.test(l))
-              .filter((l) => {
-
-
-                if (diaryLanguageIssue(l, deltaText) !== null) {
-                  console.info('[SoulMemory] reflection: dropped wrong-language line.');
-                  return false;
-                }
-                return true;
-              });
-            if (cited.length === 0) {
-              console.info('[SoulMemory] reflection dropped: no cited sources.');
-            } else {
-              if (cited.length < insight.split('\n').filter((l) => l.trim()).length) {
-                console.info('[SoulMemory] reflection: dropped uncited lines.');
-              }
-              const existing =
-                memoryStore.standardTopics.find((t) => t.name.toLowerCase() === REFLECTIONS_TOPIC)?.content || '';
-              const mergedRaw = `${existing.trimEnd()}\n\n## ${todayIso()}\n${cited.join('\n')}`.trim();
-              const merged = mergedRaw.length > 6000 ? mergedRaw.slice(-6000) : mergedRaw;
-              const ok = await memoryStore.saveTopic(REFLECTIONS_TOPIC, topicImportanceMarker(9) + merged, true);
-              if (ok) allChanges.push('reflection');
-            }
-          }
-          writeMeter(REFLECTION_METER_KEY, charName, chatId, 0);
+      for (const action of plans) {
+        const rawName = String(action.filename || '');
+        const actionType = String(action.action || 'update').toUpperCase();
+        const resolved = resolveTopicFile(current.topics, rawName);
+        const filename = resolved ?? sanitizeTopicName(rawName);
+        if (!filename || handled.has(filename.toLowerCase())) continue;
+        handled.add(filename.toLowerCase());
+        if (actionType === 'DELETE') {
+          if (!resolved) continue;
+          operations.push({ kind: 'delete', fileName: resolved });
         } else {
-          writeMeter(REFLECTION_METER_KEY, charName, chatId, meter);
+          const existing = current.topics.find((topic) => topic.file_name === resolved)?.content || '';
+          const system = archivistSystem(charName, filename, String(action.summary || ''), actionType);
+          const input = `=== MEMORY INDEX ===\n${charMd.slice(0, 2500)}\n\n=== EXISTING TOPIC ===\n${existing || '(new topic)'}\n\n=== RECENT MESSAGES (delta) ===\n${dialogue}`;
+          let content = extractTopicContent(await ask(system, input, archivistMaxTokens()) || '');
+          if (!content || diaryLanguageIssue(content, dialogue)) {
+            content = extractTopicContent(await ask(system, input + '\n\n' + memoryLanguageRetryNote(dialogue), archivistMaxTokens()) || '');
+          }
+          if (!content || diaryLanguageIssue(content, dialogue)) throw new Error(`Archivist could not write ${filename}; batch retained for retry`);
+          operations.push({ kind: 'save', fileType: `topic:${filename.replace(/\.md$/i, '')}`, content: topicImportanceMarker(action.importance) + content });
         }
-      } catch (err) {
-        console.warn('[SoulMemory] reflection failed:', err);
+        changes.push(`topic:${filename}`);
       }
-    }
 
-    if (runDiary) {
-
-
-
-      const diaryMode = String((modules as any)?.soulMemoryDiaryMode || 'always');
-      const maxTopicImportance = pendingTopicActions.reduce(
-        (m, a) => Math.max(m, Number((a as any)?.importance) || 0),
-        0,
-      );
-      const substantiveBatch =
-        maxTopicImportance >= 7 ||
-        allChanges.some((c) => /core_identity|becoming|healing|trust|promises|debts|mood|want|fear/.test(c));
-      const diarySkips = readMeter(DIARY_SKIP_KEY, charName, chatId);
-      if (diaryMode === 'meaningful' && !force && !substantiveBatch && diarySkips < DIARY_MAX_SKIPS) {
-        writeMeter(DIARY_SKIP_KEY, charName, chatId, diarySkips + 1);
-        console.info(`[SoulMemory] diary skipped: batch not substantive (skip ${diarySkips + 1}/${DIARY_MAX_SKIPS}).`);
-      } else {
-        writeMeter(DIARY_SKIP_KEY, charName, chatId, 0);
-      try {
-        const backlogDialogue = (allDeltas.length > 0 ? allDeltas : lastDelta)
-          .map((m) => {
-            const dateStr = (m.date || '').trim();
-            const datePrefix = dateStr ? `[${dateStr}] ` : '';
-            return `${datePrefix}${m.role === 'user' ? userName : charName}: ${m.content}`.trim();
-          })
-          .filter((l) => l.length > 2)
-          .join('\n')
-          .slice(-6000);
-        const dialogue = backlogDialogue;
-        const cleanEntry = (t: string) =>
-          (t || '').replace(/^```(json|markdown|text)?\s*|```$/gim, '').trim();
-        const base: any[] = [
-          { role: 'system', content: diarySystem(charName, userName) },
-          {
-            role: 'user',
-            content:
-              `=== YOUR CORE MEMORY ===\n${(lastMemoryIndex || '').slice(0, 1500)}\n\n` +
-              `=== RECENT DIALOGUE (Reflect on this) ===\n${dialogue}`,
-          },
-        ];
-        let diaryText = cleanEntry(
-          await sendSummary(base as any, snapshot as any, undefined, { maxTokens: diaryMaxTokens(), stop: [] }),
-        );
-        if (!isValidDiaryEntry(diaryText, charName, userName, dialogue)) {
-          const langBad = diaryLanguageIssue(diaryText, dialogue) !== null;
-          const retryRaw = await sendSummary(
-            [
-              ...base,
-              {
-                role: 'user',
-                content: diaryRetryInstruction(
-                  charName,
-                  userName,
-                  langBad ? 'language-mismatch' : diaryPerspectiveIssue(diaryText, charName, userName),
-                  dialogue,
-                ),
-              },
-            ] as any,
-            snapshot as any,
-            undefined,
-            { maxTokens: diaryMaxTokens(), stop: [] },
-          );
-          const retryText = cleanEntry(retryRaw);
-          diaryText = isValidDiaryEntry(retryText, charName, userName, dialogue) ? retryText : '';
+      let reflectionMeter = readMeter(REFLECTION_METER_KEY, charName, chatId);
+      if (parts.reflection && parts.topics && dialogue.trim()) {
+        reflectionMeter += plans.reduce((sum, action) => sum + (Number(action.importance) || 5), 0)
+          + changes.filter((change) => /^(index|user):/.test(change)).length;
+        if (reflectionMeter >= SOUL_MEMORY_REFLECTION_THRESHOLD) {
+          try {
+            const raw = await ask(reflectionSystem(charName, userName),
+              `=== CHARACTER MEMORY ===\n${charMd.slice(0, 3000)}\n\n=== USER PROFILE ===\n${userMd.slice(0, 2000)}\n\n=== RECENT MESSAGES ===\n${dialogue}`);
+            const lines = (raw || '').split('\n').map((line) => line.trim())
+              .filter((line) => /\[source:\s*[^\]]+\]/i.test(line) && !diaryLanguageIssue(line, dialogue));
+            if (lines.length) {
+              const previous = current.topics.find((topic) => topic.name.toLowerCase() === REFLECTIONS_TOPIC)?.content || '';
+              const content = `${previous.trimEnd()}\n\n## ${date}\n${lines.join('\n')}`.trim().slice(-6000);
+              operations.push({ kind: 'save', fileType: `topic:${REFLECTIONS_TOPIC}`, content: topicImportanceMarker(9) + content });
+              changes.push('reflection');
+            }
+            reflectionMeter = 0;
+          } catch (error) {
+            appLogger.warn('soulmem', `Reflection failed: ${String(error)}`);
+          }
         }
-        memoryStore.charName = charName;
-        memoryStore.chatId = chatId;
-        if (diaryText) {
-          await memoryStore.generateDiary(diaryText, true);
+      }
+
+      let diarySkips = readMeter(DIARY_SKIP_KEY, charName, chatId);
+      if (parts.diary && dialogue.trim()) {
+        const meaningful = plans.some((action) => Number(action.importance) >= 7)
+          || changes.some((change) => /core_identity|becoming|healing|trust|promises|debts|mood|want|fear/.test(change));
+        if (modules.soulMemoryDiaryMode === 'meaningful' && !force && !meaningful && diarySkips < DIARY_MAX_SKIPS) {
+          diarySkips++;
         } else {
-
-          await memoryStore.generateDiary(undefined, true);
+          try {
+            const system = diarySystem(charName, userName);
+            const diaryDialogue = newMessages.filter((message) => message.content.trim()).map((message) =>
+              `${message.role === 'user' ? userName : charName}: ${message.content}`).join('\n').slice(-6000);
+            const input = `=== YOUR CORE MEMORY ===\n${charMd.slice(0, 1500)}\n\n=== RECENT DIALOGUE ===\n${diaryDialogue}`;
+            const clean = (text: string) => text.replace(/^```(?:json|markdown|text)?\s*|```$/gim, '').trim();
+            let entry = clean(await ask(system, input, diaryMaxTokens()) || '');
+            if (!isValidDiaryEntry(entry, charName, userName, diaryDialogue)) {
+              const issue = diaryLanguageIssue(entry, diaryDialogue) ? 'language-mismatch' : diaryPerspectiveIssue(entry, charName, userName);
+              entry = clean(await ask(system, input + '\n\n' + diaryRetryInstruction(charName, userName, issue, diaryDialogue), diaryMaxTokens()) || '');
+            }
+            if (isValidDiaryEntry(entry, charName, userName, diaryDialogue)) {
+              operations.push({ kind: 'diary', content: entry });
+              changes.push('diary');
+            }
+            diarySkips = 0;
+          } catch (error) {
+            appLogger.warn('soulmem', `Diary generation failed: ${String(error)}`);
+          }
         }
-        allChanges.push('diary');
-      } catch (err) {
-        console.warn('[SoulMemory] diary agent failed:', err);
       }
+
+      if (memoryDisabled()) return skippedDisabled;
+      await invoke('apply_soul_memory_batch', {
+        character: charName, chat: chatId, msgCount: until, stamp: payload.batch_stamp,
+        changes: operations.map((change) => change.kind === 'save'
+          ? { kind: change.kind, file_type: change.fileType, content: change.content }
+          : change.kind === 'delete' ? { kind: change.kind, file_name: change.fileName } : change),
+      });
+      writeMeter(REFLECTION_METER_KEY, charName, chatId, reflectionMeter);
+      writeMeter(DIARY_SKIP_KEY, charName, chatId, diarySkips);
+      allChanges.push(...changes);
+      if (memoryStore.hasLoadedMemory(charName, chatId) && !memoryStore.manualEditActive) {
+        await memoryStore.loadMemory(charName, chatId);
       }
+      if (!payload.has_more) break;
+      if (batchNumber + 1 === SOUL_MEMORY_MAX_BATCHES_PER_RUN) {
+        if (!queuedRuns.has(key)) queuedRuns.set(key, { character: charName, chat: chatId, force: true, respectEnabled: !force || opts?.respectEnabled });
+        break;
+      }
+      const next = await updateSoulMemory(charName, chatId, true, maxDeltaChars);
+      if (!next) break;
+      payload = next;
     }
 
-    if (!hadChange && allChanges.length === 0) {
-      noteAgentSuccess(charName, chatId);
-      return finishAuto({ status: 'no_change', detail: 'router: no significant change (batch marked processed)' });
-    }
     noteAgentSuccess(charName, chatId);
-    return finishAuto({ status: 'ok', changes: allChanges });
+    return allChanges.length
+      ? finishAuto({ status: 'ok', changes: allChanges })
+      : finishAuto({ status: 'no_change', detail: 'no significant change (batch marked processed)' });
   } catch (err) {
 
 
@@ -2641,7 +2418,7 @@ export async function updateAfterResponse(
     if (next) {
       queuedRuns.delete(key);
       setTimeout(() => {
-        void updateAfterResponse(next.character, next.chat, { force: next.force });
+        void updateAfterResponse(next.character, next.chat, { force: next.force, respectEnabled: next.respectEnabled });
       }, 400);
     }
   }
@@ -2649,11 +2426,14 @@ export async function updateAfterResponse(
 
 
 export async function generateDiaryWithLlm(charName: string, chatId?: string): Promise<string | null> {
-  const shard: any = charactersStore.activeShard;
+  const activeShard = charactersStore.activeShard;
+  const shard = (activeShard?.character_name || charactersStore.activeCharacter?.name) === charName
+    ? activeShard
+    : isTauri() ? await getCharacterShard(charName) : getMirrorShard(charName);
   const targetChatId = chatId || shard?.current_chat || 'default';
   const session = shard?.chats?.[targetChatId];
 
-  const userName = resolveActiveUserName();
+  const userName = resolveActiveUserName(shard);
 
   let dialogue = '';
   if (session?.chat_content && Object.keys(session.chat_content).length > 0) {
@@ -2669,12 +2449,13 @@ export async function generateDiaryWithLlm(charName: string, chatId?: string): P
         ).trim();
         if (!text) return '';
         const datePrefix = formatMillisDate(m?.timestamp) ? `[${formatMillisDate(m?.timestamp)}] ` : '';
-        const speaker = m?.is_user ? userName : charName;
+        const speaker = m?.is_user ? `INTERLOCUTOR (${userName})` : `CHARACTER (${charName})`;
         return `${datePrefix}${speaker}: ${text}`;
       })
       .filter((l) => l.length > 2)
       .join('\n');
   }
+  if (!dialogue) return null;
 
   const snapshot = buildAgentSnapshot();
   const sysPrompt = diarySystem(charName, userName);
@@ -2712,7 +2493,7 @@ export async function generateDiaryWithLlm(charName: string, chatId?: string): P
     (todayTail
       ? `=== ALREADY RECORDED TODAY (do not repeat — continue or add only what is new) ===\n${todayTail}\n\n`
       : '') +
-    `=== RECENT DIALOGUE (Reflect on this) ===\n${dialogue || 'Quiet moments of reflection and observation.'}`;
+    `=== RECENT DIALOGUE (Reflect on this) ===\n${dialogue}`;
 
   const base: any[] = [
     { role: 'system', content: sysPrompt },

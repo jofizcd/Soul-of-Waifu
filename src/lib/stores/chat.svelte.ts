@@ -89,7 +89,6 @@ import {
   CHAT_SUMMARY_MIN_OUTPUT_TOKENS,
   CHAT_SUMMARY_MIN_CHUNK_TOKENS,
   CHAT_SUMMARY_TURNS,
-  CHAT_TOPIC_PREVIEW_CHARS,
   CHAT_TOPIC_TRUNC_CHARS,
   CHAT_USER_TRUNC_CHARS,
   CHAT_VARIABLE_HISTORY_TOTAL_CHARS,
@@ -893,18 +892,19 @@ class ChatStore {
       const memoryBlocks: string[] = [];
       if (enableMemory) {
         const parts: string[] = [];
-        const memMd = (memoryStore.charName === char.name ? memoryStore.memoryMd : '') || '';
-        const usrMd = (memoryStore.charName === char.name ? memoryStore.userMd : '') || '';
+        const scoped = memoryStore.hasLoadedMemory(char.name, chatId);
+        const memMd = scoped ? memoryStore.memoryMd : '';
+        const usrMd = scoped ? memoryStore.userMd : '';
         const memCapped = memMd.trim().length > CHAT_MEMORY_TRUNC_CHARS ? clipTextSafe(memMd.trim(), CHAT_MEMORY_TRUNC_CHARS) + '\n…[MEMORY TRUNCATED]' : memMd.trim();
         const usrCapped = usrMd.trim().length > CHAT_USER_TRUNC_CHARS ? clipTextSafe(usrMd.trim(), CHAT_USER_TRUNC_CHARS) + '\n…[USER TRUNCATED]' : usrMd.trim();
         if (memCapped) parts.push(`[CHARACTER PSYCHOLOGY & COGNITIVE CACHE]\n${memCapped}`);
         if (usrCapped) parts.push(`[USER PROFILE & RELATIONSHIP HISTORIC METADATA]\n${usrCapped}`);
 
 
-        if (memoryStore.charName === char.name && memoryStore.chatId === chatId && memoryStore.lastSentTopicsText.trim()) {
-          parts.push(`[RELEVANT DEEP MEMORY TOPICS — from the last send; preview cannot re-run retrieval]\n${memoryStore.lastSentTopicsText.trim()}`);
+        if (scoped && memoryStore.lastSentTopicsText.trim()) {
+          parts.push(...memoryStore.lastSentTopicsText.split(/\n\n(?=--- \[(?:DEEP MEMORY|DIARY ENTRY):)/));
         }
-        if (parts.length > 0) memoryBlocks.push(parts.join('\n\n'));
+        memoryBlocks.push(...parts);
       }
 
       const note = directorNoteOverride !== undefined ? directorNoteOverride : (this.directorNote || '');
@@ -2505,6 +2505,7 @@ class ChatStore {
     sendAtt?: ResolvedSendAttachments,
 
     isolatedLore?: boolean,
+    excludeDerivedMemory = false,
   ) {
     const activeProvider = this.resolveChatProvider();
     const shard: any = charactersStore.activeShard;
@@ -2514,14 +2515,15 @@ class ChatStore {
     const userData: any = (settingsStore as any).userData;
     const char: any = this.activeCharacter;
     const modules: any = (settingsStore as any).modules;
-    const enableMemory = Boolean(modules?.enableSoulMemory);
+    const enableMemory = Boolean(modules?.enableSoulMemory) && !excludeDerivedMemory;
     const enginePersonas = this.resolveEnginePersonas(shard, userData);
 
     const memoryBlocks: string[] = [];
     if (enableMemory && char?.name) {
       const parts: string[] = [];
-      const memMd = (memoryStore.charName === char.name ? memoryStore.memoryMd : '') || '';
-      const usrMd = (memoryStore.charName === char.name ? memoryStore.userMd : '') || '';
+      const scoped = memoryStore.hasLoadedMemory(char.name, chatId);
+      const memMd = scoped ? memoryStore.memoryMd : '';
+      const usrMd = scoped ? memoryStore.userMd : '';
       const memCapped = memMd.trim().length > CHAT_MEMORY_TRUNC_CHARS ? clipTextSafe(memMd.trim(), CHAT_MEMORY_TRUNC_CHARS) + '\n…[MEMORY TRUNCATED]' : memMd.trim();
       const usrCapped = usrMd.trim().length > CHAT_USER_TRUNC_CHARS ? clipTextSafe(usrMd.trim(), CHAT_USER_TRUNC_CHARS) + '\n…[USER TRUNCATED]' : usrMd.trim();
       if (memCapped) {
@@ -2534,7 +2536,7 @@ class ChatStore {
         if (extra && extra.trim()) parts.push(extra.trim());
       }
       if (parts.length > 0) {
-        memoryBlocks.push(parts.join('\n\n'));
+        memoryBlocks.push(...parts);
       }
     }
 
@@ -2563,7 +2565,7 @@ class ChatStore {
         : null,
       sowVariables: shard?.sow_variables || [],
       variablesState: session?.variables_state || {},
-      summaryText: session?.summary_text || '',
+      summaryText: excludeDerivedMemory ? '' : session?.summary_text || '',
       history: this.buildPromptHistory(excludeId, excludeUserId),
       pendingUserText: [prompt, ...(sendAtt?.fileBlocks || [])].filter((s) => s && s.trim()).join('\n\n'),
       imageAttachments: sendAtt?.images && sendAtt.images.length > 0 ? sendAtt.images : undefined,
@@ -2792,15 +2794,14 @@ class ChatStore {
     let liveTts = false;
     try {
       const modules: any = (settingsStore as any).modules;
-      const enableMemory = Boolean(modules?.enableSoulMemory);
+      const regenerate = opts.persistAppend === false;
+      const enableMemory = Boolean(modules?.enableSoulMemory) && !regenerate;
       const activeChar = this.activeCharacter;
       const extraMemoryBlocks: string[] = [];
 
       if (enableMemory && activeChar?.name) {
         const cId = charactersStore.activeShard?.current_chat || 'default';
-        if (memoryStore.charName !== activeChar.name || memoryStore.chatId !== cId || !memoryStore.memoryMd) {
-          await memoryStore.loadMemory(activeChar.name, cId);
-        }
+        await memoryStore.loadMemory(activeChar.name, cId);
         const recentContext = this.messages.slice(-CHAT_RAG_RECENT_TURNS).map((m) => (m.text || '').trim()).filter(Boolean).join('\n').slice(-CHAT_RAG_CONTEXT_CHARS);
         const promptPart = (opts.prompt || '').trim();
         const ragQuery = `${recentContext}\n${promptPart}`.trim().slice(-CHAT_RAG_QUERY_CHARS);
@@ -2815,19 +2816,12 @@ class ChatStore {
             const topicBlocks = hits.map((h) => {
               const degradedTag = h.degraded ? ' [lexical-fallback]' : '';
               if (h.id.toLowerCase().startsWith('diary_')) {
-                const preview = h.content.length > CHAT_TOPIC_PREVIEW_CHARS ? '... ' + h.content.slice(-CHAT_TOPIC_PREVIEW_CHARS) : h.content;
-                return `--- [DIARY ENTRY: ${h.title}]${degradedTag} ---\n${preview.trim()}`;
+                return `--- [DIARY ENTRY: ${h.title}]${degradedTag} ---\n${h.content.trim()}`;
               }
               const body = h.content.length > CHAT_TOPIC_TRUNC_CHARS ? h.content.slice(0, CHAT_TOPIC_TRUNC_CHARS) + '\n…[TOPIC TRUNCATED]' : h.content;
               return `--- [DEEP MEMORY: ${h.title}]${degradedTag} ---\n${body.trim()}`;
             });
-            const topicsBlock = `[RELEVANT DEEP MEMORY TOPICS]\n${topicBlocks.join('\n\n')}`;
-            extraMemoryBlocks.push(topicsBlock);
-
-
-            memoryStore.lastSentTopicsText = topicsBlock;
-          } else {
-            memoryStore.lastSentTopicsText = '';
+            extraMemoryBlocks.push(...topicBlocks);
           }
         } catch (err) {
           appLogger.warn('chat', `SoulMemory RAG search error: ${shortErr(err)}`);
@@ -2841,13 +2835,15 @@ class ChatStore {
         extraMemoryBlocks,
         opts.excludeUserId,
         await this.resolveTurnAttachments(opts, activeProvider, activeChar?.name || ''),
+        undefined,
+        regenerate,
       );
       let { assembled, snapshot, sessionId, shard, chatId, session, char } = built;
 
 
 
 
-      if (await this.compactIfNeeded(assembled)) {
+      if (!regenerate && await this.compactIfNeeded(assembled)) {
         const rebuilt = this.assembleTurn(
           opts.prompt,
           directorNote || '',
@@ -2873,6 +2869,11 @@ class ChatStore {
         appLogger.debug('chat', `lore rerank skipped: ${shortErr(err)}`);
       }
       this.lastAssembledPrompt = assembled;
+      if (char?.name && memoryStore.hasLoadedMemory(char.name, chatId)) {
+        memoryStore.lastSentTopicsText = assembled.systemBlocks
+          .filter((block) => /^--- \[(?:DEEP MEMORY|DIARY ENTRY):/.test(block.content))
+          .map((block) => block.content).join('\n\n');
+      }
       try {
         const macros = getLastMacroResolution();
         appLogger.info(
@@ -2883,7 +2884,7 @@ class ChatStore {
         );
       } catch {}
 
-      if (enableMemory && assembled.mergedSystem) {
+      if (char?.name && settingsStore.modules.enableSoulMemory && assembled.mergedSystem) {
         let macroHeader = '';
         try {
           const macros = getLastMacroResolution();
@@ -2901,7 +2902,9 @@ class ChatStore {
           macroHeader = '';
         }
         void memoryStore.saveLastPrompt(
-          `${macroHeader}=== MERGED SYSTEM PROMPT ===\n${assembled.mergedSystem}\n\n=== FINAL USER TEXT ===\n${assembled.finalUserText}`
+          `${macroHeader}=== MERGED SYSTEM PROMPT ===\n${assembled.mergedSystem}\n\n=== FINAL USER TEXT ===\n${assembled.finalUserText}`,
+          char.name,
+          chatId,
         );
       }
 
@@ -3996,7 +3999,9 @@ class ChatStore {
       void ttsStore.invalidateMessageAudio(this.activeCharacter.name, msgId);
     }
 
-    await charactersStore.switchVariantInActiveShard(msgId, dirNum);
+    if (await charactersStore.switchVariantInActiveShard(msgId, dirNum) !== null) {
+      void soulMemoryUpdateAfterResponse();
+    }
     void broadcastWebBridgeEvent('message_variant_changed', {
       character: this.activeCharacter?.name || '',
       id: msgId,
@@ -4366,7 +4371,9 @@ class ChatStore {
       if (emoResolved.clean !== trimmed) msg.text = emoResolved.clean;
     }
     try {
-      await charactersStore.editMessageInActiveShard(msgId, msg.text);
+      if (await charactersStore.editMessageInActiveShard(msgId, msg.text)) {
+        void soulMemoryUpdateAfterResponse();
+      }
     } catch (err) {
       appLogger.warn('chat', `edit message persist failed: ${shortErr(err)}`);
       sow_toast(i18n.t.chat.persistFailText, i18n.t.chat.persistFailTitle, 'warning', 5000);
@@ -4453,16 +4460,11 @@ class ChatStore {
     try {
       const shardAfter: any = charactersStore.activeShard;
       const chatIdAfter: string = shardAfter?.current_chat || 'default';
-      const sessionAfter = shardAfter?.chats?.[chatIdAfter];
       const charAfter: string =
         shardAfter?.character_name || this.activeCharacter?.name || charNameForBroadcast;
-      if (sessionAfter && charAfter) {
-        const { rewindLocalMemoryTracker } = await import('../soul-memory-agent');
-        rewindLocalMemoryTracker(
-          charAfter,
-          chatIdAfter,
-          Object.keys(sessionAfter.chat_content || {}).length,
-        );
+      if (charAfter && settingsStore.modules.enableSoulMemory) {
+        await memoryStore.loadMemory(charAfter, chatIdAfter);
+        void soulMemoryUpdateAfterResponse(charAfter, chatIdAfter);
       }
     } catch (err) {
       appLogger.warn('chat', `memory tracker rewind failed: ${shortErr(err)}`);
@@ -4805,8 +4807,6 @@ class ChatStore {
       const charName: string =
         (shard as any)?.character_name || this.activeCharacter?.name || '';
       if (charName) {
-        const { resetLocalMemoryTracker } = await import('../soul-memory-agent');
-        resetLocalMemoryTracker(charName, chatId);
         if (isTauri()) {
           const { commitMemoryUpdate } = await import('../ipc');
           await commitMemoryUpdate(charName, chatId, 0);
@@ -4833,10 +4833,6 @@ class ChatStore {
         appLogger.warn('chat', `summary reset save failed: ${shortErr(err)}`);
       }
     }
-    try {
-      const { resetLocalMemoryTracker } = await import('../soul-memory-agent');
-      resetLocalMemoryTracker(charName, chatId);
-    } catch {}
     memoryStore.lastSentTopicsText = '';
     if (!isTauri()) {
       memoryStore.memoryMd = '';
@@ -4935,6 +4931,19 @@ class ChatStore {
         if (character && this.activeCharacter.name !== character) return;
         this.stopStreaming();
       });
+      const refreshMemoryAfterWebMutation = async (character: string) => {
+        try {
+          const shardAfter: any = charactersStore.activeShard;
+          const chatIdAfter: string = shardAfter?.current_chat || this.activeChatId || 'default';
+          const charAfter: string = shardAfter?.character_name || this.activeCharacter?.name || character;
+          if (charAfter && settingsStore.modules.enableSoulMemory) {
+            await memoryStore.loadMemory(charAfter, chatIdAfter);
+            void soulMemoryUpdateAfterResponse(charAfter, chatIdAfter);
+          }
+        } catch (e) {
+          appLogger.warn('chat', `memory refresh after web mutation failed: ${shortErr(e)}`);
+        }
+      };
       await listen<{ character: string; id: string }>('web_bridge:message_deleted', async (event) => {
         const { character, id } = event.payload;
         if (character && this.activeCharacter.name !== character) return;
@@ -4944,6 +4953,7 @@ class ChatStore {
         } catch (e) {
           appLogger.warn('chat', `reload after web delete failed: ${shortErr(e)}`);
         }
+        await refreshMemoryAfterWebMutation(character);
       });
       await listen<{ character: string; id: string; text: string }>('web_bridge:message_edited', async (event) => {
         const { character, id, text } = event.payload;
@@ -4959,7 +4969,34 @@ class ChatStore {
         } catch (e) {
           appLogger.warn('chat', `reload after web edit failed: ${shortErr(e)}`);
         }
+        await refreshMemoryAfterWebMutation(character);
       });
+      await listen<{ character: string; id: string; text: string; chat_id?: string; current?: number; total?: number }>(
+        'web_bridge:message_variant_changed',
+        async (event) => {
+          const { character, id, text, current } = event.payload;
+          if (character && this.activeCharacter.name !== character) return;
+          const msg = this.messages.find((m) => m.id === id);
+          if (msg) {
+            msg.text = text;
+            if (typeof current === 'number' && Array.isArray(msg.variants) && current >= 1 && current <= msg.variants.length) {
+              msg.currentVariantIndex = current - 1;
+              const variant = msg.variants[current - 1] as any;
+              if (variant && typeof variant === 'object' && variant.variant_id) {
+                msg.current_variant_id = variant.variant_id;
+              }
+            }
+            delete this.translationView[id];
+            msg.translation = undefined;
+          }
+          try {
+            await charactersStore.reloadActiveShard();
+          } catch (e) {
+            appLogger.warn('chat', `reload after web variant change failed: ${shortErr(e)}`);
+          }
+          await refreshMemoryAfterWebMutation(character);
+        },
+      );
       await listen<{ character: string; persona_id: string }>('web_bridge:persona_switch', async (event) => {
         const { character, persona_id } = event.payload;
         if (!persona_id) return;

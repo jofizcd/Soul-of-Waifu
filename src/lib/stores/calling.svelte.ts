@@ -1437,11 +1437,9 @@ export class CallingStore {
       try {
         const modules: any = (settingsStore as any).modules;
         if (modules?.enableSoulMemory && char?.name) {
-          if (memoryStore.charName !== char.name || !memoryStore.memoryMd) {
-            void memoryStore.loadMemory(char.name, chatId).catch(() => {});
-          }
-          const memMd = (memoryStore.charName === char.name ? memoryStore.memoryMd : '') || '';
-          const usrMd = (memoryStore.charName === char.name ? memoryStore.userMd : '') || '';
+          const scoped = memoryStore.hasLoadedMemory(char.name, chatId);
+          const memMd = scoped ? memoryStore.memoryMd : '';
+          const usrMd = scoped ? memoryStore.userMd : '';
           const memCapped = memMd.trim().length > CHAT_MEMORY_TRUNC_CHARS ? clipTextSafe(memMd.trim(), CHAT_MEMORY_TRUNC_CHARS) + '\n…[MEMORY TRUNCATED]' : memMd.trim();
           const usrCapped = usrMd.trim().length > CHAT_USER_TRUNC_CHARS ? clipTextSafe(usrMd.trim(), CHAT_USER_TRUNC_CHARS) + '\n…[USER TRUNCATED]' : usrMd.trim();
           if (memCapped) callMemoryBlocks.push(`[CHARACTER PSYCHOLOGY & COGNITIVE CACHE]\n${memCapped}`);
@@ -1516,7 +1514,6 @@ export class CallingStore {
     try {
       const modules: any = (settingsStore as any).modules;
       if (!modules?.enableSoulMemory || !char?.name) return;
-      if (memoryStore.charName === char.name && memoryStore.memoryMd) return;
       const cid = (chatStore.activeCharacter?.name === char.name && chatStore.activeChatId)
         ? chatStore.activeChatId
         : (charactersStore.activeShard?.current_chat || 'default');

@@ -1,6 +1,6 @@
 use tauri::AppHandle;
 use crate::models::{
-    MemoryBatchProgress, MemorySaveResult, MemorySearchResult, PrepareMemoryUpdateResponse, SoulMemoryResponse,
+    MemoryBatchProgress, MemorySaveResult, MemorySearchResult, PrepareMemoryUpdateResponse, SoulMemoryBatchChange, SoulMemoryResponse,
 };
 use crate::services::MemoryService;
 use crate::services::AppLogger;
@@ -84,9 +84,10 @@ pub async fn update_soul_memory(
     character: String,
     chat: String,
     force: bool,
+    max_delta_chars: Option<usize>,
 ) -> Result<PrepareMemoryUpdateResponse, String> {
     let chat_opt = if chat.trim().is_empty() { None } else { Some(chat.trim()) };
-    let res = MemoryService::prepare_memory_update(&character, chat_opt, force);
+    let res = MemoryService::prepare_memory_update(&character, chat_opt, force, max_delta_chars);
     AppLogger::op_err("memory", &res.as_ref().map(|_| ()));
     res
 }
@@ -102,6 +103,17 @@ pub async fn commit_memory_update(
         format!("Memory batch committed ({} messages).", msg_count)
     });
     res
+}
+#[tauri::command]
+pub async fn apply_soul_memory_batch(
+    character: String,
+    chat: String,
+    msg_count: usize,
+    stamp: String,
+    changes: Vec<SoulMemoryBatchChange>,
+) -> Result<(), String> {
+    let chat_id = (!chat.trim().is_empty()).then_some(chat.trim());
+    MemoryService::apply_memory_batch(&character, chat_id, msg_count, &stamp, changes)
 }
 #[tauri::command]
 pub async fn open_memory_folder(

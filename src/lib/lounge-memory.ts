@@ -26,13 +26,14 @@ export async function readWhitelistedMemory(characterName: string): Promise<stri
 export function filterMemoryForLounge(memoryMd: string): string {
   const src = memoryMd || '';
   const keep: string[] = [];
-  const sections = src.split(/^##\s+/m);
-  for (const s of sections) {
-    const head = s.slice(0, 120).toUpperCase();
-    if (/STATE|DRIVE|BECOMING|CORE|FACTS/.test(head)) keep.push(s.trim());
+  const sections = src.split(/^##\s+/m).slice(1);
+  for (const section of sections) {
+    const header = section.split('\n', 1)[0].trim();
+    if (/^(?:STATE\b|INTERNAL STATE\b|COGNITIVE DRIVE\b|DRIVE\b|BECOMING\b|CORE\b|FACTS\b)/i.test(header)) {
+      keep.push(`## ${section.trim()}`);
+    }
   }
-  if (!keep.length) return src.slice(0, 6000);
-  return keep.join('\n\n## ').slice(0, 6000);
+  return keep.join('\n\n').slice(0, 6000);
 }
 
 export function collectOwnTranscript(

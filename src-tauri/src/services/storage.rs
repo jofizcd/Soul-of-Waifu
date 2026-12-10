@@ -1231,6 +1231,7 @@ impl StorageService {
             .chat_content
             .get_mut(message_id)
             .ok_or_else(|| format!("Message '{}' not found", message_id))?;
+        let changed_sequence = target.sequence_number;
         if target.variants.is_empty() {
             target
                 .extra
@@ -1243,9 +1244,16 @@ impl StorageService {
                 .unwrap_or(0);
             target.variants[cur].text = new_text.to_string();
         }
+        Self::invalidate_summary_for_message(session, changed_sequence);
         Self::rebuild_history(session);
         Self::save_character_shard_inner(char_name, shard)?;
         Ok(true)
+    }
+    fn invalidate_summary_for_message(session: &mut ShardChatSession, sequence: u64) {
+        if session.last_summarized_sequence > 0 && sequence <= session.last_summarized_sequence {
+            session.summary_text.clear();
+            session.last_summarized_sequence = 0;
+        }
     }
     fn rewind_summary_coverage(session: &mut ShardChatSession) {
         let max_seq = session
@@ -1280,6 +1288,7 @@ impl StorageService {
             .ok_or_else(|| format!("Chat '{}' not found", active_chat_id))?;
         let mut rolled_back = false;
         if let Some(removed) = session.chat_content.remove(message_id) {
+            Self::invalidate_summary_for_message(session, removed.sequence_number);
             let is_tail = !session
                 .chat_content
                 .values()
@@ -1340,7 +1349,9 @@ impl StorageService {
             }
         }
         for id in message_ids {
-            session.chat_content.remove(id);
+            if let Some(removed) = session.chat_content.remove(id) {
+                Self::invalidate_summary_for_message(session, removed.sequence_number);
+            }
         }
         Self::rebuild_history(session);
         Self::rewind_summary_coverage(session);

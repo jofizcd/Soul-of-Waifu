@@ -1724,9 +1724,10 @@ export async function updateSoulMemory(
   character: string,
   chat: string,
   force: boolean = false,
+  maxDeltaChars?: number,
 ): Promise<any> {
   if (!isTauri()) return null;
-  return await invoke('update_soul_memory', { character, chat, force });
+  return await invoke('update_soul_memory', { character, chat, force, maxDeltaChars });
 }
 
 export async function commitMemoryUpdate(
