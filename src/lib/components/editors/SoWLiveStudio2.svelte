@@ -2,7 +2,7 @@
   import { onMount, onDestroy, tick } from 'svelte';
   import { dialogStore } from '../../stores/dialog.svelte';
   import { sow_toast } from '../../stores/toast.svelte';
-  import { Plus, Upload, Download, RefreshCw, Save, FolderOpen, Play, Square, ScanFace, Trash2, Eye, EyeOff, Smile, Layers, Sparkles, Copy, HelpCircle, Undo2, Redo2, History, RotateCcw, ChevronUp, ChevronDown, Lock, Unlock, Target, Ellipsis, PanelRightClose, PanelRightOpen, SlidersHorizontal, Scissors } from 'lucide-svelte';
+  import { Plus, Upload, Download, RefreshCw, Save, FolderOpen, Play, Square, ScanFace, VenetianMask, Trash2, Eye, EyeOff, Smile, Layers, Sparkles, Copy, HelpCircle, Undo2, Redo2, History, RotateCcw, ChevronUp, ChevronDown, Lock, Unlock, Target, Ellipsis, PanelRightClose, PanelRightOpen, SlidersHorizontal, Scissors } from 'lucide-svelte';
   import { tooltip } from '../../utils/tooltip';
   import { i18n } from '../../i18n/translations.svelte';
   import { isTauri, getAppRootDir, saveBinaryFile, readFileBase64 } from '../../ipc';
@@ -4726,7 +4726,7 @@
             <Layers class="w-4 h-4 shrink-0" /><span class="sowlive-rail-label">{t.sowliveStudioLayers}</span><span class="sr-only">{t.sowliveStudioLayers}</span>
           </button>
           <button class:active={tab === 'sprites'} onclick={() => (tab = 'sprites')} use:tooltip={{ text: t.sowliveSpritesTab, position: 'right' }} aria-label={t.sowliveSpritesTab}>
-            <Sparkles class="w-4 h-4 shrink-0" /><span class="sowlive-rail-label">{t.sowliveSpritesTab}</span><span class="sr-only">{t.sowliveSpritesTab}</span>
+            <VenetianMask class="w-4 h-4 shrink-0" /><span class="sowlive-rail-label">{t.sowliveSpritesTab}</span><span class="sr-only">{t.sowliveSpritesTab}</span>
           </button>
           <button class:active={tab === 'rig'} onclick={() => (tab = 'rig')} use:tooltip={{ text: t.sowliveRigTab, position: 'right' }} aria-label={t.sowliveRigTab}>
             <ScanFace class="w-4 h-4 shrink-0" /><span class="sowlive-rail-label">{t.sowliveRigTab}</span><span class="sr-only">{t.sowliveRigTab}</span>

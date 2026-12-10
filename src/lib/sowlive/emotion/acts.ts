@@ -78,7 +78,7 @@ export const EMOTION_ACCENTS: Record<AccentId, AccentSpec> = {
     bones: { spine: 0.65, neck: 0.7, head: 1.1 },
     params: { SowBodyAngleY: -0.5, SowAngleY: 0.6 },
     arms: { L: { elbow: 0.035 }, R: { elbow: 0.035 } },
-  }, { tremble: 0.38 }),
+  }, { tremble: 0.22 }),
   deep_nod: accent('deep_nod', 0.98, {
     bones: { neck: 2.4, head: 1.2 },
     params: { SowAngleY: -2.7 },
@@ -105,10 +105,10 @@ export const EMOTION_ACCENTS: Record<AccentId, AccentSpec> = {
     bones: { forearm_L: 1.4, forearm_R: 1.4 },
     params: { SowBodyAngleY: 0.5 },
     arms: { L: { elbow: 0.08, wrist: 0.25 }, R: { elbow: 0.08, wrist: 0.25 } },
-  }, { tremble: 0.9 }),
+  }, { tremble: 0.5 }),
   tremble: accent('tremble', 0.9, {
     params: { SowBodyAngleY: 0.25 },
-  }, { tremble: 1.25 }),
+  }, { tremble: 0.6 }),
   recoil: accent('recoil', 0.72, {
     bones: { spine: -1.3, neck: -0.9, head: -0.4 },
     params: { SowBodyAngleY: -2.2, SowAngleY: 2.1, SowShoulderY: -0.7 },
@@ -138,7 +138,7 @@ export const EMOTION_ACCENTS: Record<AccentId, AccentSpec> = {
   }),
   head_shake: accent('head_shake', 0.85, {
     params: { SowAngleX: -0.55 },
-  }, { shake: 4.2 }),
+  }, { shake: 2.4 }),
   wave: accent('wave', 1.35, {
     bones: { head: 1.0 },
     params: { SowAngleY: 0.5, SowAngleZ: 0.7 },

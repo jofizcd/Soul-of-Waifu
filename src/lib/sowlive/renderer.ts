@@ -298,6 +298,8 @@ export class SoWLiveRenderer {
   private smoothVowel = 0;
   private gazeX = 0;
   private gazeY = 0;
+  private gazeVX = 0;
+  private gazeVY = 0;
   private gazeTX = 0;
   private gazeTY = 0;
   private saccadeTimer = 1.8 + this.rand() * 2.0;
@@ -308,6 +310,8 @@ export class SoWLiveRenderer {
   private microSaccadeTimer = 0.8 + this.rand() * 1.5;
   private microSaccadeTargetX = 0;
   private microSaccadeTargetY = 0;
+  private microSaccadeVX = 0;
+  private microSaccadeVY = 0;
   private livingGazeX = 0;
   private livingGazeY = 0;
   private irisPupilScale = 1;
@@ -549,6 +553,10 @@ export class SoWLiveRenderer {
       this.scrubState = null;
       this.gazeX = 0;
       this.gazeY = 0;
+      this.gazeVX = 0;
+      this.gazeVY = 0;
+      this.microSaccadeVX = 0;
+      this.microSaccadeVY = 0;
       this.eyeTrackerL = createEyeTransitionTracker();
       this.eyeTrackerR = createEyeTransitionTracker();
       this.eyeDrawL = [{ state: 'open', alpha: 1 }];
@@ -1726,6 +1734,19 @@ export class SoWLiveRenderer {
     this.raf = requestAnimationFrame(frame);
   }
 
+  private springAxis(value: number, velocity: number, target: number, dt: number, omega: number, zeta: number): [number, number] {
+    const steps = Math.max(1, Math.min(16, Math.ceil(dt / (1 / 120))));
+    const h = dt / steps;
+    let x = value;
+    let v = velocity;
+    for (let i = 0; i < steps; i++) {
+      const a = omega * omega * (target - x) - 2 * zeta * omega * v;
+      v += a * h;
+      x += v * h;
+    }
+    return [x, v];
+  }
+
   private update(dt: number): void {
     
     
@@ -1758,8 +1779,8 @@ export class SoWLiveRenderer {
       this.gazeTX = this.saccadeTX;
       this.gazeTY = this.saccadeTY;
     }
-    this.gazeX += (this.gazeTX - this.gazeX) * Math.min(1, dt * 14);
-    this.gazeY += (this.gazeTY - this.gazeY) * Math.min(1, dt * 14);
+    [this.gazeX, this.gazeVX] = this.springAxis(this.gazeX, this.gazeVX, this.gazeTX, dt, 20, 1.05);
+    [this.gazeY, this.gazeVY] = this.springAxis(this.gazeY, this.gazeVY, this.gazeTY, dt, 20, 1.05);
 
     this.microSaccadeTimer -= dt;
     if (this.microSaccadeTimer <= 0) {
@@ -1775,8 +1796,8 @@ export class SoWLiveRenderer {
         this.microSaccadeTimer = 0.6 + this.rand() * 1.1;
       }
     }
-    this.microSaccadeX += (this.microSaccadeTargetX - this.microSaccadeX) * Math.min(1, dt * 26);
-    this.microSaccadeY += (this.microSaccadeTargetY - this.microSaccadeY) * Math.min(1, dt * 26);
+    [this.microSaccadeX, this.microSaccadeVX] = this.springAxis(this.microSaccadeX, this.microSaccadeVX, this.microSaccadeTargetX, dt, 34, 1.0);
+    [this.microSaccadeY, this.microSaccadeVY] = this.springAxis(this.microSaccadeY, this.microSaccadeVY, this.microSaccadeTargetY, dt, 34, 1.0);
 
     const microTremorX = Math.sin(this.breathT * 19.0) * 0.0035 + Math.cos(this.breathT * 7.5) * 0.002;
     const microTremorY = Math.cos(this.breathT * 15.0) * 0.0025;

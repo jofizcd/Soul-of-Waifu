@@ -34,6 +34,7 @@
   } from '../../stage';
   import SowSelect from '../ui/SowSelect.svelte';
   import { resolveStagePersonaKey } from '../../stage/prompt/sections';
+  import { normalizeWorldFacts } from '../../stage/schema/world-facts';
   import SowSpinBox from '../ui/SowSpinBox.svelte';
   import SowModal from '../common/SowModal.svelte';
   import StagePresetModal from './StagePresetModal.svelte';
@@ -233,7 +234,7 @@
     if (Array.isArray(data.startClocks)) startClocks = data.startClocks;
     if (Array.isArray(data.startQuests)) startQuests = data.startQuests;
     if (Array.isArray(data.startInventory)) startInventory = data.startInventory;
-    if (Array.isArray(data.startFacts)) startFacts = data.startFacts;
+    if (Array.isArray(data.startFacts)) startFacts = factsToEditorStrings(data.startFacts);
     if (Array.isArray(data.beats)) beats = data.beats;
     if (Array.isArray(data.selectedLorebooks)) selectedLorebooks = data.selectedLorebooks.filter((x: unknown) => typeof x === 'string');
     conversationMethod = str(data.conversationMethod, conversationMethod);
@@ -278,14 +279,6 @@
   onDestroy(() => {
     if (isDirty && !suppressDraftSave) saveDraftToStorage();
   });
-
-  function armDirtyTracking() {
-
-
-    queueMicrotask(() => {
-      baselineFingerprint = draftFingerprint();
-    });
-  }
 
   function handleBeforeUnload(e: BeforeUnloadEvent) {
     if (!isDirty) return;
@@ -481,78 +474,76 @@
 
 
 
-  $effect(() => {
-    // eslint-disable-next-line @typescript-eslint/no-unused-expressions
-    stageStore.editorOpenToken;
-    if (scene) {
-      title = scene.title || '';
-      description = scene.description || '';
-      startingBg = scene.starting_bg || 'assets/backgrounds/tavern_hall.png';
-      startingAmbient = (scene as any).starting_ambient || '';
-      disableAmbient = !!(scene as any).disable_ambient;
-      lockBg = !!(scene as any).lock_bg;
-      soloMode = !!(scene as any).solo_mode;
-      diceRollsEnabled = scene.dice_rolls_enabled ?? true;
-      const rawGenre = scene.genre || 'fantasy';
-      genre = rawGenre as StageGenre;
-      customGenreInput = isStandardGenre(rawGenre) ? '' : rawGenre;
-      ruleset = scene.ruleset || (scene.dice_rolls_enabled === false ? 'narrative' : 'd20');
-      enabledModules = scene.enabled_modules ? { ...scene.enabled_modules } : {
-        clocks: true,
-        quests: true,
-        inventory: true,
-        dice: scene.dice_rolls_enabled ?? true,
-        custom_trackers: true,
-      };
-      resourceDefinitions = normalizeResourceDefinitions(scene.resource_definitions) ?? [];
+  function initializeEditor(scene: SoulStageScene) {
+    title = scene.title || '';
+    description = scene.description || '';
+    startingBg = scene.starting_bg || 'assets/backgrounds/tavern_hall.png';
+    startingAmbient = (scene as any).starting_ambient || '';
+    disableAmbient = !!(scene as any).disable_ambient;
+    lockBg = !!(scene as any).lock_bg;
+    soloMode = !!(scene as any).solo_mode;
+    diceRollsEnabled = scene.dice_rolls_enabled ?? true;
+    const rawGenre = scene.genre || 'fantasy';
+    genre = rawGenre as StageGenre;
+    customGenreInput = isStandardGenre(rawGenre) ? '' : rawGenre;
+    ruleset = scene.ruleset || (scene.dice_rolls_enabled === false ? 'narrative' : 'd20');
+    enabledModules = scene.enabled_modules ? { ...scene.enabled_modules } : {
+      clocks: true,
+      quests: true,
+      inventory: true,
+      dice: scene.dice_rolls_enabled ?? true,
+      custom_trackers: true,
+    };
+    resourceDefinitions = normalizeResourceDefinitions(scene.resource_definitions) ?? [];
 
-      startingLocation = (scene as any).starting_location || 'The Citadel Gate';
-      timeOfDay = (scene as any).time_of_day || 'Day';
-      gmTone = (scene as any).gm_tone || 'Epic Fantasy';
-      narratorStyle = (scene as any).narrator_style || 'Standard evocative present-tense prose';
-      worldContext = (scene as any).world_context || scene.gm_directive || '';
-      openingNarration = (scene as any).opening_narration || '';
-      firstMessage = (scene as any).first_message || '';
-      originalOpening = openingNarration.trim();
-      originalFirstMessage = firstMessage.trim();
-      locationMap = JSON.parse(JSON.stringify(scene.location_map || []));
+    startingLocation = (scene as any).starting_location || 'The Citadel Gate';
+    timeOfDay = (scene as any).time_of_day || 'Day';
+    gmTone = (scene as any).gm_tone || 'Epic Fantasy';
+    narratorStyle = (scene as any).narrator_style || 'Standard evocative present-tense prose';
+    worldContext = (scene as any).world_context || scene.gm_directive || '';
+    openingNarration = (scene as any).opening_narration || '';
+    firstMessage = (scene as any).first_message || '';
+    originalOpening = openingNarration.trim();
+    originalFirstMessage = firstMessage.trim();
+    locationMap = JSON.parse(JSON.stringify(scene.location_map || []));
 
-      const partyMembers = stageStore.partyOf(scene);
-      partyCharacters = partyMembers.map((m) => m.characterId);
-      const bMap: Record<string, string> = {};
-      for (const m of partyMembers) {
-        if (m.brief) bMap[m.characterId] = m.brief;
-      }
-      partyBriefs = bMap;
-
-      const st = scene.start_state;
-      startExtras = extractStartExtras(st);
-      startHp = st?.hp ?? 20;
-      startMaxHp = st?.maxHp ?? 20;
-      startGold = st?.gold ?? 50;
-      startClocks = JSON.parse(JSON.stringify(st?.clocks && st.clocks.length > 0 ? st.clocks : scene.clocks || []));
-      startQuests = JSON.parse(JSON.stringify(st?.quests && st.quests.length > 0 ? st.quests : scene.quests || []));
-      startInventory = JSON.parse(JSON.stringify(st?.inventory || []));
-      startFacts = JSON.parse(JSON.stringify(st?.facts || []));
-
-      beats = JSON.parse(JSON.stringify(scene.beats || []));
-      const storedLore = (scene as any).lorebooks;
-      selectedLorebooks = Array.isArray(storedLore) ? [...storedLore] : storedLore ? [storedLore] : [];
-
-      conversationMethod = (scene as any).conversation_method || 'Local LLM';
-      persona = (scene as any).persona || defaultPersonaKey;
-      maxActorDepth = (scene as any).max_actor_depth ?? 3;
-      npcCap = Math.max(1, Math.min(8, Number((scene as any).npc_cap ?? 3) || 3));
-      difficulty = (scene as any).difficulty || 'normal';
-      const sceneBaseline = untrack(() => draftFingerprint());
-      const restored = untrack(() => restoreDraftFromStorage());
-      armDirtyTracking();
-      if (restored) {
-        queueMicrotask(() => {
-          baselineFingerprint = sceneBaseline;
-        });
-      }
+    const partyMembers = stageStore.partyOf(scene);
+    partyCharacters = partyMembers.map((m) => m.characterId);
+    const bMap: Record<string, string> = {};
+    for (const m of partyMembers) {
+      if (m.brief) bMap[m.characterId] = m.brief;
     }
+    partyBriefs = bMap;
+
+    const st = scene.start_state;
+    startExtras = extractStartExtras(st);
+    startHp = st?.hp ?? 20;
+    startMaxHp = st?.maxHp ?? 20;
+    startGold = st?.gold ?? 50;
+    startClocks = JSON.parse(JSON.stringify(st?.clocks && st.clocks.length > 0 ? st.clocks : scene.clocks || []));
+    startQuests = JSON.parse(JSON.stringify(st?.quests && st.quests.length > 0 ? st.quests : scene.quests || []));
+    startInventory = JSON.parse(JSON.stringify(st?.inventory || []));
+    startFacts = factsToEditorStrings(st?.facts);
+
+    beats = JSON.parse(JSON.stringify(scene.beats || []));
+    const storedLore = (scene as any).lorebooks;
+    selectedLorebooks = Array.isArray(storedLore) ? [...storedLore] : storedLore ? [storedLore] : [];
+
+    conversationMethod = (scene as any).conversation_method || 'Local LLM';
+    persona = (scene as any).persona || defaultPersonaKey;
+    maxActorDepth = (scene as any).max_actor_depth ?? 3;
+    npcCap = Math.max(1, Math.min(8, Number((scene as any).npc_cap ?? 3) || 3));
+    difficulty = (scene as any).difficulty || 'normal';
+    const sceneBaseline = draftFingerprint();
+    restoreDraftFromStorage();
+    baselineFingerprint = sceneBaseline;
+  }
+
+  $effect(() => {
+    const openToken = stageStore.editorOpenToken;
+    if (openToken) untrack(() => {
+      if (scene) initializeEditor(scene);
+    });
   });
 
   function toggleCharacter(id: string) {
@@ -626,6 +617,10 @@
 
   function removeInventoryItem(index: number) {
     startInventory = startInventory.filter((_, i) => i !== index);
+  }
+
+  function factsToEditorStrings(raw: unknown): string[] {
+    return normalizeWorldFacts(Array.isArray(raw) ? raw : []).map((f) => `${f.key}: ${f.value}`);
   }
 
   function addFact() {
@@ -731,7 +726,7 @@
     startClocks = JSON.parse(JSON.stringify(st?.clocks && st.clocks.length > 0 ? st.clocks : presetScene.clocks || []));
     startQuests = JSON.parse(JSON.stringify(st?.quests && st.quests.length > 0 ? st.quests : presetScene.quests || []));
     startInventory = JSON.parse(JSON.stringify(st?.inventory || []));
-    startFacts = JSON.parse(JSON.stringify(st?.facts || []));
+    startFacts = factsToEditorStrings(st?.facts);
     const presetTrackers = presetScene.resource_definitions?.length
       ? presetScene.resource_definitions
       : st?.customResources;
@@ -818,7 +813,7 @@
         clocks: startClocks,
         quests: startQuests,
         inventory: startInventory,
-        facts: startFacts,
+        facts: normalizeWorldFacts(startFacts),
         customResources: resourceDefinitions.map((d) => ({
           id: d.id,
           name: d.name,
@@ -868,7 +863,7 @@
     sow_toast(i18n.t.stage.edSavedToast, 'Soul Stage', 'success', 2200);
     setTimeout(() => {
       savedSuccess = false;
-      armDirtyTracking();
+      baselineFingerprint = draftFingerprint();
       stageStore.closeEditor();
     }, 800);
   }
@@ -966,7 +961,7 @@
         clocks: startClocks,
         quests: startQuests,
         inventory: startInventory,
-        facts: startFacts,
+        facts: normalizeWorldFacts(startFacts),
       },
     };
     const mockSession = stageStore.session || {
@@ -980,7 +975,7 @@
       playerMaxHp: startMaxHp,
       playerGold: startGold,
       playerInventory: startInventory,
-      worldFacts: startFacts,
+      worldFacts: normalizeWorldFacts(startFacts),
       summary: '',
       actors: {},
       npcs: [],
