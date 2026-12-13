@@ -1,3 +1,4 @@
+mod components;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -71,7 +72,7 @@ impl Drop for SlotGuard {
 pub struct TtsDownloadService;
 impl TtsDownloadService {
     pub fn list_packs() -> Vec<TtsPackStatus> {
-        tts_engine::TTS_PACKS
+        components::list().into_iter().chain(tts_engine::TTS_PACKS
             .iter()
             .map(|p| {
                 let (have, total, bytes) = tts_engine::pack_status(p.id).unwrap_or((0, 0, 0));
@@ -87,7 +88,7 @@ impl TtsDownloadService {
                     total_files: total,
                     size_bytes: bytes,
                 }
-            })
+            }))
             .collect()
     }
     pub fn espeak_status() -> EspeakStatus {
@@ -97,6 +98,7 @@ impl TtsDownloadService {
         }
     }
     pub fn delete_pack(pack_id: &str) -> Result<(), String> {
+        if components::known(pack_id){return components::delete(pack_id)}
         let def = tts_engine::find_pack(pack_id)
             .ok_or_else(|| format!("TTS_PACK_UNKNOWN: \"{}\".", pack_id))?;
         let _ = def;
@@ -252,6 +254,7 @@ impl TtsDownloadService {
             if !allowed.iter().any(|a| *a == base) {
                 continue;
             }
+            if !entry.header().entry_type().is_file() || entry.size()>1024*1024*1024 {return Err("TTS_INVALID_ENTRY".into());}
             let dest = dir.join(&base);
             entry.unpack(&dest).map_err(|e| format!("TTS_EXTRACT ({}): {}", base, e))?;
             count += 1;
@@ -264,6 +267,16 @@ impl TtsDownloadService {
         Ok(count)
     }
     pub async fn download_pack(pack_id: &str, app: Option<AppHandle>) -> Result<String, String> {
+        let cancel = Arc::new(AtomicBool::new(false));
+        {
+            let mut slot = active_slot().lock().map_err(|e| e.to_string())?;
+            if let Some(active) = slot.as_ref() {
+                return Err(format!("TTS_ALREADY_DOWNLOADING: \"{}\" is in progress.", active.pack_id));
+            }
+            *slot = Some(ActiveTtsDownload { pack_id: pack_id.to_string(), cancel: cancel.clone() });
+        }
+        let _guard = SlotGuard;
+        if components::known(pack_id){return components::install(pack_id,app,cancel).await}
         let def: &TtsPackDef = tts_engine::find_pack(pack_id)
             .ok_or_else(|| format!("TTS_PACK_UNKNOWN: \"{}\".", pack_id))?;
         let stale = pack_id == "kokoro-en" && tts_engine::kokoro_pack_stale();
@@ -275,15 +288,7 @@ impl TtsDownloadService {
             let _ = std::fs::remove_dir_all(&dir);
             tts_engine::drop_engine(pack_id);
         }
-        let cancel = Arc::new(AtomicBool::new(false));
-        {
-            let mut slot = active_slot().lock().map_err(|e| e.to_string())?;
-            if let Some(active) = slot.as_ref() {
-                return Err(format!("TTS_ALREADY_DOWNLOADING: \"{}\" is in progress.", active.pack_id));
-            }
-            *slot = Some(ActiveTtsDownload { pack_id: pack_id.to_string(), cancel: cancel.clone() });
-        }
-        let _guard = SlotGuard;
+
         let dir = tts_engine::pack_dir(pack_id);
         std::fs::create_dir_all(&dir).map_err(|e| format!("TTS_MKDIR: {}", e))?;
         let allowed: Vec<&str> = def.files.iter().map(|f| f.name).collect();
@@ -301,6 +306,20 @@ impl TtsDownloadService {
                 let app_clone = app.clone();
                 let pack_id_string = pack_id.to_string();
                 let extracted = tokio::task::spawn_blocking(move || {
+                    if let Some(expected)=match pack_id_string.as_str(){
+                        "pocket-en"=>Some("f4da7c7bd465f7b91e89191487fe90504396a51d6f0bcf94d0787633e2657293"),
+                        "piper-ru-irina"=>Some("1fc0f54e5e084fe287c07909f2f6e0ba6d857864cf800e3ab80286a4e8233008"),
+                        _=>None,
+                    } {
+                        use sha2::{Sha256,Digest};
+                        let mut file=std::fs::File::open(&part_clone).map_err(|e|e.to_string())?;
+                        let mut hash=Sha256::new();
+                        std::io::copy(&mut file,&mut hash).map_err(|e|e.to_string())?;
+                        if format!("{:x}",hash.finalize())!=expected {
+                            let _=std::fs::remove_file(&part_clone);
+                            return Err("TTS_CHECKSUM_MISMATCH".into());
+                        }
+                    }
                     Self::extract_allowlist(&part_clone, &dir_clone, &allowed_clone, &app_clone, &pack_id_string)
                 })
                 .await
@@ -312,8 +331,9 @@ impl TtsDownloadService {
             }
             tts_engine::TtsPackSource::HfFiles { repo } => {
                 for name in &allowed {
-                    let url = crate::services::model_downloader::ModelDownloaderService::hf_download_url(repo, name);
+                    let url = crate::services::model_downloader::ModelDownloaderService::hf_download_url(repo,name);
                     let dest = dir.join(name);
+                    if let Some(parent)=dest.parent(){std::fs::create_dir_all(parent).map_err(|e|e.to_string())?;}
                     let part = dir.join(format!("{}.part", name));
                     if dest.is_file() && std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0) > 0 {
                         continue;

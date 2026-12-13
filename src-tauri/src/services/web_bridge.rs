@@ -1033,6 +1033,9 @@ impl WebBridgeService {
             "/static/style.css" | "/style.css" => {
                 return make_response("text/css; charset=utf-8", STYLE_CSS.as_bytes());
             }
+            "/static/markdown.js" | "/markdown.js" => {
+                return make_response("application/javascript; charset=utf-8", include_bytes!("../../web_client/markdown.js"));
+            }
             "/static/script.js" | "/script.js" => {
                 return make_response("application/javascript; charset=utf-8", SCRIPT_JS.as_bytes());
             }

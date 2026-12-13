@@ -608,7 +608,10 @@ class BackupStoreManager {
       }
       this.restoreProgress = 40;
       this.restoreStatus = b.restoreApplying;
+      const {settingsStore} = await import('./settings.svelte');
+      await settingsStore.flushNow();
       const result = await restoreBackup(this.selectedPackPath);
+      await settingsStore.initFromDisk();
       markStudioRestorePending();
       try {
         const restored = await importRestoredStudioProjects();

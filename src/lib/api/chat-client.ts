@@ -172,7 +172,7 @@ export interface ResolvedProvider {
   extraBody?: Record<string, unknown>;
   kind: 'openai-sse' | 'anthropic-sse';
 }
-export interface ProviderSettingsSnapshot {
+export interface ProviderSettingsSnapshot extends LocalAdvancedSampling {
   activeProvider: string;
   apiKeys: Record<string, string>;
   baseUrls: Record<string, string>;
@@ -181,15 +181,7 @@ export interface ProviderSettingsSnapshot {
   temperature: number; topP: number; maxTokens: number;
   frequencyPenalty: number; presencePenalty: number;
   stopStrings: string;
-  reasoningEffort?: 'none' | 'low' | 'medium' | 'high' | 'xhigh';
-  enableAdvancedSampling?: boolean;
-  minP?: number;
-  dynamicTempMin?: number; dynamicTempMax?: number;
-  xtcProbability?: number; xtcThreshold?: number;
-  dryMultiplier?: number; dryBase?: number; dryAllowedLength?: number;
-  enableReasoningMode?: boolean;
   sessionIdHack?: string;
-  contextSize?: number;
 }
 export const REASONING_EFFORT_TO_BUDGET: Record<string, number> = {
   low: 1000,
@@ -199,6 +191,21 @@ export const REASONING_EFFORT_TO_BUDGET: Record<string, number> = {
 };
 export interface LocalAdvancedSampling {
   enableAdvancedSampling?: boolean;
+  adaptivePEnabled?: boolean;
+  adaptiveTarget?: number;
+  adaptiveDecay?: number;
+  topNSigmaEnabled?: boolean;
+  topNSigma?: number;
+  minPEnabled?: boolean;
+  dynamicTempEnabled?: boolean;
+  xtcEnabled?: boolean;
+  topKEnabled?: boolean;
+  topK?: number;
+  repeatEnabled?: boolean;
+  repeatPenalty?: number;
+  repeatLastN?: number;
+  dryPenaltyLastN?: number;
+  dryEnabled?: boolean;
   minP?: number;
   dynamicTempMin?: number; dynamicTempMax?: number;
   xtcProbability?: number; xtcThreshold?: number;
@@ -213,6 +220,11 @@ export function resolveDryPenaltyLastN(contextSize: unknown): number | undefined
   if (!Number.isFinite(n) || n <= 0) return undefined;
   return Math.min(n, DRY_PENALTY_LAST_N_MAX);
 }
+function boundedSamplingValue(value: number | undefined, min: number, max: number, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.max(min, Math.min(max, value))
+    : fallback;
+}
 export function buildLocalExtraBody(
   s: LocalAdvancedSampling,
   maxTokens: number,
@@ -221,22 +233,43 @@ export function buildLocalExtraBody(
     sse_ping_interval: 10,
   };
   if (s.enableAdvancedSampling) {
-    if (s.minP !== undefined) extra.min_p = s.minP;
-    if (s.xtcProbability !== undefined) extra.xtc_probability = s.xtcProbability;
-    if (s.xtcThreshold !== undefined) extra.xtc_threshold = s.xtcThreshold;
-    if (s.dryMultiplier !== undefined) {
+    const windowSize = resolveDryPenaltyLastN(s.contextSize);
+    if (s.topKEnabled) extra.top_k = Math.floor(boundedSamplingValue(s.topK, 0, 512, 64));
+    if (s.repeatEnabled) {
+      extra.repeat_penalty = boundedSamplingValue(s.repeatPenalty, 1, 2, 1.05);
+      extra.repeat_last_n = Math.floor(boundedSamplingValue(s.repeatLastN, 1, Math.min(windowSize ?? 32768, 32768), 256));
+    }
+    if (s.adaptivePEnabled) {
+      extra.adaptive_target = boundedSamplingValue(s.adaptiveTarget, 0, 1, 0.55);
+      extra.adaptive_decay = boundedSamplingValue(s.adaptiveDecay, 0, 0.99, 0.9);
+      extra.samplers = [
+        'penalties', 'dry', 'top_n_sigma', 'top_k', 'typ_p', 'top_p',
+        'min_p', 'xtc', 'temperature', 'adaptive_p',
+      ];
+    }
+    if (s.topNSigmaEnabled) {
+      extra.top_n_sigma = boundedSamplingValue(s.topNSigma, 0.1, 10, 2.5);
+    }
+    if (s.minPEnabled === false) extra.min_p = 0;
+    else if (s.minP !== undefined) extra.min_p = s.minP;
+    if (s.xtcEnabled === false) extra.xtc_probability = 0;
+    else if (s.xtcProbability !== undefined) extra.xtc_probability = s.xtcProbability;
+    if (s.xtcEnabled !== false && s.xtcThreshold !== undefined) extra.xtc_threshold = s.xtcThreshold;
+    if (s.dryEnabled === false) extra.dry_multiplier = 0;
+    else if (s.dryMultiplier !== undefined) {
       extra.dry_multiplier = s.dryMultiplier;
       if (s.dryMultiplier > 0) {
         if (s.dryBase !== undefined) extra.dry_base = s.dryBase;
         if (s.dryAllowedLength !== undefined) extra.dry_allowed_length = s.dryAllowedLength;
-        const dryLastN = resolveDryPenaltyLastN(s.contextSize);
+        const requested = resolveDryPenaltyLastN(s.dryPenaltyLastN);
+        const dryLastN = requested ? Math.min(requested, windowSize ?? 32768, 32768) : windowSize;
         if (dryLastN !== undefined) extra.dry_penalty_last_n = dryLastN;
         extra.dry_sequence_breakers = ['\n', ':', '"', '*'];
       }
     }
     const lo = s.dynamicTempMin ?? 0;
     const hi = s.dynamicTempMax ?? 0;
-    if (lo && hi && hi > lo) {
+    if (s.dynamicTempEnabled !== false && lo && hi && hi > lo) {
       const range = (hi - lo) / 2;
       if (range > 0) {
         extra.dynatemp_range = range;
@@ -340,7 +373,7 @@ export function resolveActiveProvider(s: ProviderSettingsSnapshot): ResolvedProv
     const key = pickKey(s.apiKeys, ['OpenRouter', 'openrouter', 'OPENROUTER_API_TOKEN']);
     if (!key) throw new Error('NEEDS_KEY:OpenRouter');
     const extra: Record<string, unknown> = { ...base };
-    if (s.enableAdvancedSampling && s.minP !== undefined) {
+    if (s.enableAdvancedSampling && s.minPEnabled !== false && s.minP !== undefined) {
       extra.min_p = s.minP;
     }
     const effort = s.reasoningEffort || 'none';

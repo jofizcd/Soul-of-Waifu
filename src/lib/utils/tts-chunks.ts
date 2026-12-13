@@ -62,3 +62,35 @@ export function splitCompleteSentences(text: string): { complete: string; tail: 
   }
   return { complete: chars.slice(0, cut).join(''), tail: chars.slice(cut).join('') };
 }
+
+export function livePhrases(text: string, final: boolean, limit = 160) {
+  const ready: string[] = [];
+  let tail = text.trimStart();
+  while (tail) {
+    const window = tail.slice(0, limit + 1);
+    let cut = 0;
+    for (const match of window.matchAll(/[.!?…;:\n]+["'»”)\]]*/g)) {
+      const i = match.index!;
+      const end = i + match[0].length;
+      const before = window.slice(0,i);
+      if (match[0] === '.') {
+        if (/\d$/.test(before) && (/\d/.test(window[end] || '') || (!final && !window[end]))) continue;
+        if (/(?:^|\s)(?:[А-ЯA-Z]|г|ул|им|т|д|т\.д|т\.е|Mr|Mrs|Dr|Prof)$/u.test(before)) continue;
+        if (/[\p{L}]/u.test(window[end] || '')) continue;
+      }
+      if (match[0] === ':' && (window[end] === '/' || /\d$/.test(before))) continue;
+      cut = end;
+      break;
+    }
+    if (!cut && tail.length > limit) {
+      const phrase = window.slice(0, limit).match(/^.{50,}[,—–]\s/u);
+      cut = phrase?.[0].length || window.lastIndexOf(' ');
+      if (cut <= 0) cut = /[\uD800-\uDBFF]/.test(tail[limit - 1]) ? limit - 1 : limit;
+    }
+    if (!cut && !final) break;
+    const piece = tail.slice(0, cut || tail.length).trim();
+    if (piece && !/^[.!?…;:]+$/.test(piece)) ready.push(piece);
+    tail = tail.slice(cut || tail.length).trimStart();
+  }
+  return { ready, tail };
+}

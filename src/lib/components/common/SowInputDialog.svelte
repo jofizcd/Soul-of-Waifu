@@ -12,7 +12,7 @@
     dialogStore.resolvePrompt(inputVal.trim() || null);
   }
   function handleKeydown(e: KeyboardEvent) {
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && !e.isComposing && (!dialogStore.inputState.multiline || e.ctrlKey || e.metaKey)) {
       handleSubmit();
     } else if (e.key === 'Escape') {
       dialogStore.resolvePrompt(null);
@@ -28,7 +28,7 @@
   >
     <div 
       transition:scale={{ start: 0.94, duration: 200, easing: cubicOut }}
-      class="sow-dialog-card w-[400px] max-w-full p-6 flex flex-col gap-4 shadow-2xl"
+      style:width={dialogStore.inputState.multiline?"min(620px,95vw)":undefined} class="sow-dialog-card w-[400px] max-w-full p-6 flex flex-col gap-4 shadow-2xl"
     >
       <div class="flex flex-col gap-1 text-center">
         <h3 class="text-base font-bold text-white">{dialogStore.inputState.title}</h3>
@@ -37,6 +37,9 @@
         {/if}
       </div>
       <div>
+        {#if dialogStore.inputState.multiline}
+        <textarea bind:value={inputVal} onkeydown={handleKeydown} aria-label={dialogStore.inputState.title} class="w-full h-48 resize-y p-3 rounded-xl bg-black/40 border border-white/15 text-xs leading-relaxed text-white outline-none focus:border-[var(--accent)]"></textarea>
+        {:else}
         <input
           type="text"
           bind:value={inputVal}
@@ -47,6 +50,7 @@
           autocapitalize="off"
           class="w-full h-10 px-3 rounded-xl bg-black/40 border border-white/15 text-xs text-white outline-none focus:border-[var(--accent)] transition-colors"
         />
+        {/if}
       </div>
       <div class="flex items-center justify-center gap-3 pt-2">
         <button

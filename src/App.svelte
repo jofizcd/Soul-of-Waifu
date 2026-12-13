@@ -100,7 +100,7 @@
     if (!isTransparentOverlay) {
       theme.applyTheme();
     }
-const blockContextMenu = (e: MouseEvent) => {
+    const blockContextMenu = (e: MouseEvent) => {
       const field = fieldFromEventTarget(e.target);
       if (field) {
         e.preventDefault();

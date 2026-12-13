@@ -228,6 +228,8 @@ Soul of Waifu 3.0.0 is available for:
 | **Linux**   | Linux desktop distributions |
 | **macOS**   | macOS 12 and newer          |
 
+Linux spell checking uses system dictionaries through Enchant. On Debian and Ubuntu, run `sudo apt install hunspell-ru hunspell-en-us` and restart the app.
+
 Open the [latest release page](https://github.com/jofizcd/Soul-of-Waifu/releases/latest), choose the package for your operating system, and follow the installation instructions provided with the release. After installation, complete the first-run setup, choose a local model or cloud provider, and create or import your first character.
 
 ------------------------------------------------------------------------

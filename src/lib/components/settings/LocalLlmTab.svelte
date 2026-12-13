@@ -223,6 +223,7 @@
     engineUnlisten = null;
   });
   onMount(async () => {
+    void modelsStore.refreshModels();
     installedVersions = await getEngineVersions();
     void refreshGpuList();
     void modelsStore.refreshStatus();
@@ -422,7 +423,7 @@
 
   const draftOptions = $derived(
     modelsStore.models.map((m) => ({
-      value: m.fileName,
+      value: modelsStore.models.some(x=>x!==m && x.fileName===m.fileName)?m.fullPath:m.fileName,
       label: m.fileName,
       sublabel: m.fileName === activeMainFile && activeMainFile ? tDv.mtpSameAsMain : undefined,
       disabled: !!activeMainFile && m.fileName === activeMainFile
@@ -431,8 +432,8 @@
 
   const mmprojOptions = $derived(
     modelsStore.models
-      .filter((m) => /mmproj/i.test(m.fileName))
-      .map((m) => ({ value: m.fileName, label: m.fileName }))
+      .filter((m) => /mm[-_]?proj|vision[-_]?proj|projector/i.test(m.fileName))
+      .map((m) => ({ value: modelsStore.models.some(x=>x!==m && x.fileName===m.fileName)?m.fullPath:m.fileName, label: m.fileName, sublabel:m.fullPath }))
   );
 
 
@@ -488,6 +489,28 @@
   }
   const parsedCustomArgs = $derived(parseCustomArgs(settingsStore.localLlm.customArgs));
 </script>
+
+{#snippet samplerGroup(key: Parameters<typeof settingsStore.setSamplerEnabled>[0], title: string, help: string, controls: import('svelte').Snippet)}
+  {@const enabled = settingsStore.localLlm[key]}
+  <div class="grid min-w-0 gap-3 lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-6 py-4 first:pt-0 last:pb-0">
+    <div class="flex items-center gap-3 md:min-h-10 self-start">
+      <SowSwitch
+        checked={enabled}
+        disabled={!settingsStore.localLlm.enableAdvancedSampling}
+        onchange={(v) => settingsStore.setSamplerEnabled(key, v)}
+        ariaLabel={title}
+      />
+      <span class="text-xs font-semibold text-[#D4D4D4]">{title}</span>
+      <span class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex shrink-0"
+        use:tooltip={{ text: help, position: 'top' }}>
+        <HelpCircle class="w-3.5 h-3.5" />
+      </span>
+    </div>
+    <div inert={!enabled} class="flex flex-col gap-3 min-w-0 transition-opacity duration-200 {enabled || !settingsStore.localLlm.enableAdvancedSampling ? '' : 'opacity-45 grayscale'}">
+      {@render controls()}
+    </div>
+  </div>
+{/snippet}
 <div class="flex flex-col gap-6 select-none font-['Inter_Tight',sans-serif] min-w-0">
   <SettingsHero
     icon={Cpu}
@@ -655,7 +678,7 @@
               <SowSlider
                 min={16}
                 max={131072}
-                step={64}
+                step={1}
                 showInput={true}
                 bind:value={settingsStore.localLlm.maxTokens}
                 onchange={() => settingsStore.saveLocalLlm()}
@@ -1295,7 +1318,28 @@
               />
             </div>
           </div>
-          <div class="flex flex-col sm:flex-row items-center gap-4 min-w-0">
+          <p class="text-[11px] leading-relaxed text-white/50">{i18n.t.voiceTools.moeHelp}</p>
+        {#each ['moeCacheMib','moeCacheCpuShare'] as field}
+        <div class="flex flex-col sm:flex-row sm:items-center gap-4">
+          <span class="sm:w-44 shrink-0 flex items-center gap-1.5 text-xs font-semibold text-[#D4D4D4]">
+            {field==='moeCacheMib'?'MoE cache · MiB':i18n.t.voiceTools.cpuMisses}
+            <span
+              class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
+              use:tooltip={{
+                text: field === 'moeCacheMib'
+                  ? i18n.t.settings.llm.performance.moeCacheMibTooltip
+                  : i18n.t.settings.llm.performance.moeCacheCpuShareTooltip,
+                position: 'top'
+              }}
+            >
+              <HelpCircle class="w-3.5 h-3.5" />
+            </span>
+          </span>
+          <div class="flex-1"><SowSlider min={0} max={field==='moeCacheMib'?65536:1} step={field==='moeCacheMib'?1:0.01} showInput={true}
+            bind:value={settingsStore.localLlm[field as 'moeCacheMib'|'moeCacheCpuShare']} onchange={()=>settingsStore.saveLocalLlm()}/></div>
+        </div>
+        {/each}
+        <div class="flex flex-col sm:flex-row items-center gap-4 min-w-0">
             <label 
               for="batch-size-slider"
               class="w-full sm:w-44 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] shrink-0 flex items-center gap-1.5 min-w-0"
@@ -1674,11 +1718,52 @@
           </div>
           {/snippet}
         </SettingsSectionHeader>
-        <div class="flex flex-col gap-6 transition-all duration-200 min-w-0 {settingsStore.localLlm.enableAdvancedSampling ? 'opacity-100' : 'opacity-35 pointer-events-none select-none grayscale'}">
-          <div class="flex flex-col gap-4 min-w-0">
+        <div inert={!settingsStore.localLlm.enableAdvancedSampling} class="divide-y divide-white/[0.06] min-w-0 transition-opacity duration-200 {settingsStore.localLlm.enableAdvancedSampling ? '' : 'opacity-40 grayscale'}">
+          {#snippet topKEnabledControls()}
             <SowSlider
-              label={i18n.t.settings.llm.sampling.minPLabel}
-              tooltip={i18n.t.settings.llm.sampling.minPTooltip}
+              ariaLabel="Top-K"
+              class="lg:pl-48"
+              showInput={true}
+              bind:value={settingsStore.localLlm.topK}
+              min={0}
+              max={512}
+              step={1}
+              precision={0}
+              accentColor="cyan"
+              onChange={() => settingsStore.saveLocalLlm()}
+            />
+          {/snippet}
+          {@render samplerGroup('topKEnabled', 'Top-K', i18n.t.settings.llm.sampling.topKTip, topKEnabledControls)}
+          {#snippet repeatEnabledControls()}
+            <SowSlider
+              label={i18n.t.settings.llm.sampling.penaltyStrength}
+              tooltip={i18n.t.settings.llm.sampling.repeatTip}
+              bind:value={settingsStore.localLlm.repeatPenalty}
+              min={1}
+              max={2}
+              step={0.01}
+              precision={2}
+              accentColor="cyan"
+              onChange={() => settingsStore.saveLocalLlm()}
+            />
+            <SowSlider
+              label="Repeat Last N"
+              tooltip={i18n.t.settings.llm.sampling.repeatWindowTip}
+              bind:value={settingsStore.localLlm.repeatLastN}
+              min={1}
+              max={32768}
+              step={1}
+              precision={0}
+              accentColor="cyan"
+              onChange={() => settingsStore.saveLocalLlm()}
+            />
+          {/snippet}
+          {@render samplerGroup('repeatEnabled', 'Repetition Penalty', i18n.t.settings.llm.sampling.repeatTip, repeatEnabledControls)}
+          {#snippet minPEnabledControls()}
+            <SowSlider
+              ariaLabel="Min-P"
+              class="lg:pl-48"
+              showInput={true}
               bind:value={settingsStore.localLlm.minP}
               min={0}
               max={1}
@@ -1687,8 +1772,49 @@
               accentColor="cyan"
               onChange={() => settingsStore.saveLocalLlm()}
             />
-          </div>
-          <div class="flex flex-col gap-4 min-w-0">
+          {/snippet}
+          {@render samplerGroup('minPEnabled', i18n.t.settings.llm.sampling.minPLabel, i18n.t.settings.llm.sampling.minPTooltip, minPEnabledControls)}
+          {#snippet adaptivePEnabledControls()}
+            <SowSlider
+              label={i18n.t.settings.llm.sampling.adaptiveTargetLabel}
+              tooltip={i18n.t.settings.llm.sampling.adaptiveTargetTip}
+              bind:value={settingsStore.localLlm.adaptiveTarget}
+              min={0}
+              max={1}
+              step={0.01}
+              precision={2}
+              accentColor="cyan"
+              onChange={() => settingsStore.saveLocalLlm()}
+            />
+            <SowSlider
+              label={i18n.t.settings.llm.sampling.adaptiveDecayLabel}
+              tooltip={i18n.t.settings.llm.sampling.adaptiveDecayTip}
+              bind:value={settingsStore.localLlm.adaptiveDecay}
+              min={0}
+              max={0.99}
+              step={0.01}
+              precision={2}
+              accentColor="cyan"
+              onChange={() => settingsStore.saveLocalLlm()}
+            />
+          {/snippet}
+          {@render samplerGroup('adaptivePEnabled', 'Adaptive-P', i18n.t.settings.llm.sampling.adaptiveTip, adaptivePEnabledControls)}
+          {#snippet topNSigmaEnabledControls()}
+            <SowSlider
+              ariaLabel="Top-nσ"
+              class="lg:pl-48"
+              showInput={true}
+              bind:value={settingsStore.localLlm.topNSigma}
+              min={0.1}
+              max={10}
+              step={0.1}
+              precision={1}
+              accentColor="cyan"
+              onChange={() => settingsStore.saveLocalLlm()}
+            />
+          {/snippet}
+          {@render samplerGroup('topNSigmaEnabled', 'Top-nσ', i18n.t.settings.llm.sampling.sigmaValueTip, topNSigmaEnabledControls)}
+          {#snippet dynamicTempEnabledControls()}
             <SowSlider
               label={i18n.t.settings.llm.sampling.dynMinLabel}
               tooltip={i18n.t.settings.llm.sampling.dynMinTooltip}
@@ -1711,8 +1837,9 @@
               accentColor="cyan"
               onChange={() => settingsStore.saveLocalLlm()}
             />
-          </div>
-          <div class="flex flex-col gap-4 min-w-0">
+          {/snippet}
+          {@render samplerGroup('dynamicTempEnabled', i18n.t.settings.llm.sampling.tempSection, i18n.t.settings.llm.sampling.dynMinTooltip, dynamicTempEnabledControls)}
+          {#snippet xtcEnabledControls()}
             <SowSlider
               label={i18n.t.settings.llm.sampling.xtcProbLabel}
               tooltip={i18n.t.settings.llm.sampling.xtcProbTooltip}
@@ -1735,8 +1862,9 @@
               accentColor="cyan"
               onChange={() => settingsStore.saveLocalLlm()}
             />
-          </div>
-          <div class="flex flex-col gap-4 min-w-0">
+          {/snippet}
+          {@render samplerGroup('xtcEnabled', 'XTC', i18n.t.settings.llm.sampling.xtcProbTooltip, xtcEnabledControls)}
+          {#snippet dryEnabledControls()}
             <SowSlider
               label={i18n.t.settings.llm.sampling.dryMultLabel}
               tooltip={i18n.t.settings.llm.sampling.dryMultTooltip}
@@ -1770,7 +1898,19 @@
               accentColor="cyan"
               onChange={() => settingsStore.saveLocalLlm()}
             />
-          </div>
+            <SowSlider
+              label="DRY Penalty Last N"
+              tooltip={i18n.t.settings.llm.sampling.dryWindowTip}
+              bind:value={settingsStore.localLlm.dryPenaltyLastN}
+              min={0}
+              max={32768}
+              step={1}
+              precision={0}
+              accentColor="cyan"
+              onChange={() => settingsStore.saveLocalLlm()}
+            />
+          {/snippet}
+          {@render samplerGroup('dryEnabled', 'DRY', i18n.t.settings.llm.sampling.dryMultTooltip, dryEnabledControls)}
         </div>
       </SettingsCard>
     </div>

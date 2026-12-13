@@ -18,7 +18,7 @@ function normName(s: string): string {
   return norm(s);
 }
 export function textAddressesCharacter(input: string, characterName: string, aliases: string[] = [], phrases: string[] = [], mode: WakeMode = 'name-only'): { addressed: boolean; matched?: string } {
-  const text = norm(input);
+  const text = normalizeRussian(input).trim().replace(/\s+/g,' ');
   if (!text) return { addressed: false };
   if (mode === 'always') return { addressed: true, matched: 'always' };
   const names = [characterName, ...aliases].map(norm).filter(Boolean);
@@ -35,7 +35,8 @@ export function textAddressesCharacter(input: string, characterName: string, ali
   }
   if (mode === 'wake-word') {
     for (const p of phrases.map(norm).filter(Boolean)) {
-      if (text === p || text.startsWith(p + ' ') || text.includes(` ${p} `) || text.endsWith(` ${p}`)) {
+      const escaped = p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp('(?:^|[^\\p{L}\\p{N}_])' + escaped + '(?=$|[^\\p{L}\\p{N}_])','iu').test(text)) {
         return { addressed: true, matched: p };
       }
     }

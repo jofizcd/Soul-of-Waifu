@@ -837,11 +837,18 @@ export interface SttTranscribeResult {
 
 
 export async function sttTranscribePcm(
-  samplesBase64: string,
+  samplesBase64: string | Float32Array,
   sampleRate: number,
   packId?: string
 ): Promise<SttTranscribeResult> {
   if (!isTauri()) throw new Error('STT_NO_ENGINE: local speech-to-text requires the desktop app.');
+  if (typeof samplesBase64 !== 'string') {
+    const bytes = new Uint8Array(8 + samplesBase64.byteLength);
+    new DataView(bytes.buffer).setUint32(0, sampleRate, true);
+    bytes[4] = packId === 'zipformer-ru' ? 1 : packId === 'whisper-base' ? 2 : 0;
+    new Float32Array(bytes.buffer, 8).set(samplesBase64);
+    return invoke<SttTranscribeResult>('stt_binary', bytes);
+  }
   return await invoke<SttTranscribeResult>('stt_transcribe_pcm', {
     samplesBase64,
     sampleRate,

@@ -257,7 +257,7 @@ export function buildCompanionSystemPrompt(input: CompanionBrainInput): string {
     '- Never claim to see the screen unless [VISION] says an image is attached.',
     '- Never repeat secrets, passwords, tokens or card numbers, even if they appear in the log.',
     '- Most of the time the right action is "idle" or "micro_react".',
-    '- [SOULSENSE] is the authoritative present state. Distinguish user words, direct observation, tool result, memory, character card and inference; never relabel one as another.',
+    '- Never output SoulSense headers, internal keys, metadata or event logs. Use this information silently. [SOULSENSE] is the authoritative present state. Distinguish user words, direct observation, tool result, memory, character card and inference; never relabel one as another.',
     '- A window title or foreground category shows an open app, not the user task. Only a user statement names a goal.',
     '- A plan is not a result: a launch confirms an attempt, while success or failure needs a separate result. If the outcome is unknown, say so.',
     '- A user correction replaces the earlier focus and cancels its expectations. Do not return to the corrected topic without a new basis.',

@@ -38,9 +38,11 @@
     buildSpeakParams,
     type TtsEngineId,
   } from '../../utils/tts-model-registry';
+  import FishVoiceSearch from './FishVoiceSearch.svelte';
   import SowSelect from '../ui/SowSelect.svelte';
   import SttModelManager from '../voice/SttModelManager.svelte';
   import {
+    ttsListRvcModels,
     ttsListLocalModels,
     ttsDownloadPack,
     ttsCancelPackDownload,
@@ -77,6 +79,88 @@
   let superLang = $state('en');
   let superSid = $state(0);
   let superSpeed = $state(1.0);
+  let pocketId = $state('');
+  import { settingsStore } from '../../stores/settings.svelte';
+  import { invoke as voiceInvoke } from '@tauri-apps/api/core';
+  let fishKey = $state('');
+  let fishId = $state('');
+  let fishModel = $state('s3-pro');
+  let fishSpeed = $state(1);
+  let providers = $state(['cpu']);
+  const devices = $derived(['auto',...providers].map(value=>({value,label:value==='auto'?'Auto (CPU)':value==='cpu'?'CPU': 'GPU · '+value.toUpperCase()})));
+  async function setDevice(kind:'tts'|'rvc', value:string){
+    const config=settingsStore.system.voiceConfig;
+    try {
+      await voiceInvoke('voice_configure',{options:{...config,[kind]:value}});
+      Object.assign(config,{[kind]:value});
+      settingsStore.saveSystem();
+    } catch(e){sow_toast(String(e),t.toasts.ttsSettingsTitle,'error');}
+  }
+  let pocketError = $state('');
+  let pocketBusy = $state(false);
+  let recorder = $state<MediaRecorder | null>(null);
+  let clipUrl = $state('');
+  let recordTimeout: ReturnType<typeof setTimeout> | undefined;
+  function clearClip() {
+    clearTimeout(recordTimeout);
+    if (recorder) {
+      recorder.onstop = null;
+      if (recorder.state === 'recording') recorder.stop();
+      recorder.stream.getTracks().forEach(track => track.stop());
+      recorder = null;
+    }
+    if (clipUrl) URL.revokeObjectURL(clipUrl);
+    clipUrl = '';
+  }
+  onDestroy(clearClip);
+  async function importClip(blob:Blob) {
+    if (pocketBusy) return;
+    pocketBusy = true;
+    pocketError = '';
+    const ctx = new AudioContext({sampleRate:24000});
+    try {
+      if (blob.size > 12*1024*1024) throw Error('12 MB');
+      const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
+      if (buf.duration < 1 || buf.duration > 15) throw Error('1–15 s');
+      const mono = new Float32Array(buf.length);
+      for (let c=0;c<buf.numberOfChannels;c++) {
+        const channel=buf.getChannelData(c);
+        for (let i=0;i<mono.length;i++) mono[i]+=channel[i]/buf.numberOfChannels;
+      }
+      const { invoke } = await import('@tauri-apps/api/core');
+      pocketId = await invoke<string>('voice_import', new Uint8Array(mono.buffer));
+      clearClip();
+      clipUrl = URL.createObjectURL(blob);
+    } catch (e) { pocketError = String(e); }
+    finally { await ctx.close(); pocketBusy = false; }
+  }
+  async function recordClip() {
+    if (recorder) { recorder.stop(); return; }
+    let input:MediaStream | undefined;
+    try {
+      input = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+      if (!isOpen) {input.getTracks().forEach(track=>track.stop());return;}
+      const mic = new MediaRecorder(input);
+      const data: Blob[] = [];
+      mic.ondataavailable = e => data.push(e.data);
+      mic.onstop = () => {
+        mic.stream.getTracks().forEach(track=>track.stop());
+        clearTimeout(recordTimeout);
+        recorder = null;
+        void importClip(new Blob(data,{type:mic.mimeType}));
+      };
+      mic.start();
+      recorder = mic;
+      recordTimeout = setTimeout(()=>{if(mic.state==='recording')mic.stop();},12000);
+    } catch(e) {input?.getTracks().forEach(track=>track.stop());pocketError=String(e);}
+  }
+  async function removeClip() {
+    try {
+      const {invoke}=await import('@tauri-apps/api/core');
+      await invoke('voice_remove_profile',{id:pocketId});
+      pocketId=''; clearClip();
+    } catch(e){pocketError=String(e);}
+  }
   let kokoroVoice = $state('af_heart');
   let piperVoice = $state('irina');
   let customBaseUrl = $state('');
@@ -90,6 +174,12 @@
   let alltalkUrl = $state('http://127.0.0.1:7851');
   let alltalkVoice = $state('female_01.wav');
   let alltalkLang = $state('ru');
+  let rvcModels = $state<{name: string; id: string; index_path?: string}[]>([]);
+  let rvcStrict = $state(false);
+  let rvcFile = $state('');
+  let pitch = $state(0);
+  let indexRate = $state(0.75);
+  let protect = $state(0.33);
   let ttsVolume = $state(100);
   let packs = $state<TtsLocalPack[]>([]);
   let packsLoading = $state(false);
@@ -212,6 +302,19 @@
       alltalkUrl = charData.alltalk_server_url || 'http://127.0.0.1:7851';
       alltalkVoice = charData.alltalk_voice || 'female_01.wav';
       alltalkLang = charData.alltalk_lang || 'ru';
+      pocketId = (activeEngine === 'Pocket TTS') ? charData.voice_type || '' : '';
+      fishKey = localStorage.getItem('fish.key') || '';
+      fishId = activeEngine === 'Fish Audio' ? charData.voice_type || '' : '';
+      fishModel = charData.fish_model || 's3-pro';
+      fishSpeed = charData.fish_speed ?? 1;
+      void voiceInvoke<{providers:string[]}>('voice_devices').then(d=>providers=d.providers).catch(()=>providers=['cpu']);
+      pocketError = '';
+      rvcStrict = charData.rvc_strict === true;
+      rvcFile = charData.rvc_enabled ? charData.rvc_file || '' : '';
+      pitch = Number(charData.rvc_f0up_key ?? 0);
+      indexRate = Number(charData.rvc_index_rate ?? 0.75);
+      protect = Number(charData.rvc_protect ?? 0.33);
+      void ttsListRvcModels().then(models => { rvcModels = models; }).catch(() => { rvcModels = []; });
       const vol = Number(charData.tts_volume ?? 100);
       ttsVolume = Number.isFinite(vol) ? Math.min(100, Math.max(0, vol)) : 100;
       subscribeProgress();
@@ -222,6 +325,8 @@
     { id: 'Nothing' as TtsEngine, label: t.engines.nothing.label, icon: VolumeX },
     { id: 'Edge-TTS' as TtsEngine, label: t.engines.edge.label, icon: Globe },
     { id: 'Supertonic' as TtsEngine, label: t.engines.supertonic.label, icon: AudioWaveform },
+    { id: 'Fish Audio' as TtsEngine, label: 'Fish Audio', icon: AudioWaveform },
+    { id: 'Pocket TTS' as TtsEngine, label: 'Pocket TTS', icon: AudioWaveform },
     { id: 'Kokoro' as TtsEngine, label: t.engines.kokoro.label, icon: Heart },
     { id: 'Piper' as TtsEngine, label: t.engines.piper.label, icon: Mic },
     { id: 'Custom' as TtsEngine, label: t.engines.custom.label, icon: PlugZap },
@@ -402,7 +507,8 @@
     }
   }
   function selectPack(id: string) {
-    if (id === 'supertonic-3') activeEngine = 'Supertonic';
+    if (id === 'pocket-en') activeEngine='Pocket TTS';
+    else if (id === 'supertonic-3') activeEngine = 'Supertonic';
     else if (id === 'kokoro-en') activeEngine = 'Kokoro';
     else if (id.startsWith('piper-')) {
       activeEngine = 'Piper';
@@ -454,35 +560,12 @@
       isPreviewing = false;
       return;
     }
-    let voiceTypeVal = '';
-    if (activeEngine === 'Edge-TTS') voiceTypeVal = edgeVoice;
-    else if (activeEngine === 'Kokoro') voiceTypeVal = kokoroVoice;
-    else if (activeEngine === 'Piper') voiceTypeVal = piperVoice;
-    else if (activeEngine === 'Custom') voiceTypeVal = customVoice.trim();
-    else if (activeEngine === 'AllTalk-Server') voiceTypeVal = alltalkVoice.trim();
-    const sampleChar = {
-      current_text_to_speech: activeEngine,
-      voice_type: voiceTypeVal,
-      supertonic_lang: superLang,
-      supertonic_sid: Number(superSid) || 0,
-      supertonic_speed: Number(superSpeed) || 1.0,
-      custom_base_url: customBaseUrl,
-      custom_api_key: customApiKey,
-      custom_model: customModel,
-      custom_voice: customVoice,
-      custom_response_format: customFormat,
-      custom_speed: Number(customSpeed) || 1.0,
-      custom_instructions: customInstructions,
-      alltalk_server_url: alltalkUrl,
-      alltalk_voice: alltalkVoice,
-      alltalk_lang: alltalkLang,
-      tts_volume: Math.min(100, Math.max(0, Number(ttsVolume) || 0)),
-    };
+    const sampleChar = collectFields();
     const isRu = (activeEngine === 'Piper' && ['irina', 'denis', 'dmitri', 'ruslan'].includes(piperVoice.toLowerCase())) ||
       (activeEngine === 'Edge-TTS' && edgeLanguage === 'Russian') ||
       (activeEngine === 'Supertonic' && superLang === 'ru') ||
       (activeEngine === 'AllTalk-Server' && alltalkLang === 'ru');
-    const sampleText = t.previewSample;
+    const sampleText = activeEngine === 'Pocket TTS' ? 'Hello! It is good to hear your voice today.' : t.previewSample;
     isPreviewing = true;
     try {
       await ttsStore.speakMessage(charData?.name || 'preview', `preview_${Date.now()}`, sampleText, {
@@ -499,13 +582,15 @@
   function collectFields() {
     let voiceTypeVal = '';
     if (activeEngine === 'Edge-TTS') voiceTypeVal = edgeVoice;
+    else if (activeEngine === 'Pocket TTS') voiceTypeVal = pocketId;
     else if (activeEngine === 'Kokoro') voiceTypeVal = kokoroVoice;
     else if (activeEngine === 'Piper') voiceTypeVal = piperVoice;
     else if (activeEngine === 'Custom') voiceTypeVal = customVoice.trim();
     else if (activeEngine === 'AllTalk-Server') voiceTypeVal = alltalkVoice.trim();
     return {
       current_text_to_speech: activeEngine,
-      voice_type: voiceTypeVal,
+      voice_type: activeEngine==='Fish Audio'?fishId.trim():voiceTypeVal,
+      fish_model: fishModel, fish_speed: fishSpeed,
       supertonic_lang: superLang,
       supertonic_sid: Number(superSid) || 0,
       supertonic_speed: Number(superSpeed) || 1.0,
@@ -519,13 +604,20 @@
       alltalk_server_url: alltalkUrl,
       alltalk_voice: alltalkVoice,
       alltalk_lang: alltalkLang,
+      rvc_enabled: !!rvcFile,
+      rvc_strict: rvcStrict,
+      rvc_file: rvcFile,
+      rvc_f0up_key: pitch,
+      rvc_index_rate: indexRate,
+      rvc_protect: protect,
       tts_volume: Math.min(100, Math.max(0, Number(ttsVolume) || 0)),
     };
   }
   function writeMirrors(fields: Record<string, unknown>) {
     if (!charData) return;
     const voiceKeys = [
-      'current_text_to_speech', 'voice_type', 'supertonic_lang', 'supertonic_sid', 'supertonic_speed',
+      'rvc_enabled', 'rvc_strict', 'rvc_file', 'rvc_f0up_key', 'rvc_index_rate', 'rvc_protect',
+      'current_text_to_speech', 'voice_type', 'fish_model', 'fish_speed', 'supertonic_lang', 'supertonic_sid', 'supertonic_speed',
       'custom_base_url', 'custom_api_key', 'custom_model', 'custom_voice', 'custom_response_format',
       'custom_speed', 'custom_instructions', 'alltalk_server_url', 'alltalk_voice', 'alltalk_lang',
     ];
@@ -556,6 +648,7 @@
     dialogStore.closeModal();
   }
   function close() {
+    clearClip();
     if (charData?.id && !showModels) {
       try {
         writeMirrors(collectFields());
@@ -670,12 +763,21 @@
                   </span>
                 </div>
                 <div class="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-white/50">
-                  <span>{t.models.langLabel}: {pack.lang}</span>
+                  {#if pack.kind==='component'}
+                    <span>{i18n.t.voiceTools.optional} · {pack.lang}</span>
+                  {:else}
+                    <span>{t.models.langLabel}: {pack.lang}</span>
+                  {/if}
                   <span>{t.models.sizeLabel}: ~{pack.sizeApproxMb} MB</span>
                   {#if pack.ready}
                     <span class="text-emerald-300/80">{pack.haveFiles}/{pack.totalFiles}</span>
                   {/if}
                 </div>
+                {#if pack.id==='voice-cuda'}
+                  <p class="text-white/50 text-[11px] leading-relaxed">{i18n.t.voiceTools.cudaHelp}</p>
+                {:else if pack.kind==='component'}
+                  <p class="text-white/50 text-[11px] leading-relaxed">{i18n.t.voiceTools.rvcHelp}</p>
+                {/if}
                 {#if busy}
                   <div class="h-1.5 rounded-full bg-white/10 overflow-hidden">
                     {#if totalMb}
@@ -690,6 +792,7 @@
                 {/if}
                 <div class="flex items-center gap-2">
                   {#if pack.ready}
+                    {#if pack.kind!=='component'}
                     <button
                       type="button"
                       onclick={() => selectPack(pack.id)}
@@ -698,6 +801,8 @@
                       <Check class="w-3.5 h-3.5 text-emerald-400" />
                       <span>{t.models.select}</span>
                     </button>
+                    {/if}
+                    {#if pack.id!=='voice-cuda'}
                     <button
                       type="button"
                       onclick={() => void deletePack(pack.id)}
@@ -706,6 +811,7 @@
                       <Trash2 class="w-3.5 h-3.5" />
                       <span>{t.models.delete}</span>
                     </button>
+                    {/if}
                   {:else if busy}
                     <button
                       type="button"
@@ -804,6 +910,40 @@
               <p class="text-amber-300/80 text-[11px] leading-relaxed">{t.engines.supertonic.weightsHint}</p>
             {/if}
             <p class="text-white/40 text-[11px] leading-relaxed">{t.engines.supertonic.consentNote}</p>
+          {:else if activeEngine === 'Fish Audio'}
+            <section class="p-4 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-3.5">
+              <p class="text-white/40 text-[11px] leading-relaxed">{i18n.t.voiceTools.fishPrivacy}</p>
+              <div><label for="fish-key" class="block font-bold text-white/60 uppercase tracking-wider mb-1.5 text-[10px]">API key</label><input id="fish-key" class="w-full h-10 px-3 rounded-xl bg-black/40 border border-white/15 text-white outline-none focus:border-[var(--accent)]" type="password" autocomplete="off" value={fishKey} oninput={e=>{fishKey=e.currentTarget.value; if(fishKey.trim())localStorage.setItem('fish.key',fishKey.trim());else localStorage.removeItem('fish.key')}} /></div>
+              <FishVoiceSearch apiKey={fishKey} bind:voice={fishId} />
+              <div><label for="fish-id" class="block font-bold text-white/60 uppercase tracking-wider mb-1.5 text-[10px]">Voice ID</label><input id="fish-id" class="w-full h-10 px-3 rounded-xl bg-black/40 border border-white/15 text-white outline-none focus:border-[var(--accent)]" bind:value={fishId} placeholder={i18n.t.voiceTools.defaultVoice} /></div>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                <div><label for="fish-model" class="block font-bold text-white/60 uppercase tracking-wider mb-1.5 text-[10px]">{i18n.t.voiceTools.model}</label>
+                <SowSelect id="fish-model" bind:value={fishModel} options={['s3-pro','s3-pro-free','s2.1-pro','s2-pro','drama-3','s1'].map(value=>({value,label:value==='s3-pro-free'?value+(i18n.t.voiceTools.testing):value}))}/></div>
+                <div><label for="fish-speed" class="block font-bold text-white/60 uppercase tracking-wider mb-1.5 text-[10px]">{i18n.t.voiceTools.speed} · {fishSpeed.toFixed(2)}×</label>
+                <input id="fish-speed" class="w-full accent-[var(--accent)] cursor-pointer" type="range" min="0.5" max="2" step="0.05" bind:value={fishSpeed}/></div>
+              </div>
+            </section>
+          {:else if activeEngine === 'Pocket TTS'}
+            <div class="p-4 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-3">
+              <strong class="block font-bold text-white/60 uppercase tracking-wider mb-1.5 text-[10px]">{i18n.t.voiceTools.cloning} · EN</strong>
+              <p class="text-white/60">{i18n.t.voiceTools.sampleHint}</p>
+              {#if !isPackReady('pocket-en')}
+                <button class="text-left text-[var(--accent)]" onclick={()=>showModels=true}>{i18n.t.voiceTools.download}</button>
+              {/if}
+              <div class="flex gap-2 flex-wrap">
+                <label class="px-3 py-2 bg-white/10 rounded-xl cursor-pointer hover:bg-white/15">
+                  {i18n.t.voiceTools.chooseFile}
+                  <input class="hidden" type="file" accept="audio/*" disabled={pocketBusy || !!recorder} onchange={e=>{const file=e.currentTarget.files?.[0];if(file)void importClip(file);e.currentTarget.value='';}} />
+                </label>
+                <button class="px-3 py-2 bg-white/10 rounded-xl disabled:opacity-40 hover:bg-white/15" disabled={pocketBusy} onclick={recordClip}>{recorder ? (i18n.t.voiceTools.stop) : (i18n.t.voiceTools.record)}</button>
+                {#if pocketId}
+                  <button class="px-3 py-2 rounded-xl text-red-300 bg-red-400/10" onclick={removeClip}>{i18n.t.voiceTools.deleteSample}</button>
+                {/if}
+              </div>
+              {#if clipUrl}<audio controls src={clipUrl} class="w-full"></audio>{/if}
+              {#if pocketId}<p class="text-emerald-300">{i18n.t.voiceTools.sampleReady} · {pocketId.slice(0,8)}</p>{/if}
+              {#if pocketError}<p class="text-amber-300">{pocketError}</p>{/if}
+            </div>
           {:else if activeEngine === 'Kokoro'}
             <div class="p-4 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-2">
               <label for="kokoro-speaker-select" class="block font-bold text-white/60 uppercase tracking-wider mb-1 text-[10px]">
@@ -989,6 +1129,39 @@
               </div>
               <p class="text-white/40 text-[11px] leading-relaxed">{t.engines.alltalk.hint}</p>
             </div>
+          {/if}
+          {#if !showModels && activeEngine !== 'Nothing'}
+            <section class="p-4 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-3.5">
+              {#if ['Piper','Supertonic','Kokoro','Pocket TTS'].includes(activeEngine)}
+                <div><label for="tts-device" class="block font-bold text-white/60 uppercase tracking-wider mb-1.5 text-[10px]">{i18n.t.voiceTools.ttsDevice}</label>
+                <SowSelect id="tts-device" value={settingsStore.system.voiceConfig.tts} options={devices} onchange={v=>setDevice('tts',v)}/></div>
+              {/if}
+              {#if rvcFile}
+                <div><label for="rvc-device" class="block font-bold text-white/60 uppercase tracking-wider mb-1.5 text-[10px]">{i18n.t.voiceTools.rvcDevice}</label>
+                <SowSelect id="rvc-device" value={settingsStore.system.voiceConfig.rvc} options={devices} onchange={v=>setDevice('rvc',v)}/></div>
+              {/if}
+              <div><label for="rvc-voice" class="block font-bold text-white/60 uppercase tracking-wider mb-1.5 text-[10px]">RVC · {i18n.t.voiceTools.conversion}</label>
+              <SowSelect id="rvc-voice" bind:value={rvcFile} options={[
+                {value: '', label: i18n.t.voiceTools.off},
+                ...rvcModels.map(m => ({value: m.id, label: m.name + (m.index_path ? ' + index' : '')}))
+              ]} /></div>
+              {#if rvcFile}
+                {#if !isPackReady('rvc-contentvec') || !isPackReady('rvc-rmvpe')}
+                  <button type="button" class="text-left text-[var(--accent)] text-[11px]" onclick={()=>showModels=true}>{i18n.t.voiceTools.downloadRvc}</button>
+                {/if}
+                {#if !rvcModels.some(m=>m.id===rvcFile)}
+                  <p class="text-amber-300">{i18n.t.voiceTools.unavailable} · {rvcFile}</p>
+                {/if}
+                <label class="flex items-center gap-2"><input type="checkbox" bind:checked={rvcStrict} />{i18n.t.voiceTools.strict}</label>
+                <div><label for="rvc-pitch" class="block font-bold text-white/60 uppercase tracking-wider mb-1.5 text-[10px]">{i18n.t.voiceTools.pitch} · {pitch}</label>
+                  <input id="rvc-pitch" class="w-full accent-[var(--accent)] cursor-pointer disabled:opacity-40" type="range" min="-12" max="12" step="1" bind:value={pitch} /></div>
+                <div><label for="rvc-indexRate" class="block font-bold text-white/60 uppercase tracking-wider mb-1.5 text-[10px]">{i18n.t.voiceTools.indexRate} · {indexRate}</label>
+                  <input id="rvc-indexRate" class="w-full accent-[var(--accent)] cursor-pointer disabled:opacity-40" type="range" min="0" max="1" step="0.05" disabled={!rvcModels.find(m=>m.id===rvcFile)?.index_path} bind:value={indexRate} /></div>
+                <div><label for="rvc-protect" class="block font-bold text-white/60 uppercase tracking-wider mb-1.5 text-[10px]">{i18n.t.voiceTools.protect} · {protect}</label>
+                  <input id="rvc-protect" class="w-full accent-[var(--accent)] cursor-pointer disabled:opacity-40" type="range" min="0" max="0.5" step="0.01" bind:value={protect} /></div>
+              {/if}
+              <p class="text-white/40 text-[11px] leading-relaxed">{i18n.t.voiceTools.folderHint}</p>
+            </section>
           {/if}
         </div>
         <div class="h-16 px-6 border-t border-white/10 flex items-center justify-between shrink-0 bg-black/20">

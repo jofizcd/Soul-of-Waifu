@@ -1,4 +1,4 @@
-import { convertFileSrc } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { ttsSpeak, ttsSpeakChunk, ttsConcatChunks, ttsStop, ttsDeleteMessageAudio, setMessageExtra, isTauri } from '../ipc';
 import { sow_toast } from './toast.svelte';
 import { settingsStore } from './settings.svelte';
@@ -6,7 +6,7 @@ import { i18n } from '../i18n/translations.svelte';
 import { ttsRuntimeRu, ttsRuntimeEn } from '../i18n/tts-runtime';
 import { appLogger } from '../utils/logger';
 import { stripReasoningForPrompt } from '../utils/reasoning-tags';
-import { splitTtsChunks, splitCompleteSentences } from '../utils/tts-chunks';
+import { splitTtsChunks, livePhrases } from '../utils/tts-chunks';
 import { analyzeEnvelope } from '../sowlive/voice';
 import type { SpeakParams } from '../utils/tts-model-registry';
 export type TtsVoicingMode =
@@ -152,7 +152,7 @@ function clampVolume(v: unknown): number {
   return Math.min(100, Math.max(0, n));
 }
 
-const TTS_STREAM_SENTENCE_LIMIT = 600;
+
 const TTS_STREAM_MAX_CHUNKS = 150;
 const TTS_STREAM_QUOTE_MODES: ReadonlySet<string> = new Set(['Voice Only Quotes', 'Voice Dialogue Lines']);
 const TTS_STREAM_STATE_RE = /<state_update>[\s\S]*?(<\/state_update>|$)/gi;
@@ -210,6 +210,75 @@ class TtsStore {
   private static readonly LIP_FPS = 50;
   private liveMessageId: string | null = null;
   private liveEpoch = 0;
+  private pcmId = '';
+  private pcmTimer?: ReturnType<typeof setInterval>;
+  private pcmAudible = false;
+  private settleLive?: () => void;
+
+  duckForSpeech(): () => void {
+    const pcm = this.pcmId;
+    const audio = this.audio;
+    const volume = audio?.volume ?? 1;
+    if (audio) audio.volume = volume * 0.22;
+    const lowered = pcm ? this.pcmControl('duck').catch(() => null) : null;
+    return () => {
+      if (audio && this.audio === audio) audio.volume = volume;
+      if (lowered) void lowered.then(() => {
+        if (this.pcmId === pcm) void this.pcmControl('restore').catch(() => {});
+      });
+    };
+  }
+
+  private pcmControl(action: string) {
+    return invoke<{active:boolean;level:number;played:number;queued_ms:number;gaps:number;first_ms:number}>(
+      'voice_control', { id:this.pcmId, action });
+  }
+
+  private releasePcm() {
+    clearInterval(this.pcmTimer);
+    this.pcmTimer = undefined;
+    if (this.pcmId) void this.pcmControl('cancel').catch(() => {});
+    this.pcmId = '';
+    this.pcmAudible = false;
+    this.stopLipSync();
+  }
+
+  private async beginPcm(epoch: number) {
+    const id = crypto.randomUUID();
+    try {
+      await invoke('voice_begin', {id, device: settingsStore.system.audioOutputDevice || 'default', volume:this.liveVolume / 100});
+      if (epoch !== this.liveEpoch) {
+        void invoke('voice_control', { id, action:'cancel' }).catch(() => {});
+        return;
+      }
+      this.pcmId = id;
+      if (this.pausedMessageId === this.liveMessageId) void this.pcmControl('pause').catch(() => {});
+      let pending = false;
+      this.pcmTimer = setInterval(async () => {
+        if (pending || this.pcmId !== id) return;
+        pending = true;
+        try {
+          const frame = await this.pcmControl('status');
+          if (this.pcmId !== id) return;
+          this.pcmAudible = frame.active;
+          if (frame.played) this.livePlayDone = 1;
+          this.lipSyncLive = frame.active;
+          this.mouthLevel = frame.active ? Math.min(1, Math.sqrt(frame.level)*1.5) : 0;
+          this.mouthVowel = this.mouthLevel * 0.6;
+        } catch { this.pcmAudible = false; }
+        finally { pending = false; }
+      }, 40);
+    } catch (e) {
+      appLogger.warn('tts', 'PCM unavailable, using media player: ' + String(e));
+    }
+  }
+
+  private checkSettled() {
+    if (!this.liveSynthBusy && !this.livePlayBusy && !this.liveSynthQueue.length && !this.liveReadyQueue.length) {
+      this.settleLive?.();
+      this.settleLive = undefined;
+    }
+  }
   private liveClosed = true;
   private livePending = '';
   private liveRaw = '';
@@ -220,6 +289,7 @@ class TtsStore {
   private liveChunkIndex = 0;
   private liveSynthDone = 0;
   private livePlayDone = 0;
+  private lastChunkEnd = 0;
   private liveCharName = '';
   private liveOpts: SpeakOpts | null = null;
   private liveExpand: ((s: string) => string) | null = null;
@@ -258,11 +328,12 @@ class TtsStore {
   }
 
   get isAudioAudible(): boolean {
-    return !!this.audio && !this.audio.paused && !this.audio.ended;
+    return this.pcmAudible || (!!this.audio && !this.audio.paused && !this.audio.ended);
   }
 
 
   pause(): void {
+    if (this.pcmId) void this.pcmControl('pause').catch(() => {});
     try {
       this.audio?.pause();
     } catch {}
@@ -284,6 +355,12 @@ class TtsStore {
   async resume(): Promise<boolean> {
     const id = this.pausedMessageId;
     if (!id) return false;
+    if (this.pcmId) {
+      await this.pcmControl('resume');
+      this.speakingMessageId = id;
+      this.pausedMessageId = null;
+      return true;
+    }
     const audio = this.audio;
     try {
       if (audio) {
@@ -513,7 +590,12 @@ class TtsStore {
         }
       };
       try {
-        const el = new Audio(url);
+        const el = keepSpeaking && this.preloaded?.path === absPath && !this.preloaded.audio.error
+          ? this.preloaded.audio : new Audio(url);
+        if (keepSpeaking) {
+          this.preloaded = null;
+          this.preloadNext();
+        }
         el.volume = clampVolume(volumePct) / 100;
         this.audio = el;
 
@@ -630,6 +712,7 @@ class TtsStore {
         );
       } catch {}
     }
+    this.cancelLiveStream();
     this.cacheText(messageId, filtered);
     this.stopAudio();
     this.browserEpoch++;
@@ -676,6 +759,7 @@ class TtsStore {
         if (myEpoch === this.speakEpoch) this.toastBackendError(failMsg);
       }
       this.synthesizingMessageId = null;
+      if (opts.speak?.extra?.rvc_strict || ['Piper','Supertonic','Kokoro','Pocket TTS','Fish Audio'].includes(engine)) return null;
       return this.speakBrowser(messageId, filtered, opts) ? `spoken:${Date.now()}` : null;
     }
     if (!isTauri()) {
@@ -705,8 +789,10 @@ class TtsStore {
     const engine = opts.speak?.engine || 'Nothing';
     if (engine === 'Nothing') return false;
     const mode = (opts.mode as TtsVoicingMode) || 'Voice Everything';
-    if (TTS_STREAM_QUOTE_MODES.has(String(mode))) return false;
+    if (TTS_STREAM_QUOTE_MODES.has(String(mode)) || mode === 'Voice Outside Quotes' || mode.startsWith('Custom Regex')) return false;
     this.cancelLiveStream();
+    this.stopAudio();
+    this.speakEpoch++;
     this.liveEpoch++;
     this.liveMessageId = messageId;
     this.liveClosed = false;
@@ -714,6 +800,7 @@ class TtsStore {
     this.liveRaw = '';
     this.liveSynthQueue = [];
     this.liveReadyQueue = [];
+    this.preloaded = null;
     this.liveSynthBusy = false;
     this.livePlayBusy = false;
     this.liveChunkIndex = 0;
@@ -722,6 +809,7 @@ class TtsStore {
     this.liveCharName = charName;
     this.liveOpts = opts;
     this.liveExpand = expand;
+    this.lastChunkEnd = 0;
     this.liveVolume = clampVolume(opts.volume);
     this.synthesizingMessageId = messageId;
     this.speakingMessageId = messageId;
@@ -733,6 +821,8 @@ class TtsStore {
   isLiveStreamed(messageId: string): boolean {
     return this.streamedMessageIds.has(messageId);
   }
+
+  ownsLiveStream(id:string): boolean { return this.liveMessageId === id; }
 
   hasLiveAudio(): boolean {
     return this.livePlayDone > 0;
@@ -748,44 +838,41 @@ class TtsStore {
         expanded = full || '';
       }
     }
-    const raw = liveVoicableText(expanded);
+    let raw = liveVoicableText(expanded);
+    if (this.liveOpts?.mode === 'Ignore Asterisks') {
+      raw = raw.replace(/\*\*(.+?)\*\*/g, '$1').replace(/\*[^*\n]*(?:\*|$)/g,' ');
+    }
+    raw = raw.replace(/\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|$)/g, ' ')
+      .replace(/<(tool_call|function_call|tool_result|scenario_proposal)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi,' ')
+      .replace(/\[([^\]]+)\]\([^)]*(?:\)|$)/g,'$1');
     if (!raw.trim()) return;
-    if (raw.length < this.liveRaw.length) {
-      const common = liveCommonPrefix(this.liveRaw, raw);
-      if (common < this.liveRaw.length - this.livePending.length) {
-        this.liveRaw = raw.slice(0, common);
-        this.livePending = '';
-      }
+    const committed = this.liveRaw.length - this.livePending.length;
+    const common = liveCommonPrefix(this.liveRaw, raw);
+    if (common < committed) {
+      const last = this.liveRaw.slice(0, committed).trimEnd().slice(-28);
+      const anchor = last && raw.indexOf(last, Math.max(0, common - last.length));
+      const cut = typeof anchor === 'number' && anchor >= 0 ? anchor + last.length : Math.min(committed,raw.length);
+      this.livePending = raw.slice(cut);
+    } else {
+      this.livePending = raw.slice(committed);
     }
-    if (raw.length > this.liveRaw.length) {
-      this.livePending += raw.slice(this.liveRaw.length);
-      this.liveRaw = raw;
-    }
+    this.liveRaw = raw;
     this.flushLivePending(false);
   }
 
   private flushLivePending(final: boolean): void {
     if (!this.livePending) return;
-    const { complete, tail } = splitCompleteSentences(this.livePending);
-    if (complete.trim()) {
-      this.enqueueLiveSegment(complete.trim());
-      this.livePending = tail;
-    }
-    if (!final) return;
-    let rest = this.livePending;
-    while (rest.trim()) {
-      const cut = rest.lastIndexOf(' ', TTS_STREAM_SENTENCE_LIMIT);
-      const piece = (cut > 0 ? rest.slice(0, cut) : rest.slice(0, TTS_STREAM_SENTENCE_LIMIT)).trim();
-      if (!piece) break;
-      this.enqueueLiveSegment(piece);
-      rest = cut > 0 ? rest.slice(cut + 1) : rest.slice(TTS_STREAM_SENTENCE_LIMIT);
-    }
-    this.livePending = '';
+    const { ready, tail } = livePhrases(this.livePending, final);
+    this.livePending = tail;
+    for (const piece of ready) this.enqueueLiveSegment(piece);
   }
 
   private enqueueLiveSegment(segment: string): void {
     if (!segment.trim()) return;
-    if (this.liveSynthQueue.length + this.liveReadyQueue.length >= TTS_STREAM_MAX_CHUNKS) return;
+    if (this.liveSynthQueue.length >= TTS_STREAM_MAX_CHUNKS) {
+      this.liveSynthQueue[this.liveSynthQueue.length - 1] += ' ' + segment;
+      return;
+    }
     this.liveSynthQueue.push(segment);
     void this.runLiveSynth();
   }
@@ -799,18 +886,40 @@ class TtsStore {
         if (epoch !== this.liveEpoch || !this.liveMessageId) break;
         const segment = this.liveSynthQueue.shift()!;
         const index = this.liveChunkIndex++;
+        if (index === 0 && settingsStore?.system?.voiceConfig?.native && typeof window !== 'undefined') {
+          await this.beginPcm(epoch);
+          if (epoch !== this.liveEpoch) break;
+        }
         const path = await this.synthesizeLiveSegment(segment, index, epoch);
         if (epoch !== this.liveEpoch || !this.liveMessageId) break;
         if (!path) continue;
         this.liveSynthDone++;
+        if (this.pcmId) continue;
         this.liveReadyQueue.push(path);
+        if (this.livePlayBusy && this.liveReadyQueue.length === 1) this.preloadNext();
         void this.runLivePlay();
       }
     } catch (err) {
       appLogger.warn('tts', `live synth loop failed: ${String((err as Error)?.message || err)}`);
     } finally {
+      if (epoch !== this.liveEpoch) return;
       this.liveSynthBusy = false;
       if (this.liveSynthQueue.length > 0) void this.runLiveSynth();
+      this.checkSettled();
+    }
+  }
+
+  private preloaded: { path: string; audio: HTMLAudioElement } | null = null;
+
+  private preloadNext(): void {
+    const path = this.liveReadyQueue[0];
+    if (!path || typeof Audio === 'undefined' || document.documentElement.dataset.platform === 'linux') return;
+    try {
+      const audio = new Audio(convertFileSrc(path));
+      audio.preload = 'auto';
+      this.preloaded = { path, audio };
+    } catch {
+      this.preloaded = null;
     }
   }
 
@@ -823,14 +932,23 @@ class TtsStore {
         if (epoch !== this.liveEpoch || !this.liveMessageId) break;
         const path = this.liveReadyQueue.shift()!;
         if (epoch !== this.liveEpoch || !this.liveMessageId) break;
+        if (this.lastChunkEnd) {
+          appLogger.info('tts', `Queue wait after playback: ${Math.round(performance.now() - this.lastChunkEnd)} ms.`);
+        }
         const played = await this.playChunkFile(this.liveMessageId, path, this.liveVolume, true);
-        if (played) this.livePlayDone++;
+        if (epoch !== this.liveEpoch) break;
+        if (played) {
+          this.livePlayDone++;
+          this.lastChunkEnd = performance.now();
+        }
       }
     } catch (err) {
       appLogger.warn('tts', `live play loop failed: ${String((err as Error)?.message || err)}`);
     } finally {
+      if (epoch !== this.liveEpoch) return;
       this.livePlayBusy = false;
       if (this.liveReadyQueue.length > 0) void this.runLivePlay();
+      this.checkSettled();
     }
   }
 
@@ -842,17 +960,23 @@ class TtsStore {
     const engine = opts.speak?.engine || 'Nothing';
     const voiceName = opts.speak?.voice || opts.voiceType || '(default)';
     try {
+      const start = performance.now();
       const res = await ttsSpeakChunk(segment, charName, messageId, index, {
         engine,
         voice: opts.speak?.voice || opts.voiceType || '',
-        extra: (opts.speak?.extra || {}) as Record<string, unknown>,
+        extra: {
+          ...opts.speak?.extra,
+          ...(this.pcmId ? { pcm_session:this.pcmId, ephemeral:opts.persist === false } : {}),
+        },
       });
       if (epoch !== this.liveEpoch) return null;
-      if (!res?.success || !res.audio_path) return null;
-      appLogger.info('tts', `Live chunk ${index} ready (engine ${engine}, voice ${voiceName}, ${segment.length} chars).`);
-      return res.audio_path;
+      if (!res?.success || (!this.pcmId && !res.audio_path)) return null;
+      appLogger.info('tts', `Live chunk ${index} ready in ${Math.round(performance.now() - start)} ms (engine ${engine}, voice ${voiceName}, ${segment.length} chars).`);
+      return res.audio_path || this.pcmId;
     } catch (err) {
       if (epoch === this.liveEpoch) {
+        this.toastBackendError(String((err as Error)?.message || err));
+        if (opts.speak?.extra?.rvc_strict) this.cancelLiveStream();
         appLogger.warn('tts', `live chunk failed: ${String((err as Error)?.message || err)}`);
       }
       return null;
@@ -866,15 +990,24 @@ class TtsStore {
     const charName = this.liveCharName;
     this.flushLivePending(true);
     this.liveClosed = true;
-    const deadline = Date.now() + 120000;
-    while (
-      (this.liveSynthQueue.length > 0 || this.liveSynthBusy || this.liveReadyQueue.length > 0 || this.livePlayBusy) &&
-      Date.now() < deadline &&
-      epoch === this.liveEpoch
-    ) {
-      await new Promise((r) => setTimeout(r, 120));
-    }
+    await new Promise<void>(resolve => {
+      this.settleLive = resolve;
+      this.checkSettled();
+    });
     if (epoch !== this.liveEpoch) return null;
+    if (this.pcmId) {
+      try {
+        const stats = await invoke<{played:number;first_ms:number;gaps:number}>('voice_drain',{id:this.pcmId});
+        if (epoch !== this.liveEpoch) return null;
+        this.livePlayDone = stats.played > 0 ? this.liveSynthDone : 0;
+        appLogger.info('tts', `PCM first output ${stats.first_ms} ms, buffer gaps ${stats.gaps}.`);
+      } catch (e) {
+        if (epoch !== this.liveEpoch) return null;
+        appLogger.warn('tts', 'PCM interrupted: ' + String(e));
+      } finally {
+        if (epoch === this.liveEpoch) this.releasePcm();
+      }
+    }
     let merged: string | null = null;
     if (options.concat !== false && this.liveSynthDone > 0) {
       try {
@@ -884,12 +1017,18 @@ class TtsStore {
         appLogger.warn('tts', `live concat failed: ${String((err as Error)?.message || err)}`);
       }
     }
+    if (epoch !== this.liveEpoch) return null;
+    if (options.concat === false) {
+      void ttsDeleteMessageAudio(charName, id).catch(() => {});
+      this.streamedMessageIds.delete(id);
+    }
     this.liveMessageId = null;
     this.liveExpand = null;
     this.livePending = '';
     this.liveRaw = '';
     this.liveSynthQueue = [];
     this.liveReadyQueue = [];
+    this.preloaded = null;
     this.synthesizingMessageId = null;
     if (this.speakingMessageId === id && !this.audio) this.speakingMessageId = null;
     return merged;
@@ -901,12 +1040,19 @@ class TtsStore {
     const messageId = this.liveMessageId;
     void ttsDeleteMessageAudio(charName, messageId).catch(() => {});
     this.liveEpoch++;
+    this.releasePcm();
+    this.settleLive?.();
+    this.settleLive = undefined;
+    this.streamedMessageIds.delete(messageId);
+    if (this.speakingMessageId === messageId) this.speakingMessageId = null;
+    if (this.pausedMessageId === messageId) this.pausedMessageId = null;
     this.liveMessageId = null;
     this.liveClosed = true;
     this.livePending = '';
     this.liveRaw = '';
     this.liveSynthQueue = [];
     this.liveReadyQueue = [];
+    this.preloaded = null;
     this.liveSynthBusy = false;
     this.livePlayBusy = false;
     this.liveChunkIndex = 0;

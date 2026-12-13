@@ -3,6 +3,7 @@ export interface SystemExtShape {
   audioOutputDevice: string;
   ttsVoicingMode: string;
   ttsCustomRegex: string;
+  voiceConfig?: VoiceConfig;
   ttsAutoSpeak: boolean;
   sttEngine: string;
   discordRpcEnabled: boolean;
@@ -25,6 +26,7 @@ export function serializeSystemExtForDisk(s: SystemExtShape): Record<string, unk
       audioOutputDevice: String(s.audioOutputDevice || 'default'),
       ttsVoicingMode: String(s.ttsVoicingMode || 'Voice Everything'),
       ttsCustomRegex: String(s.ttsCustomRegex || ''),
+      voiceConfig: voiceConfig(s.voiceConfig),
       ttsAutoSpeak: s.ttsAutoSpeak !== false,
       sttEngine: normalizeSttEngine(s.sttEngine),
       discordRpcEnabled: s.discordRpcEnabled !== false,
@@ -56,6 +58,10 @@ export function applySystemExtFromDisk<T extends SystemExtShape>(
     (s as Record<string, unknown>).ttsCustomRegex = r.ttsCustomRegex;
     applied++;
   }
+  if (r.voiceConfig && typeof r.voiceConfig === 'object') {
+    (s as Record<string, unknown>).voiceConfig = voiceConfig(r.voiceConfig);
+    applied++;
+  }
   if (typeof r.ttsAutoSpeak === 'boolean') {
     (s as Record<string, unknown>).ttsAutoSpeak = r.ttsAutoSpeak;
     applied++;
@@ -70,3 +76,4 @@ export function applySystemExtFromDisk<T extends SystemExtShape>(
   }
   return { system: s, applied };
 }
+import { voiceConfig, type VoiceConfig } from './voice-config';

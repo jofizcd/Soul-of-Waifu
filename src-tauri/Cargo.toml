@@ -1,7 +1,7 @@
 [package]
 name = "Soul-of-Waifu"
-version = "3.0.2"
-description = "Soul of Waifu v3.0.2 Core Runtime"
+version = "3.0.3"
+description = "Soul of Waifu v3.0.3 Core Runtime"
 authors = ["Jofi (@jofizcd)"]
 edition = "2021"
 license-file = "../docs/EULA.txt"
@@ -14,6 +14,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 [dependencies]
+vc-convert = { git = "https://github.com/shirohata/vc-rs", rev = "a396451a4e1330323f060f8f217bd315dc7db830" }
 tauri = { version = "2", features = ["protocol-asset", "tray-icon", "macos-private-api"] }
 tauri-plugin-fs = "2"
 tauri-plugin-shell = "2"
@@ -51,12 +52,15 @@ bzip2 = "0.4"
 # does not link with older toolchains (19.39 here); the shared DLLs carry
 # their own STL. Build script copies the DLLs next to the binary automatically.
 sherpa-onnx = { version = "1.13", default-features = false, features = ["shared"] }
-ort = { version = "2.0.0-rc.9", features = ["load-dynamic"] }
+ort = { version = "2.0.0-rc.9", features = ["load-dynamic", "cuda", "directml", "coreml"] }
 tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex"] }
 arboard = { version = "3.6", default-features = false }
 sysinfo = "0.39"
 enigo = "0.6"
 xcap = "0.9"
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = "2"
+
 # Window focus for the `app_control` tool (EnumWindows + SetForegroundWindow).
 # Target-scoped: the crate is a no-op stub elsewhere, so keeping it out of
 # `[dependencies]` avoids building it for Linux/macOS targets.

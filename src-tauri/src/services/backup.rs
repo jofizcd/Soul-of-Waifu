@@ -1,3 +1,4 @@
+mod legacy;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Write};
@@ -90,6 +91,7 @@ fn rebase_restored_asset_paths() {
     }
     for rel in [
         "app/configuration/characters.json",
+        "app/data/soul_stage/scenes.json",
         "app/configuration/settings.json",
         "app/data/ui_kv.json",
     ] {
@@ -514,7 +516,7 @@ impl BackupService {
         };
         let bare_paths = matches!(kind, PackKind::LegacySnapshot { .. });
         let legacy_pack = bare_paths || matches!(&kind, PackKind::Manifest(m)
-            if matches!(m.app_version.trim_start_matches('v').split('.').next(), Some("2")));
+            if (m.schema_version==1 && m.app_version.trim().is_empty()) || matches!(m.app_version.trim_start_matches('v').split('.').next(), Some("2")));
         let timestamp = chrono::Utc::now().format("%Y%m%d_%H%M%S").to_string();
         let safety_filename = format!("pre_restore_{}.zip", timestamp);
         let safety_path = ensure_backups_dir().join(&safety_filename);
@@ -530,6 +532,24 @@ impl BackupService {
         let mut total_bytes = 0u64;
         let mut failures: Vec<String> = Vec::new();
         let mut restored_settings = None;
+        let mut prepared = std::collections::BTreeMap::new();
+        if legacy_pack {
+            let mut size=0u64;
+            for i in 0..archive.len(){
+                let mut entry=archive.by_index(i).map_err(|e|e.to_string())?;
+                if entry.is_dir(){continue}
+                let name=entry.name().replace('\\',"/");
+                let path=Self::sanitize_zip_rel(name.strip_prefix("files/").unwrap_or(&name))?;
+                if !legacy::core(&path){continue}
+                size=size.saturating_add(entry.size());
+                if size>1024*1024*1024{return Err("Legacy JSON exceeds 1 GiB".into())}
+                let mut bytes=Vec::new();
+                entry.read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+                let data=serde_json::from_slice(bytes.strip_prefix(&[239,187,191]).unwrap_or(&bytes)).map_err(|e|format!("{path}: {e}"))?;
+                if prepared.insert(path,data).is_some(){return Err("Duplicate legacy JSON entry".into())}
+            }
+            legacy::prepare(&mut prepared)?;
+        }
         for i in 0..archive.len() {
             let mut zf = match archive.by_index(i) {
                 Ok(zf) => zf,
@@ -538,7 +558,7 @@ impl BackupService {
                     continue;
                 }
             };
-            let zname = zf.name().to_string();
+            let zname = zf.name().replace('\\',"/");
             if zname.ends_with('/') {
                 continue;
             }
@@ -580,6 +600,7 @@ impl BackupService {
                 failures.push(format!("{}: resolved outside the data root", rel0));
                 continue;
             }
+            if legacy_pack && (legacy::core(&target_rel) || target_rel=="app/data/ui_kv.json"){continue}
             let entry_size = zf.size();
             if entry_size > MAX_RESTORE_FILE_BYTES {
                 failures.push(format!(
@@ -629,6 +650,15 @@ impl BackupService {
                     .collect::<Vec<_>>()
                     .join("; ")
             ));
+        }
+        let mut prepared:Vec<_>=prepared.into_iter().collect();
+        prepared.sort_by_key(|(rel,_)|rel=="app/configuration/characters.json");
+        for (rel,json) in prepared {
+            let dest=PathResolver::resolve_write(&rel);
+            PathResolver::ensure_parent_dir(&dest).map_err(|e|e.to_string())?;
+            crate::services::storage::StorageService::atomic_write_bytes(&dest,&serde_json::to_vec_pretty(&json).map_err(|e|e.to_string())?)?;
+            if rel==SETTINGS_REL {restored_settings=Some(dest);}
+            applied_count+=1;
         }
         rebase_restored_asset_paths();
         let (migrated_steps, migration_notes) = if legacy_pack {

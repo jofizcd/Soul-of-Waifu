@@ -28,8 +28,15 @@ pub fn sherpa_lib_name() -> &'static str {
         "libsherpa-onnx-c-api.so"
     }
 }
+pub fn voice_cuda_dir() -> Option<PathBuf> {
+    if !cfg!(all(target_os="windows",target_arch="x86_64")) {return None}
+    let d=crate::services::PathResolver::resolve_owned("app/utils/sherpa-onnx-win-x64-cuda");
+    ["verified-v1.13.8","sherpa-onnx-c-api.dll","onnxruntime.dll","onnxruntime_providers_cuda.dll","cudnn64_9.dll","cudart64_12.dll"]
+        .iter().all(|name|d.join(name).is_file()).then_some(d)
+}
 fn candidate_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
+    if let Some(dir)=voice_cuda_dir() {dirs.push(dir);}
     let runtime_dir = sherpa_runtime_dir_name();
     dirs.push(crate::services::PathResolver::resolve(&format!(
         "app/utils/{}",
@@ -158,6 +165,9 @@ pub fn ensure_dll_path() {
         }
         if let Ok(joined) = std::env::join_paths(ordered.iter().map(Path::new)) {
             std::env::set_var("PATH", joined);
+        }
+        if let Err(e) = crate::services::voice::device::runtime() {
+            crate::services::AppLogger::warn("native_runtime",&format!("ORT unavailable: {e}"));
         }
     }
 }

@@ -1,3 +1,4 @@
+import { dialogStore } from '../stores/dialog.svelte';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { sendSummary } from '../api/chat-client';
 import { i18n } from '../i18n/translations.svelte';
@@ -41,6 +42,7 @@ export async function generateImageForMessage(
   messageId: string,
   options: GenerateMessageImageOptions = {},
 ): Promise<void> {
+  options = {...options, expectedChatKey:options.expectedChatKey ?? activeImageChatKey()};
   const automatic = options.automatic === true;
   if (options.expectedChatKey && activeImageChatKey() !== options.expectedChatKey) return;
   if (!settingsStore.imageGen.enabled) return;
@@ -90,7 +92,11 @@ export async function generateImageForMessage(
           },
         )
       : '';
+    const pos = chatStore.messages.findIndex(m=>m.id===messageId);
+    const history=chatStore.messages.slice(Math.max(0,pos-8),pos).filter(m=>!m.error && !m.isStreaming)
+      .map(m=>({speaker:m.senderName, text:String(m.text||'').slice(-650)}));
     const promptRequest = buildImagePromptMessages({
+      history,
       characterName,
       characterDescription,
       scene,
@@ -115,7 +121,7 @@ export async function generateImageForMessage(
 
         { maxTokens: 512, temperature: 0.2, topP: 0.8 },
       );
-      const prompt = cleanImagePromptResult(rawPrompt);
+      let prompt = cleanImagePromptResult(rawPrompt);
       if (!prompt) {
         throw new Error(
           'IMAGE_PROMPT_LLM_EMPTY: the image prompt model returned no usable prompt. ' +
@@ -123,6 +129,12 @@ export async function generateImageForMessage(
         );
       }
       if (options.expectedChatKey && activeImageChatKey() !== options.expectedChatKey) return null;
+      if(settingsStore.imageGen.reviewPrompt){
+        const ru=i18n.localeCode==='ru';
+        const approved=await dialogStore.prompt(ru?'Промпт изображения':'Image prompt',characterName,prompt,'',ru?'Создать':'Generate',undefined,true);
+        if(!approved || activeImageChatKey()!==options.expectedChatKey || !chatStore.messages.includes(msg)) return null;
+        prompt=approved;
+      }
       return await imageStore.generate(prompt, characterName, { messageId, fromPipeline: true });
     });
     if (!res) {

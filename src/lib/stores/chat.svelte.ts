@@ -176,8 +176,11 @@ export interface CharacterItem {
   supertonic_lang?: string;
   supertonic_sid?: number;
   supertonic_speed?: number;
+  fish_model?: string;
+  fish_speed?: number;
   tts_volume?: number;
   rvc_enabled?: boolean;
+  rvc_strict?: boolean;
   rvc_file?: string;
   rvc_f0up_key?: number;
   rvc_index_rate?: number;
@@ -840,7 +843,10 @@ class ChatStore {
       this.observedReplyTokens,
     ),
   );
-  lastAssembledPrompt = $state<AssembledPrompt | null>(null);
+  private lastAssembly = $state<{key:string; prompt:AssembledPrompt} | null>(null);
+  private get assemblyKey(){ return JSON.stringify([this.activeCharacterId,this.activeChatId,this.contextMaxTokens,this.chatMaxOutputTokens]); }
+  get lastAssembledPrompt(){return this.lastAssembly?.key===this.assemblyKey ? this.lastAssembly.prompt : null}
+  set lastAssembledPrompt(prompt:AssembledPrompt|null){this.lastAssembly=prompt?{key:this.assemblyKey,prompt}:null}
 
 
   loreRuntimeState: LoreRuntimeState = {};
@@ -974,9 +980,12 @@ class ChatStore {
   }
 
 
+  private previewKey = '';
   private previewCache: AssembledPrompt | null = null;
 
   currentAssembledPrompt = $derived.by(() => {
+    const key = this.assemblyKey;
+    if(this.previewKey!==key){this.previewCache=null; this.previewKey=key;}
     if (this.isStreaming || this.stoppingTurn) return this.previewCache;
     const out = this.getAssembledPrompt('');
     if (out) this.previewCache = out;
@@ -2240,6 +2249,21 @@ class ChatStore {
       reasoningEffort: llm?.reasoningEffort || 'medium',
       enableReasoningMode: llm?.enableReasoningMode ?? false,
       enableAdvancedSampling: llm?.enableAdvancedSampling ?? false,
+      minPEnabled: llm?.minPEnabled,
+      dynamicTempEnabled: llm?.dynamicTempEnabled,
+      xtcEnabled: llm?.xtcEnabled,
+      topKEnabled: llm?.topKEnabled,
+      topK: llm?.topK,
+      repeatEnabled: llm?.repeatEnabled,
+      repeatPenalty: llm?.repeatPenalty,
+      repeatLastN: llm?.repeatLastN,
+      dryPenaltyLastN: llm?.dryPenaltyLastN,
+      dryEnabled: llm?.dryEnabled,
+      adaptivePEnabled: llm?.adaptivePEnabled,
+      adaptiveTarget: llm?.adaptiveTarget,
+      adaptiveDecay: llm?.adaptiveDecay,
+      topNSigmaEnabled: llm?.topNSigmaEnabled,
+      topNSigma: llm?.topNSigma,
       minP: llm?.minP,
       dynamicTempMin: llm?.dynamicTempMin,
       dynamicTempMax: llm?.dynamicTempMax,
@@ -2588,7 +2612,7 @@ class ChatStore {
       loreState: isolatedLore ? JSON.parse(JSON.stringify(this.loreRuntimeState)) : this.loreRuntimeState,
       timeContext,
     });
-    this.lastAssembledPrompt = assembled;
+    if (this.activeChatId===chatId && this.activeCharacter?.name===char?.name) this.lastAssembledPrompt = assembled;
 
     return {
       activeProvider,
@@ -2868,7 +2892,7 @@ class ChatStore {
       } catch (err) {
         appLogger.debug('chat', `lore rerank skipped: ${shortErr(err)}`);
       }
-      this.lastAssembledPrompt = assembled;
+      if (this.activeChatId===chatId && this.activeCharacter?.name===char?.name) this.lastAssembledPrompt = assembled;
       if (char?.name && memoryStore.hasLoadedMemory(char.name, chatId)) {
         memoryStore.lastSentTopicsText = assembled.systemBlocks
           .filter((block) => /^--- \[(?:DEEP MEMORY|DIARY ENTRY):/.test(block.content))

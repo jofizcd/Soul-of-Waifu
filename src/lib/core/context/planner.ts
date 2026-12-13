@@ -23,6 +23,7 @@ export function computeResponseReserve(
   }
   const hardCap = Math.floor(maxContext * RESERVE_MAX_RATIO);
   const floor = Math.min(MIN_RESPONSE_RESERVE, Math.floor(maxContext * 0.12));
+  if (desired > 0) return Math.min(desired, Math.max(0, maxContext - Math.min(512, Math.ceil(maxContext * 0.1))));
   const samples = observedReplyTokens
     .filter((n) => Number.isFinite(n) && n > 0)
     .slice(-RESERVE_SAMPLE_WINDOW)

@@ -4,6 +4,8 @@ use crate::services::path_resolver::PathResolver;
 pub const CANONICAL_TTS_ENGINES: &[&str] = &[
     "Edge-TTS",
     "Supertonic",
+    "Pocket TTS",
+    "Fish Audio",
     "Kokoro",
     "Piper",
     "Custom",
@@ -75,59 +77,14 @@ impl TtsSttService {
     }
     pub fn is_hallucination(text: &str) -> bool {
         let clean = text.trim();
-        if clean.len() <= 2 {
+        if !clean.chars().any(|c| c.is_alphanumeric()) {
             return true;
         }
-        let lower = clean.to_lowercase();
-        CANONICAL_STT_HALLUCINATIONS.iter().any(|h| lower.contains(&h.to_lowercase()))
+        let lower = clean.trim_end_matches(['.', '!', '?']).to_lowercase();
+        CANONICAL_STT_HALLUCINATIONS.iter().any(|h| lower == h.trim_end_matches(['.', '!', '?']).to_lowercase())
     }
     pub fn list_rvc_models() -> Vec<RvcModelInfo> {
-        let dir = PathResolver::resolve("assets/rvc_models");
-        let mut models = Vec::new();
-        if let Ok(entries) = std::fs::read_dir(&dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    let folder_name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
-                    let mut pth_file = None;
-                    let mut index_file = None;
-                    if let Ok(sub_entries) = std::fs::read_dir(&path) {
-                        for sub_entry in sub_entries.flatten() {
-                            let sp = sub_entry.path();
-                            if let Some(ext) = sp.extension().and_then(|s| s.to_str()) {
-                                if ext.eq_ignore_ascii_case("pth") {
-                                    pth_file = Some(sp.to_string_lossy().replace('\\', "/"));
-                                } else if ext.eq_ignore_ascii_case("index") {
-                                    index_file = Some(sp.to_string_lossy().replace('\\', "/"));
-                                }
-                            }
-                        }
-                    }
-                    if let Some(pth) = pth_file {
-                        models.push(RvcModelInfo {
-                            id: folder_name.to_lowercase().replace(' ', "_"),
-                            name: folder_name,
-                            pth_path: pth,
-                            index_path: index_file,
-                        });
-                    }
-                } else if path.is_file() {
-                    let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
-                    if ext.eq_ignore_ascii_case("pth") {
-                        let stem = path.file_stem().unwrap_or_default().to_string_lossy().to_string();
-                        let pth = path.to_string_lossy().replace('\\', "/");
-                        models.push(RvcModelInfo {
-                            id: stem.to_lowercase().replace(' ', "_"),
-                            name: stem,
-                            pth_path: pth,
-                            index_path: None,
-                        });
-                    }
-                }
-            }
-        }
-        models.sort_by(|a, b| a.name.cmp(&b.name));
-        models
+        crate::services::voice::conversion::catalog()
     }
     pub fn resolve_character_audio_dir(char_name: &str) -> PathBuf {
         let safe_char = PathResolver::sanitize_file_component(char_name);

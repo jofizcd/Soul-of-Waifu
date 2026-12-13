@@ -120,7 +120,7 @@
     if (memoryStore.isGeneratingDiary) return 'diary';
     return null;
   });
-  const selectedProvider = $derived(chatStore.activeProviderName || 'Local LLM');
+  const selectedProvider = $derived(nav.activeTab === 'chat' && chatStore.activeCharacterId ? chatStore.activeProviderName || 'Local LLM' : 'Local LLM');
   const selectedProviderHasKey = $derived.by<boolean>(() => {
     const keys = (settingsStore as any).apiProviders?.apiKeys || {};
     const key = keys[selectedProvider];
@@ -347,7 +347,15 @@
           {/if}
         </div>
       {/if}
-      <button
+      {#if genSpeedActive}
+            <span
+              class="font-mono text-[9.5px] block text-center text-white/50 whitespace-nowrap shrink-0 "
+              title={i18n.t.sidebar.engine.genSpeedHint}
+            >
+              {genSpeedLabel}
+            </span>
+          {/if}
+<button
         type="button"
         onclick={handleEnginePanelClick}
         use:tooltip={{ text: engineTooltip, position: 'right' }}
@@ -371,14 +379,7 @@
               <span class="inline-block" in:fade={{ duration: 160 }}>{statusText}</span>
             {/key}
           </span>
-          {#if genSpeedActive}
-            <span
-              class="font-mono text-[9.5px] text-emerald-300 whitespace-nowrap shrink-0 animate-pulse"
-              title={i18n.t.sidebar.engine.genSpeedHint}
-            >
-              {genSpeedLabel}
-            </span>
-          {/if}
+
         </div>
         <div class="min-h-[14px] flex flex-col justify-center">
           {#key engineDetailKey}

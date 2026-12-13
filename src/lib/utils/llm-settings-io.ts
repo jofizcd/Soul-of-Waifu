@@ -19,6 +19,8 @@ export const LLM_DISK_FIELDS: Array<[string, string, LlmDiskKind]> = [
   ['gpu_layers', 'gpuLayers', 'number'],
   ['main_gpu', 'mainGpu', 'number'],
   ['tensor_split', 'tensorSplit', 'string'],
+  ['moe_cache_mib','moeCacheMib','number'],
+  ['moe_cache_cpu_share','moeCacheCpuShare','number'],
   ['cpu_moe_layers', 'cpuMoeLayers', 'number'],
   ['llm_batch_size', 'promptBatchSize', 'number'],
   ['cpu_threads', 'cpuThreads', 'number'],
@@ -31,6 +33,21 @@ export const LLM_DISK_FIELDS: Array<[string, string, LlmDiskKind]> = [
   ['mmproj_enabled', 'mmprojEnabled', 'boolean'],
   ['mmproj_file', 'mmprojFile', 'string'],
   ['adv_sampling', 'enableAdvancedSampling', 'boolean'],
+  ['adaptive_p_enabled', 'adaptivePEnabled', 'boolean'],
+  ['adaptive_target', 'adaptiveTarget', 'number'],
+  ['adaptive_decay', 'adaptiveDecay', 'number'],
+  ['top_n_sigma_enabled', 'topNSigmaEnabled', 'boolean'],
+  ['top_n_sigma', 'topNSigma', 'number'],
+  ['min_p_enabled', 'minPEnabled', 'boolean'],
+  ['dyn_temp_enabled', 'dynamicTempEnabled', 'boolean'],
+  ['xtc_enabled', 'xtcEnabled', 'boolean'],
+  ['top_k_enabled', 'topKEnabled', 'boolean'],
+  ['top_k', 'topK', 'number'],
+  ['repeat_enabled', 'repeatEnabled', 'boolean'],
+  ['repeat_penalty', 'repeatPenalty', 'number'],
+  ['repeat_last_n', 'repeatLastN', 'number'],
+  ['dry_penalty_last_n', 'dryPenaltyLastN', 'number'],
+  ['dry_enabled', 'dryEnabled', 'boolean'],
   ['min_p', 'minP', 'number'],
   ['dyn_temp_min', 'dynamicTempMin', 'number'],
   ['dyn_temp_max', 'dynamicTempMax', 'number'],
@@ -68,16 +85,29 @@ export function serializeLocalLlmForDisk(llm: Record<string, any>): Record<strin
   }
   return out;
 }
+export function inferSamplerSwitches(values: Record<string, unknown>) {
+  const switches: Record<string, boolean> = {};
+  for (const [key, amount] of [['minPEnabled', 'minP'], ['xtcEnabled', 'xtcProbability'], ['dryEnabled', 'dryMultiplier']]) {
+    if (values[key] === undefined && values[amount] !== undefined) switches[key] = Number(values[amount]) > 0;
+  }
+  if (values.dynamicTempEnabled === undefined && values.dynamicTempMin !== undefined && values.dynamicTempMax !== undefined) {
+    switches.dynamicTempEnabled = Number(values.dynamicTempMin) > 0 && Number(values.dynamicTempMax) > Number(values.dynamicTempMin);
+  }
+  return switches;
+}
 export function applyLocalLlmFromDisk<T extends Record<string, any>>(llm: T, ms: Record<string, any>): { llm: T; applied: number } {
   if (!ms || typeof ms !== 'object') return { llm, applied: 0 };
+  const loaded: Record<string, unknown> = {};
   let applied = 0;
   for (const [diskKey, prop, kind] of LLM_DISK_FIELDS) {
     if (!(diskKey in ms)) continue;
     const v = coerce(kind, (ms as Record<string, any>)[diskKey]);
     if (v !== undefined) {
       (llm as Record<string, any>)[prop] = v;
+      loaded[prop] = v;
       applied++;
     }
   }
+  Object.assign(llm, inferSamplerSwitches(loaded));
   return { llm, applied };
 }

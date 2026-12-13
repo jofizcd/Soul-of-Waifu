@@ -1,3 +1,5 @@
+import { renderChatMarkdown } from './markdown.js';
+
 let currentCharacter = "";
 let currentChatId = "";
 let userName = "User";
@@ -489,11 +491,14 @@ function extractThoughtsAndEmotion(rawText) {
 }
 
 const SAFE_HTML_TAGS = new Set([
-    'a', 'b', 'blockquote', 'br', 'code', 'del', 'em', 'h1', 'h2', 'h3', 'h4',
+    'button', 'div', 'span', 'a', 'b', 'blockquote', 'br', 'code', 'del', 'em', 'h1', 'h2', 'h3', 'h4',
     'h5', 'h6', 'hr', 'i', 'img', 'li', 'ol', 'p', 'pre', 's', 'strong',
     'table', 'tbody', 'td', 'th', 'thead', 'tr', 'u', 'ul'
 ]);
 const SAFE_HTML_ATTRS = {
+    button: new Set(['type', 'data-sow-copy']),
+    div: new Set(['data-sow-code']),
+    span: new Set(['class']),
     a: new Set(['href', 'title']),
     img: new Set(['src', 'alt', 'title', 'width', 'height']),
     code: new Set(['class']),
@@ -511,8 +516,6 @@ function isSafeUrl(value, allowImageData) {
     return false;
 }
 
-// Allowlist sanitizer for marked output. Model output and imported cards are
-// untrusted, so raw HTML, event handlers, scripts and javascript: URLs must die.
 function sanitizeHtml(html) {
     const tpl = document.createElement('template');
     tpl.innerHTML = String(html || '');
@@ -529,7 +532,7 @@ function sanitizeHtml(html) {
         const allowedAttrs = SAFE_HTML_ATTRS[tag] || new Set();
         for (const attr of Array.from(el.attributes)) {
             const name = attr.name.toLowerCase();
-            if (!allowedAttrs.has(name)) {
+            if (name !== 'style' && !allowedAttrs.has(name)) {
                 el.removeAttribute(attr.name);
                 continue;
             }
@@ -554,23 +557,31 @@ function sanitizeHtml(html) {
     return tpl.innerHTML;
 }
 
-function formatMessageContent(text) {
-    if (!text) return "";
-    if (typeof marked !== 'undefined' && marked && typeof marked.parse === 'function') {
-        try {
-            return sanitizeHtml(marked.parse(text));
-        } catch (e) {
-            console.warn("[Markdown] marked.parse fallback:", e);
-        }
-    }
-    return escapeHtml(text)
-        .replace(/```([\s\S]*?)```/g, '<pre><code>$1</code></pre>')
-        .replace(/`([^`]+)`/g, '<code>$1</code>')
-        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-        .replace(/\*([^*]+)\*/g, '<em>$1</em>')
-        .replace(/\n\n+/g, '<br><br>')
-        .replace(/\n/g, '<br>');
+function resolveUserName(text, name = userName) {
+    return text.replace(/\{\{\s*user\s*\}\}/gi, () => name);
 }
+
+function formatMessageContent(text) {
+    const html = renderChatMarkdown(text, { copy: t("copy"), copied: t("copied") });
+    return sanitizeHtml(resolveUserName(html, escapeHtml(userName)));
+}
+
+document.addEventListener("click", async (event) => {
+    const button = event.target.closest?.("button[data-sow-copy]");
+    const code = button?.closest("[data-sow-code]")?.querySelector("pre");
+    if (!code) return;
+    try {
+        await navigator.clipboard.writeText(code.textContent);
+        showToast(t("copied"));
+    } catch {
+        const range = document.createRange();
+        range.selectNodeContents(code);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        showToast(t("copyFailed"));
+    }
+});
 
 let audioCtx = null;
 function playPop(forUser = false) {
@@ -1303,6 +1314,7 @@ function handleAvatarTelemetry(volume) {
 }
 
 function applyUserIdentity(config) {
+    const previousName = userName;
     userName = (config && config.user_name) || "User";
     userAvatarUrl = (config && config.user_avatar_url) || "";
     const nameEl = document.getElementById('persona-name');
@@ -1325,6 +1337,17 @@ function applyUserIdentity(config) {
             avatarEl.classList.add('hidden');
         }
     }
+    if (previousName !== userName) {
+        for (const row of chatContainer.querySelectorAll('.message-row[data-raw-text]')) {
+            const raw = row.dataset.rawText;
+            if (!/\{\{\s*user\s*\}\}/i.test(raw)) continue;
+            const { cleanText, thought } = extractThoughtsAndEmotion(raw);
+            const content = row.querySelector('.msg-content');
+            const thoughts = row.querySelector('.thought-content');
+            if (content) content.innerHTML = formatMessageContent(cleanText);
+            if (thoughts) thoughts.innerHTML = formatMessageContent(thought);
+        }
+    }
     const userBubbles = chatContainer.querySelectorAll('.message-row[data-side="user"]');
     userBubbles.forEach((row) => {
         const author = row.querySelector('.bubble-author');
@@ -1341,11 +1364,17 @@ function applyUserIdentity(config) {
     });
 }
 
+let identityRequest = 0;
 async function refreshUserIdentity() {
+    const request = ++identityRequest;
+    const character = currentCharacter;
     try {
-        const resp = await authFetch('/api/config');
+        const resp = await authFetch('/api/config?character=' + encodeURIComponent(character));
         if (!resp.ok) return;
-        applyUserIdentity(await resp.json());
+        const config = await resp.json();
+        if (request === identityRequest && character === currentCharacter && config.active_character === character) {
+            applyUserIdentity(config);
+        }
     } catch (e) {
         console.warn("[Config] persona refresh failed:", e);
     }
@@ -1510,6 +1539,7 @@ async function init() {
                 const swData = await sw.json().catch(() => ({}));
                 if (swData.chat_id) currentChatId = swData.chat_id;
             } catch (_) {}
+            if (targetChar !== config.active_character) await refreshUserIdentity();
             charNameElement.innerText = currentCharacter;
             charAvatarElement.src = withToken(`/api/avatar/${encodeURIComponent(currentCharacter)}`);
             renderCharacters();
@@ -1607,11 +1637,10 @@ function renderCharacters(filter = "") {
 
                 renderCharacters();
 
+                await refreshUserIdentity();
                 await Promise.all([loadHistory(true), loadChats(), loadVariables()]);
 
                 loadAvatar(currentCharacter).catch(err => console.warn("Avatar load background warning:", err));
-                void refreshUserIdentity();
-
                 connectWebSocket();
                 if (ws && ws.readyState === WebSocket.OPEN) {
                     statusTextElement.innerText = t("online");
@@ -2443,7 +2472,7 @@ function createMessageElement(text, side, id, meta = {}) {
         try {
             const raw = row.dataset.rawText || "";
             const { cleanText } = extractThoughtsAndEmotion(raw);
-            await navigator.clipboard.writeText(cleanText || raw);
+            await navigator.clipboard.writeText(resolveUserName(cleanText || raw));
             showToast(t("copied"));
         } catch (err) {
             showToast(t("copyFailed"));

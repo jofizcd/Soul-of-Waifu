@@ -1,3 +1,4 @@
+import { inferSamplerSwitches } from './llm-settings-io';
 export const LLM_PRESETS_KEY = 'llm_presets';
 export const UI_STATE_KEY = 'ui_state';
 export interface UiStateShape {
@@ -50,7 +51,7 @@ export function applyLlmPresetsFromDisk(
   let applied = 0;
   for (const [k, v] of Object.entries(src as Record<string, unknown>)) {
     if (typeof k === 'string' && k && v && typeof v === 'object' && !Array.isArray(v)) {
-      presets[k] = { ...(presets[k] || {}), ...(v as Record<string, unknown>) };
+      presets[k] = { ...(presets[k] || {}), ...inferSamplerSwitches(v as Record<string, unknown>), ...(v as Record<string, unknown>) };
       applied++;
     }
   }
