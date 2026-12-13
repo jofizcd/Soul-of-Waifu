@@ -306,20 +306,27 @@ class ModelsStore {
       console.warn('[ModelsStore] Failed to get server status:', err);
     }
   }
-  resolveMmprojAutoFile(): string {
+  resolveMmprojAutoFile(modelPath?: string): string {
     if (!this.models.length) return '';
-    const active =
-      this.models.find((m) => m.id === this.selectedModelId)?.fileName ??
-      this.models.find((m) => m.isLoaded)?.fileName ??
-      '';
+    const path = modelPath ??
+      this.models.find(m => m.id === this.selectedModelId)?.fullPath ??
+      this.models.find(m => m.isLoaded)?.fullPath;
+    if (!path) return '';
     const cands = this.models.filter((m) => /mm[-_]?proj|vision[-_]?proj|projector/i.test(m.fileName));
-    if (!active) return cands.length === 1 ? cands[0].fileName : '';
-    const base = active.replace(/\.gguf$/i, '');
-    const sep = base.search(/[-_]/);
-    const prefix = (sep > 0 ? base.slice(0, sep) : base).toLowerCase();
-    if (!prefix) return '';
-    const hit = cands.filter((m) => m.fileName.toLowerCase().includes(prefix));
-    return hit.length === 1 ? hit[0].fileName : '';
+    const directory = (file: string) => file.replace(/[^/\\]+$/, '');
+    const local = cands.filter(m => directory(m.fullPath) === directory(path));
+    const base = path.split(/[/\\]/).pop()!.replace(/\.gguf$/i, '').toLowerCase();
+    const family = base.replace(/(?:[-_.]i1)?[-_.](?:i?q\d[\w-]*|bf16|f16|f32)$/i, '');
+    const candidates = local.length ? local : cands;
+    const exact = candidates.filter(m => m.fileName.toLowerCase().includes(family));
+    if (family && exact.length === 1) return exact[0].fullPath;
+    const prefix = base.split(/[-_]/)[0];
+    const siblings = this.models.filter(m => directory(m.fullPath) === directory(path) && !cands.includes(m));
+    if (local.length === 1 && siblings.length === 1 && siblings[0].fullPath === path) return local[0].fullPath;
+    const matches = candidates.filter(m => prefix && m.fileName.toLowerCase().includes(prefix));
+    const sameFamily = siblings.filter(m => m.fileName.toLowerCase().split(/[-_]/)[0] === prefix);
+    if (sameFamily.length > 1 || matches.length !== 1) return '';
+    return matches[0].fullPath;
   }
   private resolveExtraFile(fileName: string | undefined, kind: 'draft' | 'mmproj'): string {
     const name = (fileName || '').trim();
@@ -348,12 +355,16 @@ class ModelsStore {
       }
     }
     let mmprojPath = '';
-    if ((llm as { mmprojEnabled?: boolean }).mmprojEnabled) {
-      const manual = (llm as { mmprojFile?: string }).mmprojFile?.trim();
-      const file = manual || this.resolveMmprojAutoFile();
-      if (file) {
-        mmprojPath = this.resolveExtraFile(file, 'mmproj');
+    if (llm.mmprojEnabled) {
+      const manual = llm.mmprojFile?.trim();
+      const file = manual || this.resolveMmprojAutoFile(modelPath);
+      const matches = this.models.filter(m => m.fullPath === file || m.fileName.toLowerCase() === file.toLowerCase());
+      if (!file || matches.length !== 1) {
+        const message = i18n.t.settings.llm.draftVision.mmprojNoFileHint;
+        sow_toast(message, 'Local LLM', 'warning', 6000);
+        throw new Error(message);
       }
+      mmprojPath = matches[0].fullPath;
     }
     return {
       modelPath,
@@ -399,6 +410,7 @@ class ModelsStore {
 
     this.isLoading = true;
     try {
+      if (settingsStore.localLlm.mmprojEnabled) this.models = await scanLocalModels(this.modelsDir);
       const config = this.buildLaunchConfig(targetModel);
       appLogger.info('local-llm', `start requested: model="${targetModel}" ctx=${config.contextSize} layers=${config.gpuLayers}`);
       const res = await startLocalServer(config);

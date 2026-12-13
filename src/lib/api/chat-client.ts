@@ -717,11 +717,33 @@ function parseOneShotChatCompletion(raw: unknown): {
   return { text: text.trim(), thought: thought.trim(), toolCalls };
 }
 
+async function verifyLocalVision(endpoint: string, signal?: AbortSignal) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2000);
+  let vision: unknown;
+  try {
+    const response = await providerFetch(endpoint.replace(/\/v1\/chat\/completions$/, '/props'), {
+      method: 'GET',
+      signal: signal ? combineFetchSignals(signal, controller.signal) : controller.signal,
+    });
+    if (response.ok) vision = (await response.json())?.modalities?.vision;
+  } catch {
+    if (signal?.aborted) throw new Error('ABORTED');
+  } finally {
+    clearTimeout(timer);
+  }
+  if (signal?.aborted) throw new Error('ABORTED');
+  if (vision === false) throw new Error('VISION_UNAVAILABLE');
+}
+
 export async function fetchOpenAiSse(
   endpoint: string, headers: Record<string, string>, payload: Record<string, unknown>,
   cb: StreamCallbacks,
   timeouts?: { ttfbMs?: number; idleMs?: number; method?: string },
 ): Promise<{ text: string; thought: string; toolCalls?: CollectedToolCall[] }> {
+  if (timeouts?.method === 'Local LLM' && Array.isArray(payload.messages) && payload.messages.some(hasImagePart)) {
+    await verifyLocalVision(endpoint, cb.signal);
+  }
   const dflt = sseTimeoutsFor(typeof timeouts?.method === 'string' ? timeouts.method : '');
   const ttfbMs = timeouts?.ttfbMs ?? dflt.ttfbMs;
   const idleMs = timeouts?.idleMs ?? dflt.idleMs;
@@ -987,19 +1009,19 @@ export function visionPolicy(method: string | undefined | null, model: string | 
 }
 
 
-const visionRejected = new Set<string>();
+const visionRejected = new Map<string, number>();
 
 const visionKey = (method: string | undefined, model: string | undefined): string =>
   `${(method || '').toLowerCase()} ${(model || '').toLowerCase()}`;
 
 
 export function isVisionRejected(method: string | undefined, model: string | undefined): boolean {
-  return visionRejected.has(visionKey(method, model));
+  return (visionRejected.get(visionKey(method, model)) ?? 0) > Date.now();
 }
 
 
 export function markVisionRejected(method: string | undefined, model: string | undefined): void {
-  visionRejected.add(visionKey(method, model));
+  if (method !== 'Local LLM' && method !== 'Player2') visionRejected.set(visionKey(method, model), Date.now() + 60_000);
 }
 
 
@@ -1010,8 +1032,8 @@ export function resetVisionCapability(): void {
 
 export function looksLikeVisionRejection(err: unknown): boolean {
   const text = String((err as { message?: unknown })?.message ?? err ?? '');
-  if (!/HTTP_4\d\d|LLAMA_|ABORTED/i.test(text)) return false;
-  return /image|vision|multimodal|multi-modal|mmproj|content[-_ ]?(type|part)|unsupported/i.test(text);
+  if (looksLikeContextOverflow(err) || /ABORTED|HTTP_(401|403|429)/i.test(text)) return false;
+  return /mmproj|multimodal projector|image[_ -]?url|(?:images?|vision|multimodal|multi-modal).{0,80}(?:unsupported|not supported|not allowed|not enabled|not available|not loaded|invalid)|(?:does not support|doesn't support|cannot process|unsupported|invalid|only supports text).{0,80}(?:images?|vision|multimodal|multi-modal)|VISION_UNAVAILABLE/i.test(text);
 }
 
 export function looksLikeContextOverflow(err: unknown): boolean {
@@ -1232,7 +1254,7 @@ export async function fetchAnthropicSse(
       let detail = '';
       try { detail = await response.text(); } catch {}
       appLogger.warn('chat-client', `Anthropic error: ${response.status} ${detail.slice(0, 300)}`);
-      throw new Error(`HTTP_${response.status}`);
+      throw new Error(`HTTP_${response.status}${looksLikeVisionRejection(detail) ? ' VISION_UNAVAILABLE' : ''}`);
     }
     const state = { thought: '', speech: '' };
     let inThink = false;
@@ -1360,6 +1382,7 @@ async function sendViaActiveProviderOnce(
   const resolved = resolveActiveProvider(snapshot);
 
 
+  if (messages.some(hasImagePart) && visionPolicy(resolved.method, resolved.model) === 'skip') throw new Error('VISION_UNAVAILABLE');
   const providerMaxTokens =
     opts?.maxTokens !== undefined
       ? opts.maxTokens
@@ -1389,7 +1412,7 @@ async function sendViaActiveProviderOnce(
     ...(resolved.extraBody || {}),
     ...(opts?.temperature !== undefined ? { temperature: opts.temperature } : {}),
     ...(opts?.topP !== undefined ? { top_p: opts.topP } : {}),
-    max_tokens: maxTokens,
+    [resolved.extraBody?.max_completion_tokens !== undefined ? 'max_completion_tokens' : 'max_tokens']: maxTokens,
     ...(opts?.frequencyPenalty !== undefined ? { frequency_penalty: opts.frequencyPenalty } : {}),
     ...(opts?.presencePenalty !== undefined ? { presence_penalty: opts.presencePenalty } : {}),
     ...(opts?.stop ? { stop: opts.stop } : {}),
@@ -1822,8 +1845,7 @@ export async function runToolLoop(
   let iterations = 0;
   let roundText = '';
   let roundEmitted = false;
-  let pendingImage: string | null = null;
-  let pendingBlindNotice = false;
+  const pendingImages: string[] = [];
   let billedCalls = 0;
   let longLoopStopped = false;
 
@@ -1850,33 +1872,20 @@ export async function runToolLoop(
     let roundOut = '';
 
     for (let attempt = 0; attempt < 4; attempt++) {
-      const blind =
-        pendingBlindNotice ||
-        isVisionRejected(resolved.method, resolved.model) ||
-        visionPolicy(resolved.method, resolved.model) === 'skip';
-      let roundMessages = blind ? stripImagesFromMessages(working) : working;
-      if (pendingImage || pendingBlindNotice) {
-        const shot = pendingImage;
-        pendingImage = null;
-        pendingBlindNotice = false;
-        roundMessages = roundMessages.concat(
-          blind
-            ? {
-                role: 'user',
-                content:
-                  'A screenshot of the screen was captured, but this model cannot see images. ' +
-                  'Describe what you would need instead; never claim to see the screen.',
-              }
-            : {
-                role: 'user',
-                content: [
-                  { type: 'text', text: "Screenshot of the user's screen, captured a moment ago:" },
-                  { type: 'image_url', image_url: { url: shot! } },
-                ],
-              },
-        );
+      const roundMessages = [...working];
+      if (pendingImages.length) {
+        if (opts?.allowToolImages?.() === false) throw new Error('VISION_PERMISSION_REVOKED');
+        roundMessages.push({
+          role: 'user',
+          content: [
+            { type: 'text', text: "Screenshot of the user's screen, captured a moment ago:" },
+            ...pendingImages.map(url => ({ type: 'image_url' as const, image_url: { url } })),
+          ],
+        });
       }
-      const roundHasImage = !blind && roundMessages.some((m) => hasImagePart(m));
+      if (roundMessages.some(hasImagePart) && visionPolicy(resolved.method, resolved.model) === 'skip') {
+        throw new Error('VISION_UNAVAILABLE');
+      }
 
       const roundPromptTokens = estimatePromptTokens(roundMessages);
       const roundMaxTokens = clampGenerationTokens(
@@ -1926,7 +1935,7 @@ export async function runToolLoop(
             messages: roundMessages,
             stream: true,
             ...(resolved.extraBody || {}),
-            max_tokens: roundMaxTokens,
+            [resolved.extraBody?.max_completion_tokens !== undefined ? 'max_completion_tokens' : 'max_tokens']: roundMaxTokens,
           };
           if (resolved.method === 'Local LLM') {
             (payload as any).n_predict = roundMaxTokens;
@@ -1945,12 +1954,6 @@ export async function runToolLoop(
         }
         break;
       } catch (err) {
-        if (attempt === 0 && roundHasImage && looksLikeVisionRejection(err)) {
-          markVisionRejected(resolved.method, resolved.model);
-          pendingBlindNotice = true;
-          console.warn('[chat] endpoint rejected the image part; retrying this round without it');
-          continue;
-        }
         if (looksLikeContextOverflow(err) && attempt < 3 && working.length > 2) {
 
 
@@ -1972,6 +1975,7 @@ export async function runToolLoop(
       }
     }
 
+    pendingImages.length = 0;
     if (longLoopStopped) break;
 
     if (calls.length === 0) {
@@ -2022,7 +2026,8 @@ export async function runToolLoop(
       onEvent?.onToolResult?.(rec);
       const shot = imageResultDataUrl(result);
       if (shot) {
-        if (opts?.allowToolImages?.() !== false) pendingImage = shot;
+        if (opts?.allowToolImages?.() === false) throw new Error('VISION_PERMISSION_REVOKED');
+        pendingImages.push(shot);
         working.push({ role: 'tool', content: toolResultText(stripImageDataUrl(result)), tool_call_id: c.id });
         continue;
       }

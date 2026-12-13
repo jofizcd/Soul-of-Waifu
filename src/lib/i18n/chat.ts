@@ -56,6 +56,9 @@ export interface ChatTranslations {
     ttfbTimeout: string;
     ttfbTimeoutLocal: string;
     emptyResponse: string;
+    imageUnreadable: string;
+    localVision: string;
+    providerVision: string;
     localUnavailable: string;
     engineNotInstalled: string;
     networkError: string;
@@ -141,6 +144,9 @@ export const ruChat: ChatTranslations = {
     ttfbTimeout: '«{provider}» не ответил за 30 секунд. Нажмите «Повторить».',
     ttfbTimeoutLocal: 'Локальная модель не начала генерацию за 10 минут (даже без пинг-сигналов). Скорее всего сервер завис или модель не влезает в память. Проверьте статус в Хабе моделей и нажмите «Повторить».',
     emptyResponse: '«{provider}» вернул пустой ответ без токенов и без ошибки. Такое бывает при переполнении контекста локальной модели — уменьшите контекст/историю и нажмите «Повторить».',
+    imageUnreadable: 'Не удалось прочитать сохранённое изображение. Прикрепите его заново.',
+    localVision: 'llama.cpp не принял изображение. Выберите модель с поддержкой зрения и совместимый mmproj в настройках LLM, затем перезапустите модель.',
+    providerVision: '{provider} не принял изображение. Проверьте поддержку изображений у выбранной модели и формат файла.',
     localUnavailable: 'Не удалось соединиться с llama.cpp (:48596). Запустите модель в Хабе моделей и нажмите «Повторить».',
     engineNotInstalled: 'Бэкенд llama.cpp «{provider}» не установлен. Откройте Настройки → LLM и нажмите «Обновить движок», либо выберите другой бэкенд.',
     networkError: 'Сетевая ошибка: не удалось соединиться с «{provider}». Проверьте интернет/VPN и ключ, затем нажмите «Повторить». ({msg})',
@@ -226,6 +232,9 @@ export const enChat: ChatTranslations = {
     ttfbTimeout: '"{provider}" did not respond within 30 seconds. Press "Retry".',
     ttfbTimeoutLocal: 'The local model produced no tokens for 10 minutes (not even keep-alive pings). The server is likely stuck or the model does not fit in memory. Check status in the Model Hub and press "Retry".',
     emptyResponse: '"{provider}" returned an empty response with no tokens and no error. This happens on local context overflow — reduce context/history and press "Retry".',
+    imageUnreadable: 'Could not read the saved image. Please attach it again.',
+    localVision: 'llama.cpp rejected the image. Select a vision model and its matching mmproj in LLM settings, then restart the model.',
+    providerVision: '{provider} rejected the image. Check that the selected model accepts images and supports this file format.',
     localUnavailable: 'Could not connect to llama.cpp (:48596). Start a model in the Model Hub and press "Retry".',
     engineNotInstalled: 'The llama.cpp backend "{provider}" is not installed. Open Settings → LLM Settings and press "Update engine", or select another backend.',
     networkError: 'Network error: could not reach "{provider}". Check internet/VPN and the key, then press "Retry". ({msg})',

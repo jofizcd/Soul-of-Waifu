@@ -28,7 +28,7 @@ import { evaluateVariableTurn, type VariableDiffItem } from '../agents/variable-
 import { addItemToList, removeItemFromList, parseItemNameAndQty, hydrateCustomItemMetadata, clearCustomItemMetadata } from '../utils/item-analyzer';
 import { playPickupSound } from '../utils/rpg-audio';
 import { seedVariablesState, migrateVariablesState } from '../utils/variable-utils';
-import { chatSendWithTools, sendViaActiveProvider, resolveLocalEndpoint, sendSummary, sendSummaryDetailed, looksLikeContextOverflow, REASONING_EFFORT_TO_BUDGET, resolveChatProvider as resolveChatProviderFromNames } from '../api/chat-client';
+import { looksLikeVisionRejection, chatSendWithTools, sendViaActiveProvider, resolveLocalEndpoint, sendSummary, sendSummaryDetailed, looksLikeContextOverflow, REASONING_EFFORT_TO_BUDGET, resolveChatProvider as resolveChatProviderFromNames } from '../api/chat-client';
 import {
   resolveTranslateEngine,
   normalizeTranslateTarget,
@@ -1852,7 +1852,7 @@ class ChatStore {
         } else if (!vision) {
           fileBlocks.push(attachmentNoVisionNotice(a.name));
         } else {
-          fileBlocks.push(attachmentImageMarker(a.name));
+          throw new Error('ATTACHMENT_IMAGE_UNREADABLE');
         }
       } else {
         fileBlocks.push(attachmentTextBlock(a.name, a.text || ''));
@@ -2285,6 +2285,10 @@ class ChatStore {
     const t = i18n.t.chat.providerErrors;
     const fill = (tpl: string, extra?: Record<string, string>) =>
       tpl.replace('{provider}', activeProvider).replaceAll('{code}', extra?.code || '').replaceAll('{detail}', extra?.detail || '').replaceAll('{msg}', extra?.msg || '');
+    if (msg === 'ATTACHMENT_IMAGE_UNREADABLE') return t.imageUnreadable;
+    if (looksLikeVisionRejection(err)) {
+      return fill(activeProvider === 'Local LLM' ? t.localVision : t.providerVision);
+    }
     if (msg.startsWith('NEEDS_KEY:')) {
       const provider = msg.slice('NEEDS_KEY:'.length) || activeProvider;
       return t.needsKey.replace('{provider}', provider);

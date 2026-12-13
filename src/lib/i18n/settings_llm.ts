@@ -373,12 +373,12 @@ export const ruSettingsLlm: SettingsLlmTranslations = {
     mtpMaxTip: 'Сколько черновых токенов предсказывать за шаг (--spec-draft-n-max). Больше — быстрее, но промахи дороже. По умолчанию 16.',
     mmprojSection: 'VISION-ПРОЕКТОР (MMPROJ)',
     mmprojEnable: 'Включить mmproj',
-    mmprojEnableTip: 'Запускать сервер с --mmproj: проектор для понимания изображений мультимодальными моделями.',
+    mmprojEnableTip: 'Запускать сервер с --mmproj: проектор для понимания изображений мультимодальными моделями. После изменения перезапустите модель.',
     mmprojFileLabel: 'mmproj-файл',
     mmprojFileTip: 'GGUF-файл проектора из папки моделей, обычно вида *mmproj*.gguf.',
     mmprojFilePh: 'Выберите mmproj-файл…',
     mmprojAutoBadge: 'авто',
-    mmprojNoFileHint: 'Выберите mmproj-файл, иначе флаг не будет передан.',
+    mmprojNoFileHint: 'Не удалось однозначно определить mmproj. Выберите совместимый проектор в настройках LLM или отключите его для текстового режима.',
     clearFile: 'Очистить выбор'
   },
   prompting: {
@@ -600,12 +600,12 @@ export const enSettingsLlm: SettingsLlmTranslations = {
     mtpMaxTip: 'How many draft tokens to predict per step (--spec-draft-n-max). Higher is faster but misses cost more. Default 16.',
     mmprojSection: 'VISION PROJECTOR (MMPROJ)',
     mmprojEnable: 'Enable mmproj',
-    mmprojEnableTip: 'Launch the server with --mmproj: projector for image understanding by multimodal models.',
+    mmprojEnableTip: 'Launch the server with --mmproj: projector for image understanding by multimodal models. Restart the model after making changes.',
     mmprojFileLabel: 'mmproj file',
     mmprojFileTip: 'GGUF projector file from the models folder, usually named like *mmproj*.gguf.',
     mmprojFilePh: 'Select an mmproj file…',
     mmprojAutoBadge: 'auto',
-    mmprojNoFileHint: 'Select an mmproj file, otherwise the flag will not be passed.',
+    mmprojNoFileHint: 'Could not identify a unique mmproj. Select a matching projector in LLM settings or disable it for text-only use.',
     clearFile: 'Clear selection'
   },
   prompting: {

@@ -259,6 +259,7 @@ const OPENAI_STYLE_VISION = new Set([
   'Qwen',
   'Z.AI',
   'Google Gemini',
+  'Player2',
 ]);
 
 
