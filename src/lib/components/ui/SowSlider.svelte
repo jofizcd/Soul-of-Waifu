@@ -9,6 +9,7 @@
     step = 1,
     unit = '',
     label = '',
+    ariaLabel = '',
     tooltip = '',
     precision,
     disabled = false,
@@ -29,6 +30,7 @@
     step?: number;
     unit?: string;
     label?: string;
+    ariaLabel?: string;
     tooltip?: string;
     precision?: number;
     disabled?: boolean;
@@ -136,6 +138,7 @@
       {step}
       {disabled}
       {value}
+      aria-label={ariaLabel || label || undefined}
       aria-valuetext={formatDisplay ? displayText : undefined}
       oninput={handleSliderInput}
       onchange={handleSliderChange}

@@ -379,6 +379,18 @@
               <span class="text-[10px] text-white/45 leading-relaxed">{i18n.t.editorImagegen.autoGenerateHint}</span>
             </span>
           </label>
+<label class="flex items-start gap-3 rounded-xl border border-white/10 bg-white/[0.025] p-3.5 cursor-pointer">
+            <input
+              type="checkbox"
+              bind:checked={cfg.reviewPrompt}
+              disabled={!cfg.enabled}
+              class="mt-0.5 w-4 h-4 accent-[var(--accent)] cursor-pointer disabled:cursor-not-allowed"
+            />
+            <span class="flex flex-col gap-1">
+              <span class="text-xs font-semibold text-white/85">{i18n.t.voiceTools.reviewPrompt}</span>
+              <span class="text-[10px] text-white/45 leading-relaxed">{i18n.t.voiceTools.reviewHelp}</span>
+            </span>
+          </label>
         </div>
         <div
           class="rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] p-5 backdrop-blur-xl shadow-lg space-y-4"

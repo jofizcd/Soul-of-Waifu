@@ -3,6 +3,7 @@ export interface ImageGenSettings {
   provider: 'Automatic1111' | 'ComfyUI' | string;
   automatic1111ApiUrl: string;
   comfyUiApiUrl: string;
+  reviewPrompt:boolean;
   autoGenerateAfterReply: boolean;
   checkpoint: string;
   workflowPath: string;
@@ -29,6 +30,7 @@ export const DEFAULT_IMAGEGEN_SETTINGS: ImageGenSettings = {
   provider: 'Automatic1111',
   automatic1111ApiUrl: DEFAULT_A1111_IMAGE_API_URL,
   comfyUiApiUrl: DEFAULT_COMFYUI_IMAGE_API_URL,
+  reviewPrompt:false,
   autoGenerateAfterReply: false,
   checkpoint: '',
   workflowPath: '',
@@ -131,6 +133,7 @@ export function normalizeImageGenSettings(
     provider,
     automatic1111ApiUrl,
     comfyUiApiUrl,
+    reviewPrompt: (source.reviewPrompt ?? source.image_review_prompt) === true,
     autoGenerateAfterReply: typeof autoGenerateValue === 'boolean'
       ? autoGenerateValue
       : fallback.autoGenerateAfterReply,

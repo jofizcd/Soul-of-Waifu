@@ -7,6 +7,7 @@ pub mod cards;
 pub mod memory;
 pub mod ambient;
 pub mod vrm_server;
+pub mod voice;
 pub mod tts_stt;
 pub mod stt_engine;
 pub mod stt_download;

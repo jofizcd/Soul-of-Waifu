@@ -139,7 +139,9 @@ function stepToolCall(step: ScenarioStep): { id: string; args: Record<string, un
 
 async function runStep(step: ScenarioStep, hooks?: ScenarioRunHooks): Promise<{ ok: boolean; detail?: string; pending?: boolean }> {
   const okWith = (r: any): { ok: boolean; detail?: string; pending?: boolean } => {
-    if (r?.error) return { ok: false, detail: String(r.error).slice(0, 200) };
+    if (!r || r.ok === false || r.error || r.result?.ok === false || r.result?.error) {
+      return {ok:false,detail:String(r?.error || r?.result?.error || 'TOOL_FAILED').slice(0,200)};
+    }
     const pending = (r as any)?.result?.pending_confirmation === true;
     return pending ? { ok: true, pending: true } : { ok: true };
   };
@@ -317,6 +319,11 @@ export class CompanionScenarios {
         break;
       }
       const call = stepToolCall(step);
+      if (call && !isCompanionToolAllowed(call.id)) {
+        details.push('PERMISSION_DENIED: ' + call.id);
+        failed = steps.length - ok;
+        break;
+      }
       if (call) hooks?.onStep?.({ phase: 'attempt', tool: call.id, args: call.args });
       const r = await runStep(step, hooks);
       if (call) hooks?.onStep?.({ phase: 'result', tool: call.id, args: call.args, ok: r.ok, detail: r.detail });

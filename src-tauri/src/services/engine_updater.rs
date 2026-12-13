@@ -216,7 +216,16 @@ impl EngineUpdaterService {
                         missing.push("cublas64_*.dll".to_string());
                     }
                 }
-                #[cfg(not(target_os = "windows"))]
+                #[cfg(target_os = "linux")]
+                {
+                    if ![".12", ".13", ""].iter().any(|suffix| {
+                        ["libcudart", "libcublas", "libcublasLt"].iter()
+                            .all(|lib| dir.join(format!("{lib}.so{suffix}")).is_file())
+                    }) {
+                        missing.push("Matching libcudart, libcublas and libcublasLt (.so.12 or .so.13)".to_string());
+                    }
+                }
+                #[cfg(not(any(target_os = "windows", target_os = "linux")))]
                 {
                     if !Self::has_any_file(dir, "libcudart", ".so") && !Self::has_any_file(dir, "libcudart", ".dylib") {
                         missing.push("libcudart.*".to_string());
@@ -821,7 +830,12 @@ impl EngineUpdaterService {
             std::fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
             Self::extract_archive(&tmp_archive, &staging)?;
             let source_dir = if key == "cuda" && idx == 0 {
-                staging.clone()
+                let nested = staging.join(name.trim_end_matches(".tar.gz"));
+                if cfg!(target_os = "linux") && nested.is_dir() {
+                    nested
+                } else {
+                    staging.clone()
+                }
             } else {
                 Self::locate_binaries_root(&staging).ok_or_else(|| {
                     format!("Downloaded archive has no {} at root or up to three levels deep. Keeping current engine.", Self::server_binary_name())
@@ -842,6 +856,12 @@ impl EngineUpdaterService {
             std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
             for root in &staged_roots {
                 Self::merge_tree(root, &target)?;
+            }
+            if cfg!(target_os = "linux") && key == "cuda" {
+                let missing = Self::missing_engine_files(&key, &target);
+                if !missing.is_empty() {
+                    return Err(format!("Incomplete Linux CUDA backend: {}", missing.join(", ")));
+                }
             }
             if !target.join(Self::server_binary_name()).is_file() {
                 return Err(format!("Installed backend has no {} after merge. Keeping current engine.", Self::server_binary_name()));

@@ -2,6 +2,8 @@ export type TtsEngineId =
   | 'Nothing'
   | 'Edge-TTS'
   | 'Supertonic'
+  | 'Fish Audio'
+  | 'Pocket TTS'
   | 'Kokoro'
   | 'Piper'
   | 'Custom'
@@ -12,15 +14,15 @@ export function normalizeTtsEngine(raw?: string | null): TtsEngineId {
   if (/^none$/i.test(t)) return 'Nothing';
   const canon: TtsEngineId[] = [
     'Nothing', 'Edge-TTS', 'Supertonic',
-    'Kokoro', 'Piper', 'Custom', 'AllTalk-Server',
+    'Fish Audio', 'Pocket TTS', 'Kokoro', 'Piper', 'Custom', 'AllTalk-Server',
   ];
   const hit = canon.find((c) => c.toLowerCase() === t.toLowerCase());
-  return hit || 'Edge-TTS';
+  return hit || (t ? 'Nothing' : 'Edge-TTS');
 }
 export function hasAssignedTts(char: { current_text_to_speech?: string | null } | null | undefined): boolean {
   const raw = typeof char?.current_text_to_speech === 'string' ? char.current_text_to_speech.trim() : '';
   if (!raw) return false;
-  return !/^(nothing|none)$/i.test(raw);
+  return normalizeTtsEngine(raw) !== 'Nothing';
 }
 export interface TtsVoiceOption {
   id: string;
@@ -75,8 +77,16 @@ export interface SpeakParams {
   voice: string;
   extra: Record<string, unknown>;
 }
-function chunkExtra(_char: any): Record<string, unknown> {
+function chunkExtra(char: any): Record<string, unknown> {
   return {
+    ...(char?.rvc_enabled && char.rvc_file ? {
+      rvc_enabled: true,
+      rvc_strict: char.rvc_strict === true,
+      rvc_file: char.rvc_file,
+      rvc_f0up_key: Number(char.rvc_f0up_key ?? 0),
+      rvc_index_rate: Number(char.rvc_index_rate ?? 0.75),
+      rvc_protect: Number(char.rvc_protect ?? 0.33),
+    } : {}),
     chunk_limit: 900,
     chunk_pause_ms: 150,
     max_chunks: 60,
@@ -97,6 +107,10 @@ export function buildSpeakParams(char: any): SpeakParams {
           ...chunkExtra(char),
         },
       };
+    case 'Fish Audio':
+      return {engine,voice:voiceType,extra:{...chunkExtra(char),api_key:typeof window==='undefined'?'':window.localStorage.getItem('fish.key') || '',model:char.fish_model || 's3-pro',speed:Number(char.fish_speed ?? 1)}};
+    case 'Pocket TTS':
+      return {engine, voice:voiceType, extra:chunkExtra(char)};
     case 'Kokoro':
       return { engine, voice: voiceType || 'af_heart', extra: { ...chunkExtra(char) } };
     case 'Piper':
@@ -139,6 +153,7 @@ export function buildSpeakParams(char: any): SpeakParams {
 }
 export function packForVoice(engine: TtsEngineId, voice: string): string | null {
   if (engine === 'Supertonic') return 'supertonic-3';
+  if (engine === 'Pocket TTS') return 'pocket-en';
   if (engine === 'Kokoro') return 'kokoro-en';
   if (engine === 'Piper') {
     const v = (voice || 'irina').toLowerCase();

@@ -1,3 +1,4 @@
+import { InterruptionGate, SpeechEndpoint } from '../utils/speech-activity';
 import { invoke } from '@tauri-apps/api/core';
 import { charactersStore, type CharacterItem } from './characters.svelte';
 import { chatStore } from './chat.svelte';
@@ -12,15 +13,11 @@ import {
 } from '../utils/prompt-engine';
 import {
   CALL_VAD_ANALYSER_SIZE,
-  CALL_VAD_BARGEIN_FRAMES,
   CALL_VAD_FRAME_MS,
   CALL_VAD_PREROLL_MS,
-  CALL_VAD_SILENCE_FRAMES,
   CALL_VAD_SPEECH_FRAMES,
   rmsFromPcm,
-  vadBargeInGate,
   vadGates,
-  vadSilenceDurationMs,
 } from '../utils/call-vad';
 import { computeResponseReserve, resolveContextSize } from '../core/context';
 import { CHAT_CONTEXT_FALLBACK_TOKENS, CHAT_DEFAULT_MAX_TOKENS, CHAT_MEMORY_TRUNC_CHARS, CHAT_USER_TRUNC_CHARS } from '../chat-constants';
@@ -34,7 +31,6 @@ import {
   AudioRingBuffer,
   DEFAULT_CAPACITY_SAMPLES,
   attachCapture,
-  encodeFloat32Base64,
   type CaptureTap,
 } from '../utils/audio-capture';
 import { sow_toast } from './toast.svelte';
@@ -641,7 +637,7 @@ export class CallingStore {
       if (this.state !== 'PROCESSING') return;
       this.state = 'LISTENING';
       this.speechActive = false;
-      this.silentFrames = 0;
+      this.gate.reset();
       const rt = this.callStrings;
       sow_toast(
         rt.runtime.speechNotRecognized,
@@ -781,7 +777,7 @@ export class CallingStore {
         this.ttsWatchdog = null;
       }
       this.speechActive = false;
-      this.silentFrames = 0;
+      this.gate.reset();
       this.callTtsMessageId = null;
       this.callLiveTtsActive = false;
       void ttsStore.stop();
@@ -905,6 +901,9 @@ export class CallingStore {
   toggleMicMute() {
     this.isMicMuted = !this.isMicMuted;
     if (this.isMicMuted) {
+      this.gate.reset();
+      this.speechActive = false;
+      this.segmentStartSample = null;
       for (const track of this.micStream?.getAudioTracks() ?? []) {
         try {
           track.enabled = false;
@@ -948,7 +947,7 @@ export class CallingStore {
 
   private async attachPcmTap(stream: MediaStream): Promise<void> {
     if (!this.audioCtx) return;
-    if (!this.pcmRing) this.pcmRing = new AudioRingBuffer(DEFAULT_CAPACITY_SAMPLES);
+    if (!this.pcmRing) this.pcmRing = new AudioRingBuffer(Math.max(DEFAULT_CAPACITY_SAMPLES, 30 * this.micSampleRate));
     if (this.captureTap) return;
     try {
       this.captureTap = await attachCapture(this.audioCtx, stream, this.pcmRing);
@@ -1065,12 +1064,14 @@ export class CallingStore {
   private static readonly STT_MAX_SEGMENT_MS = 25000;
 
   private noiseFloor = 0.01;
-  private silentFrames = 0;
+  private readonly gate = new InterruptionGate();
+  private readonly endpoint = new SpeechEndpoint();
   private speechActive = false;
   private callTtsMessageId: string | null = null;
   private callLiveTtsActive = false;
 
   private startVadLoop() {
+    this.gate.reset();
     if (this.vadInterval) clearInterval(this.vadInterval);
     if (!this.analyser) return;
     this.analyser.fftSize = CALL_VAD_ANALYSER_SIZE;
@@ -1091,9 +1092,9 @@ export class CallingStore {
       this.updateLipsync(rms);
 
 
-      if (Date.now() < this.postTurnGraceUntil) {
+      if (this.state === 'LISTENING' && !this.speechActive && Date.now() < this.postTurnGraceUntil) {
         this.speechFrames = 0;
-        this.silentFrames = 0;
+        this.gate.reset();
         return;
       }
 
@@ -1101,23 +1102,23 @@ export class CallingStore {
         && ttsStore.speakingMessageId === this.callTtsMessageId
         && ttsStore.isAudioAudible;
       if (this.state === 'SPEAKING' || (this.state === 'PROCESSING' && callTtsAudible)) {
-        const bargeInGate = vadBargeInGate(this.noiseFloor);
-        if (rms > bargeInGate) {
-          this.speechFrames++;
-          if (this.speechFrames >= CALL_VAD_BARGEIN_FRAMES) {
-            this.bargeIn();
-            this.speechActive = true;
-            this.markSegmentStart();
-            this.speechFrames = 0;
-            this.silentFrames = 0;
-          }
-        } else {
-          this.speechFrames = 0;
+        this.speechFrames = 0;
+        this.speechActive = false;
+        if (!settingsStore.system.voiceConfig.interrupt) {
+          this.gate.reset();
+          return;
+        }
+        const start = this.gate.update(ttsStore.speakingMessageId || 'call', rms, this.noiseFloor,
+          this.pcmRing, this.micSampleRate, () => ttsStore.duckForSpeech());
+        if (start !== null) {
+          this.bargeIn();
+          this.speechActive = true;
+          this.endpoint.begin(rms);
+          this.segmentStartSample = start;
         }
         return;
       }
-
-
+      this.gate.reset();
       if (this.state === 'PROCESSING') {
         this.speechFrames = 0;
         return;
@@ -1130,36 +1131,28 @@ export class CallingStore {
 
       const { speech: speechGate, silence: silenceGate } = vadGates(this.noiseFloor);
 
-      if (rms > speechGate) {
-        this.silentFrames = 0;
-        if (!this.speechActive) {
-          this.speechFrames++;
-          if (this.speechFrames >= CALL_VAD_SPEECH_FRAMES) {
-            this.speechActive = true;
-            this.markSegmentStart();
-            this.onVoiceActivityDetected();
-          }
-        } else if (this.segmentStartSample !== null) {
-          const spoken = (this.pcmRing?.totalWritten ?? 0) - this.segmentStartSample;
-          if (spoken >= (CallingStore.STT_MAX_SEGMENT_MS * this.micSampleRate) / 1000) {
-            void this.finalizeSegment();
-            if (this.speechActive) this.markSegmentStart();
-          }
+      if (!this.speechActive) {
+        this.speechFrames = rms > speechGate ? this.speechFrames + 1 : 0;
+        if (this.speechFrames >= CALL_VAD_SPEECH_FRAMES) {
+          this.speechFrames = 0;
+          this.speechActive = true;
+          this.endpoint.begin(rms);
+          this.markSegmentStart();
+          this.onVoiceActivityDetected();
         }
-      } else if (rms < silenceGate) {
-        this.speechFrames = 0;
-        if (this.speechActive) {
-          this.silentFrames++;
-          if (this.silentFrames >= CALL_VAD_SILENCE_FRAMES) {
-            this.speechActive = false;
-            this.silentFrames = 0;
-            void this.finalizeSegment();
-            this.onSilenceDetected();
-          }
+        return;
+      }
+      const trailing = this.endpoint.update(rms, speechGate, silenceGate, settingsStore.system.voiceConfig.silence);
+      if (trailing) {
+        this.speechActive = false;
+        void this.finalizeSegment(trailing);
+        this.onSilenceDetected();
+      } else if (this.segmentStartSample !== null) {
+        const spoken = (this.pcmRing?.totalWritten ?? 0) - this.segmentStartSample;
+        if (spoken >= (CallingStore.STT_MAX_SEGMENT_MS * this.micSampleRate) / 1000) {
+          void this.finalizeSegment(0);
+          if (this.speechActive) this.segmentStartSample = this.pcmRing?.totalWritten ?? null;
         }
-      } else {
-
-        this.silentFrames = 0;
       }
     }, CALL_VAD_FRAME_MS);
   }
@@ -1173,7 +1166,7 @@ export class CallingStore {
   }
 
 
-  private async finalizeSegment(): Promise<void> {
+  private async finalizeSegment(silenceDurationMs: number): Promise<void> {
     const ring = this.pcmRing;
     const start = this.segmentStartSample;
     this.segmentStartSample = null;
@@ -1182,7 +1175,6 @@ export class CallingStore {
     if (this.state === 'STOPPED' || this.isMicMuted) return;
     if (!this.sttUsesLocalModel) return;
 
-    const silenceDurationMs = vadSilenceDurationMs();
     const keepTrailingMs = 300;
     const trimTailMs = Math.max(0, silenceDurationMs - keepTrailingMs);
     const trimTail = (trimTailMs * this.micSampleRate) / 1000;
@@ -1194,7 +1186,10 @@ export class CallingStore {
     if (samples.length === 0) return;
     if (this.sttBusy) {
       this.pendingSegments.push(samples);
-      if (this.pendingSegments.length > 4) this.pendingSegments.shift();
+      if (this.pendingSegments.length > 4) {
+        this.pendingSegments.shift();
+        appLogger.warn('stt', 'Recognition queue full. Oldest segment discarded.');
+      }
       return;
     }
     await this.transcribeSegment(samples);
@@ -1202,13 +1197,15 @@ export class CallingStore {
 
   private async transcribeSegment(samples: Float32Array): Promise<void> {
     this.sttBusy = true;
+    const source = this.pcmRing;
     try {
       const { sttTranscribePcm } = await import('../ipc');
       const result = await sttTranscribePcm(
-        encodeFloat32Base64(samples),
+        samples,
         this.micSampleRate,
         this.sttEngineChoice,
       );
+      if (source !== this.pcmRing) return;
       if (result?.engine && result.engine !== this.sttEngineChoice) {
         settingsStore.setSttEngine(result.engine as SttEngine);
       }
@@ -1236,6 +1233,7 @@ export class CallingStore {
       }
       sow_toast(rt.stt.failed.replace('{err}', msg), rt.stt.noModelTitle, 'warning', 5000);
     } finally {
+      if (source !== this.pcmRing) return;
       this.sttBusy = false;
       const next = this.pendingSegments.shift();
       if (next && this.state !== 'STOPPED' && !this.isMicMuted) {
@@ -1331,7 +1329,10 @@ export class CallingStore {
       console.warn('[CallingStore] capture dispose failed:', err);
     }
     this.captureTap = null;
-    this.pcmRing?.clear();
+    this.gate.reset();
+    this.speechActive = false;
+    this.speechFrames = 0;
+    this.pcmRing = null;
     this.segmentStartSample = null;
     this.pendingSegments = [];
     this.sttBusy = false;
@@ -1553,6 +1554,21 @@ export class CallingStore {
         reasoningEffort: llm?.reasoningEffort || 'medium',
         enableReasoningMode: llm?.enableReasoningMode ?? false,
         enableAdvancedSampling: llm?.enableAdvancedSampling ?? false,
+        minPEnabled: llm?.minPEnabled,
+        dynamicTempEnabled: llm?.dynamicTempEnabled,
+        xtcEnabled: llm?.xtcEnabled,
+        topKEnabled: llm?.topKEnabled,
+        topK: llm?.topK,
+        repeatEnabled: llm?.repeatEnabled,
+        repeatPenalty: llm?.repeatPenalty,
+        repeatLastN: llm?.repeatLastN,
+        dryPenaltyLastN: llm?.dryPenaltyLastN,
+        dryEnabled: llm?.dryEnabled,
+        adaptivePEnabled: llm?.adaptivePEnabled,
+        adaptiveTarget: llm?.adaptiveTarget,
+        adaptiveDecay: llm?.adaptiveDecay,
+        topNSigmaEnabled: llm?.topNSigmaEnabled,
+        topNSigma: llm?.topNSigma,
         minP: llm?.minP,
         dynamicTempMin: llm?.dynamicTempMin,
         dynamicTempMax: llm?.dynamicTempMax,

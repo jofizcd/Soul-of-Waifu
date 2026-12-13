@@ -22,6 +22,22 @@ pub enum TtsPackSource {
 }
 pub const TTS_PACKS: &[TtsPackDef] = &[
     TtsPackDef {
+        id:"pocket-en", kind:"pocket", label:"Pocket TTS · Voice cloning (EN)", lang:"en",
+        size_approx_mb: 99, license:"Kyutai Pocket TTS · CC BY 4.0 · ONNX by KevinAHM",
+        source:TtsPackSource::SherpaTarball{ url:"https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-pocket-tts-int8-2026-01-26.tar.bz2" },
+        files:&[
+            TtsPackFile {name:"lm_flow.int8.onnx",required:true},
+            TtsPackFile {name:"lm_main.int8.onnx",required:true},
+            TtsPackFile {name:"encoder.onnx",required:true},
+            TtsPackFile {name:"decoder.int8.onnx",required:true},
+            TtsPackFile {name:"text_conditioner.onnx",required:true},
+            TtsPackFile {name:"vocab.json",required:true},
+            TtsPackFile {name:"token_scores.json",required:true},
+            TtsPackFile {name:"LICENSE",required:true},
+            TtsPackFile {name:"README.md",required:true},
+        ],
+    },
+    TtsPackDef {
         id: "supertonic-3",
         kind: "supertonic",
         label: "Supertonic-3 (multilingual, RU)",
@@ -526,8 +542,18 @@ fn build_engine(pack_id: &str) -> Result<sherpa_onnx::OfflineTts, String> {
     let dir = pack_dir(pack_id);
     let f = |name: &str| s(&dir.join(name));
     let mut cfg = sherpa_onnx::OfflineTtsConfig::default();
-    cfg.model.num_threads = 2;
+    let (provider, threads) = crate::services::voice::device::select("tts");
+    cfg.model.provider = Some(provider.clone());
+    cfg.model.num_threads = threads;
     match def.kind {
+        "pocket" => {
+            cfg.model.pocket = sherpa_onnx::OfflineTtsPocketModelConfig {
+                lm_flow:Some(f("lm_flow.int8.onnx")),lm_main:Some(f("lm_main.int8.onnx")),
+                encoder:Some(f("encoder.onnx")),decoder:Some(f("decoder.int8.onnx")),
+                text_conditioner:Some(f("text_conditioner.onnx")),vocab_json:Some(f("vocab.json")),
+                token_scores_json:Some(f("token_scores.json")),..Default::default()
+            };
+        }
         "supertonic" => {
             cfg.model.supertonic = sherpa_onnx::OfflineTtsSupertonicModelConfig {
                 duration_predictor: Some(f("duration_predictor.int8.onnx")),
@@ -551,8 +577,8 @@ fn build_engine(pack_id: &str) -> Result<sherpa_onnx::OfflineTts, String> {
                 }
             }
             let data_dir = locate_espeak_data().map(|p| s(&p));
-            if lexicons.is_empty() && data_dir.is_none() {
-                return Err("TTS_ESPEAK_MISSING: kokoro bundle has no lexicon files; re-download the pack from the Models tab, or install espeak-ng separately (GPL, not bundled).".to_string());
+            if data_dir.is_none() {
+                return Err("TTS_ESPEAK_MISSING: Kokoro requires espeak-ng-data. Download it from Voice → Piper.".to_string());
             }
             cfg.model.kokoro = sherpa_onnx::OfflineTtsKokoroModelConfig {
                 model: Some(f("model.onnx")),
@@ -583,8 +609,16 @@ fn build_engine(pack_id: &str) -> Result<sherpa_onnx::OfflineTts, String> {
         }
         other => return Err(format!("TTS_KIND_UNKNOWN: local kind \"{}\".", other)),
     }
-    sherpa_onnx::OfflineTts::create(&cfg)
+    sherpa_onnx::OfflineTts::create(&cfg).or_else(|| {
+        if provider == "cpu" {return None;}
+        crate::services::AppLogger::warn("tts", "Provider failed to initialise, retrying on CPU");
+        cfg.model.provider = Some("cpu".into());
+        sherpa_onnx::OfflineTts::create(&cfg)
+    })
         .ok_or_else(|| format!("TTS_ENGINE_INIT_FAILED: sherpa refused pack \"{}\".", pack_id))
+}
+pub(crate) fn clear_cache() {
+    if let Ok(mut map) = engines().lock() { map.clear(); }
 }
 fn get_engine(pack_id: &str) -> Result<std::sync::Arc<Mutex<sherpa_onnx::OfflineTts>>, String> {
     let mut map = engines().lock().map_err(|e| format!("TTS_LOCK_POISONED: {}", e))?;
@@ -606,6 +640,8 @@ pub struct LocalSynthOpts {
     pub sid: i32,
     pub speed: f32,
     pub lang: String,
+    pub reference: Option<String>,
+    pub output: Option<String>,
 }
 pub fn synthesize_local(
     pack_id: &str,
@@ -625,6 +661,12 @@ pub fn synthesize_local(
         }
         let mut gen = sherpa_onnx::GenerationConfig::default();
         gen.speed = opts.speed.clamp(0.5, 2.0);
+        if def.kind=="pocket" {
+            let path=crate::services::voice::profile_path(opts.reference.as_deref().unwrap_or(""))?;
+            let reference=sherpa_onnx::Wave::read(&s(&path)).ok_or("VOICE_REFERENCE_MISSING")?;
+            gen.reference_audio=Some(reference.samples().to_vec());
+            gen.reference_sample_rate=reference.sample_rate();
+        }
         match def.kind {
             "supertonic" => {
                 gen.sid = opts.sid.clamp(0, 9);
@@ -641,12 +683,23 @@ pub fn synthesize_local(
                 gen.sid = 0;
             }
         }
+        let started = std::time::Instant::now();
+        let mut count=0usize;
+        let output = if def.kind=="piper" {
+            opts.output.as_deref().map(crate::services::voice::playback::current).transpose()?
+        } else {None};
+        let rate=eng.sample_rate();
         let audio = eng
             .generate_with_config(
                 &chunk_text,
                 &gen,
-                Some(|_samples: &[f32], _progress: f32| {
-                    !crate::services::tts_cancel::is_thread_cancelled()
+                Some(move |samples: &[f32], _progress: f32| {
+                    count+=1;
+                    if count==1 {
+                        crate::services::AppLogger::info("tts",&format!("First callback {} ms, {} samples",started.elapsed().as_millis(),samples.len()));
+                    }
+                    !crate::services::tts_cancel::is_cancelled(cancel_token)
+                        && output.as_ref().map_or(true,|s|s.publish(samples,rate))
                 }),
             )
             .ok_or_else(|| format!("TTS_SYNTH_FAILED: sherpa returned no audio for pack \"{}\".", pack_id))?;

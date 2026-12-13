@@ -12,6 +12,7 @@
 !/pnpm-lock.yaml
 !/pnpm-workspace.yaml
 /start-v3.bat
+whats-changed.md
 !/svelte.config.js
 !/tsconfig.json
 !/vite.config.ts
@@ -130,6 +131,8 @@
 !/src-tauri/web_client/index.html
 !/src-tauri/web_client/logotype.png
 !/src-tauri/web_client/manifest.webmanifest
+!/src-tauri/web_client/markdown.js
+!/src-tauri/web_client/markdown.d.ts
 !/src-tauri/web_client/script.js
 !/src-tauri/web_client/style.css
 !/src-tauri/web_client/sw.js

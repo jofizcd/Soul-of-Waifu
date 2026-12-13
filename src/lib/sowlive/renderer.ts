@@ -507,7 +507,7 @@ export class SoWLiveRenderer {
     const file = await this.fetchMotion(id);
     if (!file) return false;
     const priority = Number(file.priority) || 1;
-    this.mixer.play(id, file, 0, { priority });
+    this.mixer.play(id, file, 0, { priority, loop: !!file.loop && /^(?:idle|sleep)(?:$|[_-])/i.test(id) });
     return true;
   }
 

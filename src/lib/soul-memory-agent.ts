@@ -1,3 +1,4 @@
+import { withoutRefs, evidenceId } from './utils/memory-reference';
 import { charactersStore, getMirrorShard } from './stores/characters.svelte';
 import { settingsStore } from './stores/settings.svelte';
 import { memoryStore, type SoulMemoryResponse } from './stores/memory.svelte';
@@ -73,12 +74,12 @@ export function routerSystemFull(character: string, userName: string): string {
     `  "healing_log_add": ["one line per resolved contradiction: which old belief was replaced by which new truth"],\n` +
     `  "topic_plan": {"reasoning": "do new episodes/people/places/promises deserve a file?", ` +
     `"actions": [{"action": "create|update|delete", "filename": "first-meeting-at-docks.md", "importance": 8, "summary": "reason"}]},\n` +
+    `  "complete": true\n` +
+    `}\n\n` +
     `Filenames: for "update" or "delete", copy the exact file: value from RELEVANT TOPIC FILES below — never guess, transliterate or translate it. ` +
     `For "create", invent a short lowercase English kebab-case .md name (transliterate non-Latin titles). ` +
     `Never emit the example value above or placeholders like topic.md/untitled.md/new_topic.md. ` +
-    `"delete" is only for topics the dialogue explicitly invalidates end-to-end (a retracted fact, a finished arc with nothing worth keeping); prefer "update" otherwise.` +
-    `  "complete": true\n` +
-    `}\n\n` +
+    `"delete" is only for topics the dialogue explicitly invalidates end-to-end (a retracted fact, a finished arc with nothing worth keeping); prefer "update" otherwise.\n` +
     `RULES: intensity is an integer 1-5. mood warmth = affection/safety toward ${userName} and the world ` +
     `(-1 cold/withdrawn, +1 warm/open); energy = arousal/initiative (-1 exhausted/flat, +1 alert/driven). ` +
     `Nudge mood, don't teleport it: at most 0.3 per batch unless a strong event justifies more. ` +
@@ -87,7 +88,7 @@ export function routerSystemFull(character: string, userName: string): string {
     `latest_realization may echo the diary but never contradict it. ` +
     `becoming_add ONLY when a belief/behavior was observably replaced; prefer revise-in-place ` +
     `(core_identity_remove + core_identity_add) for contradictions. ` +
-    `For core_identity_add include the [ref=...] of the supporting message as evidence when one exists; never invent a reference. ` +
+    `For core_identity_add include only the identifier inside [ref=...] without brackets or prefix as evidence when one exists; never invent a reference. ` +
     `DEBTS: one debt = one bullet. If TENSION already lists the same obligation in different words, ` +
     `refine that bullet (debts_remove + debts_add) instead of appending a copy. ` +
     `topic_plan episodes need importance 1-10 (8+ = life-changing). ` +
@@ -160,9 +161,9 @@ export function userProfilerSystem(character: string, userName: string): string 
     `    "relationship_metadata": {"trust_level": "<EXACTLY ONE of: Distrustful | Wary | Neutral | Developing Trust | Deeply Bound | Unstable>", ` +
     `"trust_score": 5, "intimacy_score": 2, ` +
     `"dynamic_description": "how ${character} perceives ${userName}", "unspoken_tension": "what is kept secret or secretly hoped for"},\n` +
-    `    "promises_add": [{"text": "explicit commitment", "status": "open", "evidence": "ref copied from the message"}], "promises_remove": [],\n` +
-    `    "preferences_habits_add": [{"text": "durable preference or habit", "evidence": "ref copied from the message"}], "preferences_habits_remove": [],\n` +
-    `    "shared_milestones_promises_add": [{"text": "shared milestone", "evidence": "ref copied from the message"}], "shared_milestones_promises_remove": []\n` +
+    `    "promises_add": [{"text": "explicit commitment", "status": "open", "evidence": "chat-id#message-id"}], "promises_remove": [],\n` +
+    `    "preferences_habits_add": [{"text": "durable preference or habit", "evidence": "chat-id#message-id"}], "preferences_habits_remove": [],\n` +
+    `    "shared_milestones_promises_add": [{"text": "shared milestone", "evidence": "chat-id#message-id"}], "shared_milestones_promises_remove": []\n` +
     `  },\n` +
     `  "complete": true\n` +
     `}\n\n` +
@@ -174,7 +175,7 @@ export function userProfilerSystem(character: string, userName: string): string 
     `Describe only observable behavior in the dynamic and tension fields. Keep early impressions tentative, ` +
     `and distinguish established backstory from trust actually earned during the conversation. ` +
     `promises: record EXPLICIT commitments only (promised, swore, will do) — never infer obligations. ` +
-    `Every durable fact should carry an "evidence" value copied from the [ref=...] of the supporting user message. ` +
+    `Every durable fact should carry an "evidence" value containing only the identifier without brackets or prefix from [ref=...] of the supporting user message. ` +
     `A line with [source=user_correction] is an explicit correction: remove or supersede the older conflicting fact and add the corrected one, never keep both as equally current. ` +
     `A single incidental mention (for example one cup of coffee) does not rewrite an established preference; only an explicit correction does. ` +
     `Never invent a reference: if no message supports a fact, omit the fact or leave evidence empty and mark the wording as tentative. ` +
@@ -450,7 +451,7 @@ function sanitizeJsonText(s: string): string {
 
 export function extractCompleteJsonObject(text: string): Record<string, any> | null {
   if (!text) return null;
-  let stripped = text.trim();
+  let stripped = text.replace(/<think>[\s\S]*?<\/think>/gi,'').trim();
   const fence = stripped.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
   if (fence && fence[1].includes('{')) {
     stripped = fence[1].trim();
@@ -482,7 +483,10 @@ export function extractCompleteJsonObject(text: string): Record<string, any> | n
       depth--;
       if (depth === 0) {
         try {
-          const parsed = JSON.parse(stripped.slice(first, i + 1));
+          const chunk = stripped.slice(first, i + 1);
+          let parsed;
+          try { parsed = JSON.parse(chunk); }
+          catch { parsed = JSON.parse(sanitizeJsonText(chunk).replace(/"(?:\\.|[^"\\])*"|,\s*(?=[}\]])/g, match=>match.startsWith(',')?'':match)); }
           if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
         } catch {}
         return null;
@@ -494,7 +498,7 @@ export function extractCompleteJsonObject(text: string): Record<string, any> | n
 
 export function extractJsonObject(text: string): Record<string, any> | null {
   if (!text) return null;
-  let stripped = text.trim();
+  let stripped = text.replace(/<think>[\s\S]*?<\/think>/gi,'').trim();
   const fence = stripped.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
   if (fence && fence[1].includes('{')) {
     stripped = fence[1].trim();
@@ -595,8 +599,8 @@ function coerceEvidencedFacts(value: unknown): EvidencedFact[] {
 }
 
 function formatEvidencedFact(item: EvidencedFact, date: string): string {
-  const reference = item.evidence ? ` [ref: ${item.evidence}]` : '';
-  return `- ${item.text}${reference} (since ${date})`;
+  const reference = evidenceId(item.evidence) ? ` [ref: ${evidenceId(item.evidence)}]` : '';
+  return `- ${withoutRefs(item.text)}${reference} (since ${date})`;
 }
 
 const OBJECT_JUNK_LINE = /^\s*-\s*\[object Object\](\s|$)/;
@@ -818,15 +822,9 @@ export function parseRouterResponse(text: string): RouterResult {
     parseFailed: false,
     complete: false,
   };
-  const data = extractJsonObject(text);
+  const data = extractCompleteJsonObject(text) ?? extractJsonObject(text);
   if (!data) {
-    const raw = text || '';
-    console.warn(
-      `[SoulMemory] Router JSON parse error (len=${raw.length}). Raw head:`,
-      raw.slice(0, 800),
-      'Raw tail:',
-      raw.slice(-800),
-    );
+
     result.parseFailed = true;
     return result;
   }
@@ -1133,7 +1131,7 @@ export function formatMillisDate(ts: unknown): string {
 }
 
 function stripFactMarkers(text: string): string {
-  return String(text ?? '')
+  return withoutRefs(text)
     .replace(/\s*\[(?:ref|superseded by):[^\]]*\]\s*/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -1713,8 +1711,8 @@ export function applyUserPatch(md: string, patch: Record<string, any>, date: str
         const m = it.match(/^(.*)%%(open|kept|broken)%%(.*)$/);
         const text = m ? m[1] : it;
         const st = m ? m[2] : 'open';
-        const evidence = m && m[3].trim() ? ` [ref: ${m[3].trim()}]` : '';
-        return `- [${st}] ${text}${evidence} (since ${d})`;
+        const evidence = m && evidenceId(m[3]) ? ` [ref: ${evidenceId(m[3])}]` : '';
+        return `- [${st}] ${withoutRefs(text)}${evidence} (since ${d})`;
       },
       pats,
       withStatus,
@@ -2229,9 +2227,10 @@ export async function updateAfterResponse(
     const date = todayIso();
     const allChanges: string[] = [];
     let payload: PreparePayload = prep;
-    const ask = (system: string, context: string, maxTokens = responseBudget) => sendSummary(
+    const jsonRetry = '\nReturn a single valid JSON object, no reasoning or markdown. Use double quotes and escape embedded quotes. Omit unchanged optional fields. Keep each addition short. End the object with "complete": true. Never put references inside text.';
+  const ask = (system: string, context: string, maxTokens = responseBudget) => sendSummary(
       [{ role: 'system', content: system }, { role: 'user', content: context }],
-      snapshot, undefined, { maxTokens: Math.min(maxTokens, responseBudget), stop: [] },
+      snapshot, undefined, { maxTokens: Math.min(maxTokens, responseBudget), stop: [], temperature:0.1 },
     );
 
     for (let batchNumber = 0; batchNumber < SOUL_MEMORY_MAX_BATCHES_PER_RUN; batchNumber++) {
@@ -2258,6 +2257,9 @@ export async function updateAfterResponse(
           { text: `=== RECENT MESSAGES (delta) ===\n${dialogue}`, weight: 100 },
         ], inputBudget);
         router = parseRouterResponse(await ask(routerPrompt, input) || '');
+      if (router.parseFailed || (!router.complete && !router.noSignificantChange)) {
+        router = parseRouterResponse(await ask(routerPrompt + jsonRetry, input) || '');
+      }
         if (router.parseFailed || (!router.complete && !router.noSignificantChange)) {
           noteAgentFailure(charName, chatId);
           return finishAuto({ status: 'parse_failed', detail: 'incomplete or invalid memory router response' });
@@ -2281,11 +2283,12 @@ export async function updateAfterResponse(
       if (parts.user && dialogue.trim()) {
         let patch: Record<string, any>;
         try {
-          const raw = await ask(profilerPrompt, fitAgentPrompt([
+          const profileInput = fitAgentPrompt([
             { text: `=== CURRENT USER PROFILE & RELATIONSHIP STATE (USER.md) ===\n${payload.user_profile || '(empty)'}`, weight: 1 },
             { text: `=== RECENT MESSAGES (delta) ===\n${dialogue}`, weight: 100 },
-          ], inputBudget));
-          const profile = parseUserProfilerResponse(raw || '');
+          ], inputBudget);
+        let profile = parseUserProfilerResponse(await ask(profilerPrompt, profileInput) || '');
+        if(profile.parseFailed || (!profile.complete && !profile.noChange)) profile = parseUserProfilerResponse(await ask(profilerPrompt + jsonRetry,profileInput) || '');
           if (profile.parseFailed || (!profile.complete && !profile.noChange)) throw new Error('incomplete or invalid user profile');
           patch = profile.noChange ? {} : profile.patch;
         } catch (error) {
@@ -2368,7 +2371,7 @@ export async function updateAfterResponse(
               entry = clean(await ask(system, input + '\n\n' + diaryRetryInstruction(charName, userName, issue, diaryDialogue), diaryMaxTokens()) || '');
             }
             if (isValidDiaryEntry(entry, charName, userName, diaryDialogue)) {
-              operations.push({ kind: 'diary', content: entry });
+              operations.push({ kind: 'diary', content: withoutRefs(entry) });
               changes.push('diary');
             }
             diarySkips = 0;
@@ -2504,7 +2507,7 @@ export async function generateDiaryWithLlm(charName: string, chatId?: string): P
     stop: [],
   });
   const clean = (raw || '').replace(/^```(json|markdown|text)?\s*|```$/gim, '').trim();
-  if (isValidDiaryEntry(clean, charName, userName, dialogue)) return clean;
+  if (isValidDiaryEntry(clean, charName, userName, dialogue)) return withoutRefs(clean);
 
 
 
@@ -2526,7 +2529,7 @@ export async function generateDiaryWithLlm(charName: string, chatId?: string): P
     stop: [],
   });
   const clean2 = (raw2 || '').replace(/^```(json|markdown|text)?\s*|```$/gim, '').trim();
-  if (isValidDiaryEntry(clean2, charName, userName, dialogue)) return clean2;
+  if (isValidDiaryEntry(clean2, charName, userName, dialogue)) return withoutRefs(clean2);
   return null;
 }
 

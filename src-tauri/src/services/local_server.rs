@@ -182,6 +182,8 @@ impl LocalServerService {
             "-lm" | "--load-mode" => Some("load-mode"),
             "-b" | "--batch-size" => Some("batch"),
             "-ub" | "--ubatch-size" => Some("ubatch"),
+            "--moe-cache-mib" => Some("moe-cache-mib"),
+            "--moe-cache-cpu-share" => Some("moe-cache-cpu-share"),
             "-ncmoe" | "--n-cpu-moe" => Some("ncmoe"),
             "-t" | "--threads" => Some("threads"),
             "-tb" | "--threads-batch" => Some("threads-batch"),
@@ -312,6 +314,9 @@ impl LocalServerService {
         if config.prompt_batch_size > 0 {
             args.extend(["--batch-size".to_string(), config.prompt_batch_size.to_string(),
                         "--ubatch-size".to_string(), config.prompt_batch_size.to_string()]);
+        }
+        if !is_cpu && config.moe_cache_mib > 0 {
+            args.extend(["--moe-cache-mib".to_string(),config.moe_cache_mib.to_string(),"--moe-cache-cpu-share".to_string(),config.moe_cache_cpu_share.clamp(0.0,1.0).to_string()]);
         }
         if !is_cpu && config.cpu_moe_layers > 0 {
             args.extend(["--n-cpu-moe".to_string(), config.cpu_moe_layers.to_string()]);
@@ -468,7 +473,7 @@ impl LocalServerService {
         dir
     }
     fn visit_gguf_dir(dir: &Path, out: &mut Vec<PathBuf>, depth: u8) {
-        if depth > 3 || out.len() >= 500 {
+        if depth > 10 || out.len() >= 500 {
             return;
         }
         let entries = match std::fs::read_dir(dir) {

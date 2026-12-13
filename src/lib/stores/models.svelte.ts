@@ -312,7 +312,7 @@ class ModelsStore {
       this.models.find((m) => m.id === this.selectedModelId)?.fileName ??
       this.models.find((m) => m.isLoaded)?.fileName ??
       '';
-    const cands = this.models.filter((m) => /mmproj/i.test(m.fileName));
+    const cands = this.models.filter((m) => /mm[-_]?proj|vision[-_]?proj|projector/i.test(m.fileName));
     if (!active) return cands.length === 1 ? cands[0].fileName : '';
     const base = active.replace(/\.gguf$/i, '');
     const sep = base.search(/[-_]/);
@@ -324,7 +324,7 @@ class ModelsStore {
   private resolveExtraFile(fileName: string | undefined, kind: 'draft' | 'mmproj'): string {
     const name = (fileName || '').trim();
     if (!name) return '';
-    const hit = this.models.find((m) => m.fileName === name || m.fileName.toLowerCase() === name.toLowerCase());
+    const hit = this.models.find((m) => m.fullPath === name || m.fileName === name || m.fileName.toLowerCase() === name.toLowerCase());
     if (hit?.fullPath) return hit.fullPath;
     sow_toast(
       i18n.t.models.runtime.extraFileMissing
@@ -366,7 +366,7 @@ class ModelsStore {
       kvCacheType: llm.kvCacheType || 'f16',
       promptBatchSize: llm.promptBatchSize ?? 2048,
       cpuThreads: llm.cpuThreads ?? 0,
-      cpuMoeLayers: llm.cpuMoeLayers ?? 0,
+      cpuMoeLayers: llm.cpuMoeLayers ?? 0, moeCacheMib:llm.moeCacheMib, moeCacheCpuShare:llm.moeCacheCpuShare,
       chatTemplate: llm.chatTemplate || 'Auto',
       enableReasoningMode: llm.enableReasoningMode ?? false,
       reasoningEffort: llm.reasoningEffort || 'none',

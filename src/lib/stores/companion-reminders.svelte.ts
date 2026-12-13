@@ -118,9 +118,10 @@ export class CompanionReminders {
     if (!e || e.done) return null;
     e.firedAt = now;
     if (e.repeat === 'daily') {
-      e.dueAt = e.dueAt + 86_400_000;
-
-      while (e.dueAt <= now) e.dueAt += 86_400_000;
+      const next = new Date(e.dueAt);
+      next.setDate(next.getDate()+Math.max(1,Math.floor((now-e.dueAt)/86400000)));
+      while (next.getTime() <= now) next.setDate(next.getDate()+1);
+      e.dueAt = next.getTime();
       e.createdAt = now;
     } else {
       e.done = true;

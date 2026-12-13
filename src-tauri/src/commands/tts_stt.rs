@@ -170,6 +170,9 @@ pub async fn tts_speak_chunk(
     }
     let mid = message_id.unwrap_or_else(|| "preview".to_string());
     let idx = chunk_index.unwrap_or(0).min(9999);
+    let output=extra.get("pcm_session").and_then(|v|v.as_str())
+        .map(crate::services::voice::playback::current).transpose()?;
+    let before=output.as_ref().map(|s|s.streamed()).unwrap_or_default();
     let cancel_token = crate::services::tts_cancel::begin();
     let (samples, rate) = match synthesize(&engine, &voice, clean, &extra, cancel_token).await {
         Ok(v) => v,
@@ -183,6 +186,15 @@ pub async fn tts_speak_chunk(
     }
     if samples.is_empty() {
         return Err("TTS_EMPTY: synthesis produced no audio.".to_string());
+    }
+    if let Some(session)=output {
+        if session.streamed()==before {
+            let sound=samples.clone();
+            tokio::task::spawn_blocking(move ||session.push(&sound,rate)).await.map_err(|e|e.to_string())??;
+        }
+        if extra["ephemeral"]==true {
+            return Ok(TtsSpeakResult{success:true,message:"PCM".into(),audio_path:None});
+        }
     }
     let target_path = chunk_part_path(&character_name, &mid, idx);
     if let Some(parent) = target_path.parent() {
@@ -330,6 +342,8 @@ fn prune_preview_files(dir: &std::path::Path) {
         let _ = std::fs::remove_file(&p);
     }
 }
+
+
 async fn synthesize(
     engine: &str,
     voice: &str,
@@ -339,11 +353,39 @@ async fn synthesize(
 ) -> Result<(Vec<f32>, i32), String> {
     let chunk = tts_engine::chunk_opts_from_extra(extra);
     let chunk_ref = &chunk;
-    Ok(match engine {
+    let started = std::time::Instant::now();
+    let source = match engine {
+        "Fish Audio" => {
+            let key = opt_str(extra, "api_key");
+            if key.trim().is_empty() { return Err("Fish Audio: API key required".into()); }
+            let model = opt_str(extra, "model");
+            let speed = extra["speed"].as_f64().unwrap_or(1.).clamp(0.5, 2.);
+            let mut body = serde_json::json!({"text":text,"format":"wav","prosody":{"speed":speed}});
+            if !voice.trim().is_empty() { body["reference_id"] = voice.trim().into(); }
+            static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+            if CLIENT.get().is_none() {
+                let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none())
+                    .timeout(std::time::Duration::from_secs(90)).build().map_err(|e|e.to_string())?;
+                let _ = CLIENT.set(client);
+            }
+            let response = CLIENT.get().unwrap().post("https://api.fish.audio/v1/tts")
+                .bearer_auth(key.trim()).header("model",if model.is_empty() {"s3-pro"} else {model.as_str()})
+                .json(&body).send().await.map_err(|e|format!("Fish Audio: {e}"))?;
+            if !response.status().is_success(){return Err(format!("Fish Audio: HTTP {}",response.status()))}
+            let bytes=response.bytes().await.map_err(|e|e.to_string())?;
+            crate::services::tts_cloud::decode_audio_bytes(&bytes)?
+        }
+        "Pocket TTS" => {
+            let opts = LocalSynthOpts { sid:0,speed:1.,lang:"en".into(),output:None, reference:Some(voice.to_owned()) };
+            let text=text.to_owned();
+            tokio::task::spawn_blocking(move ||tts_engine::synthesize_local("pocket-en",&text,&opts,&chunk,cancel_token))
+                .await.map_err(|e|e.to_string())??
+        }
         "Supertonic" => {
             let lang = opt_str(extra, "lang");
             let lang = if lang.is_empty() { "ru".to_string() } else { lang };
             let opts = LocalSynthOpts {
+                output:None, reference:None,
                 sid: opt_i32(extra, "sid", 0),
                 speed: opt_f32(extra, "speed", 1.0),
                 lang,
@@ -369,7 +411,7 @@ async fn synthesize(
                 tts_engine::synthesize_local(
                     "kokoro-en",
                     &text,
-                    &LocalSynthOpts { sid, speed: 1.0, lang: "en".to_string() },
+                    &LocalSynthOpts { output:None, reference:None,sid, speed: 1.0, lang: "en".to_string() },
                     &chunk,
                     cancel_token,
                 )
@@ -386,6 +428,7 @@ async fn synthesize(
                     voice
                 )
             })?;
+            let output=if extra["rvc_enabled"]==true {None} else {extra.get("pcm_session").and_then(|v|v.as_str()).map(str::to_string)};
             let pack_id_clone = pack_id.to_string();
             let lang_string = lang.to_string();
             let text = text.to_string();
@@ -394,7 +437,7 @@ async fn synthesize(
                 tts_engine::synthesize_local(
                     &pack_id_clone,
                     &text,
-                    &LocalSynthOpts { sid: 0, speed: 1.0, lang: lang_string },
+                    &LocalSynthOpts { output, reference:None,sid: 0, speed: 1.0, lang: lang_string },
                     &chunk,
                     cancel_token,
                 )
@@ -431,7 +474,31 @@ async fn synthesize(
             synth_alltalk(text, &base, &v, &lang, chunk_ref, cancel_token).await?
         }
         other => return Err(format!("TTS_ENGINE_UNSUPPORTED: \"{}\".", other)),
-    })
+    };
+    AppLogger::info("tts", &format!("{} synthesis {} ms, audio {} ms", engine,
+        started.elapsed().as_millis(), source.0.len() * 1000 / source.1.max(1) as usize));
+    if extra.get("rvc_enabled").and_then(|v| v.as_bool()) == Some(true)
+        && !crate::services::tts_cancel::is_cancelled(cancel_token) {
+        let start = std::time::Instant::now();
+        let id=opt_str(extra,"rvc_file");
+        let params=TtsSttService::clamp_rvc_params(opt_i32(extra,"rvc_f0up_key",0),opt_f32(extra,"rvc_index_rate",0.75),opt_f32(extra,"rvc_protect",0.33));
+        let (result,source_audio)=tokio::task::spawn_blocking(move ||{
+            let result=crate::services::voice::conversion::convert(&id,&source.0,source.1,&params).map_err(|e|e.to_string());
+            (result,source)
+        }).await.map_err(|e|e.to_string())?;
+        match result {
+            Ok(audio) => {
+                AppLogger::info("tts", &format!("RVC {} ms", start.elapsed().as_millis()));
+                return Ok(audio);
+            }
+            Err(err) if extra["rvc_strict"]==true =>return Err(format!("RVC_FAILED: {err}")),
+            Err(err) => {
+                AppLogger::warn("tts", &format!("RVC bypassed, using original audio: {err}"));
+                return Ok(source_audio);
+            }
+        }
+    }
+    Ok(source)
 }
 async fn synth_alltalk(text: &str, base: &str, voice: &str, lang: &str, chunk: &tts_engine::ChunkOpts, cancel_token: u64) -> Result<(Vec<f32>, i32), String> {
     let base = base.trim().trim_end_matches('/').to_string();
@@ -666,6 +733,21 @@ pub fn stt_stop_listening() -> Result<(), String> {
 pub fn stt_get_audio_devices() -> Result<Vec<AudioDeviceInfo>, String> {
     Ok(Vec::new())
 }
+fn binary_audio(raw:&[u8])->Result<(Vec<f32>,u32,Option<String>),String>{
+    if raw.len()<12 || raw.len()%4!=0 || raw.len()>32*1024*1024{return Err("STT_BINARY_SIZE".into())}
+    let rate=u32::from_le_bytes(raw[..4].try_into().unwrap());
+    if !(8000..=192000).contains(&rate){return Err("STT_BINARY_RATE".into())}
+    let pack=match raw[4]{0=>None,1=>Some("zipformer-ru".into()),2=>Some("whisper-base".into()),_=>return Err("STT_BINARY_PACK".into())};
+    let samples:Vec<_>=raw[8..].chunks_exact(4).map(|p|f32::from_le_bytes(p.try_into().unwrap())).collect();
+    if samples.iter().any(|x|!x.is_finite()){return Err("STT_INVALID_SAMPLE".into())}
+    Ok((samples,rate,pack))
+}
+#[tauri::command]
+pub async fn stt_binary(request:tauri::ipc::Request<'_>)->Result<SttTranscribeResult,String>{
+    let tauri::ipc::InvokeBody::Raw(raw)=request.body() else{return Err("STT_BINARY_REQUIRED".into())};
+    let (samples,rate,pack)=binary_audio(raw)?;
+    recognize(samples,rate,pack).await
+}
 #[tauri::command]
 pub async fn stt_transcribe_pcm(
     samples_base64: String,
@@ -676,6 +758,9 @@ pub async fn stt_transcribe_pcm(
     if sample_rate == 0 {
         return Err("STT_SAMPLE_RATE: sample rate must be greater than zero.".to_string());
     }
+    recognize(samples,sample_rate,pack_id).await
+}
+async fn recognize(samples:Vec<f32>,sample_rate:u32,pack_id:Option<String>)->Result<SttTranscribeResult,String>{
     let samples_for_task = samples;
     let rate = sample_rate;
     let pack = pack_id.clone();
@@ -685,6 +770,7 @@ pub async fn stt_transcribe_pcm(
     .await
     .map_err(|e| format!("STT_TASK: {e}"))?;
     let outcome = outcome?;
+    AppLogger::info("stt", &format!("{} recognition {} ms, audio {} ms", outcome.engine, outcome.duration_ms, outcome.audio_ms));
     let raw = outcome.text.trim();
     let cleaned = if raw.is_empty() || TtsSttService::is_hallucination(raw) {
         String::new()
@@ -734,4 +820,29 @@ pub fn stt_vad_status() -> VadStatus {
         path: stt_engine::vad_path().to_string_lossy().into_owned(),
         license: stt_engine::SILERO_VAD_LICENSE.to_string(),
     }
+}
+
+#[tauri::command]
+pub async fn fish_voices(key: String, query: String, mine: bool, page: u32) -> Result<serde_json::Value, String> {
+    if key.trim().is_empty() || page == 0 { return Err("Fish Audio: API key / page".into()); }
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(15))
+        .build().map_err(|e| e.to_string())?;
+    let mut request = client.get("https://api.fish.audio/model")
+        .bearer_auth(key.trim())
+        .query(&[("page_number", page), ("page_size", 20)])
+        .query(&[("self", mine)]);
+    if !query.trim().is_empty() { request = request.query(&[("title", query.trim())]); }
+    let response = request.send().await.map_err(|e| e.without_url().to_string())?;
+    if !response.status().is_success() { return Err(format!("Fish Audio: HTTP {}",response.status())); }
+    let data: serde_json::Value = response.json().await.map_err(|e| e.without_url().to_string())?;
+    let items = data["items"].as_array().ok_or("Fish Audio: invalid response")?;
+    let voices: Vec<_> = items.iter().filter_map(|item| {
+        let id = item["_id"].as_str().filter(|id| !id.is_empty())?;
+        Some(serde_json::json!({"id": id, "title": item["title"].as_str().unwrap_or(id),
+            "author": item["author"]["nickname"].as_str().unwrap_or("")}))
+    }).collect();
+    let more = data["has_more"].as_bool().unwrap_or_else(|| data["total"].as_u64().unwrap_or(0) > u64::from(page)*20);
+    Ok(serde_json::json!({"voices": voices, "more": more}))
 }

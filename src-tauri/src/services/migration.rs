@@ -384,10 +384,7 @@ impl MigrationRunner {
         let mut applied: Vec<String> = Vec::new();
         let mut notes: Vec<String> = Vec::new();
         for (id, from, to, run) in steps {
-            if manifest.applied_steps.iter().any(|s| s == id) {
-                continue;
-            }
-            if manifest.data_format_version > from {
+            if manifest.applied_steps.iter().any(|s| s == id) || manifest.data_format_version > from {
                 match run() {
                     Ok(()) => {
                         AppLogger::info(
@@ -721,9 +718,7 @@ fn migrate_settings_file(path: &Path) -> Result<(), String> {
     write_json(path, &doc)?;
     let mut patch: std::collections::HashMap<String, Option<String>> =
         std::collections::HashMap::new();
-    if let Some(t) = theme.as_ref() {
-        patch.insert("sow_window_theme".to_string(), Some(t.clone()));
-    }
+
     if let Some(dir) = models_dir.as_ref() {
         patch.insert("sow_models_dir".to_string(), Some(dir.clone()));
     }

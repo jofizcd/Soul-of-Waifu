@@ -16,6 +16,7 @@ export interface InputDialogState {
   title: string;
   label: string;
   value: string;
+  multiline?:boolean;
   placeholder: string;
   confirmText: string;
   cancelText: string;
@@ -141,7 +142,7 @@ class DialogManager {
     defaultValue = '',
     placeholder = '',
     confirmText?: string,
-    cancelText?: string
+    cancelText?: string, multiline = false
   ): Promise<string | null> {
     return new Promise((resolve) => {
       if (this.inputState?.isOpen && this.inputState.resolve) {
@@ -151,7 +152,7 @@ class DialogManager {
         isOpen: true,
         title,
         label,
-        value: defaultValue,
+        value: defaultValue, multiline,
         placeholder,
         confirmText: confirmText || i18n.t.common.dialogAccept,
         cancelText: cancelText || i18n.t.common.dialogCancel,

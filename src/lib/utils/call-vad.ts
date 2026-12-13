@@ -1,7 +1,9 @@
 export const CALL_VAD_FRAME_MS = 20;
 export const CALL_VAD_ANALYSER_SIZE = 2048;
 export const CALL_VAD_SPEECH_FRAMES = 3; 
-export const CALL_VAD_SILENCE_FRAMES = 65; 
+export function silenceFrames(ms: number, frameMs = CALL_VAD_FRAME_MS): number {
+  return Math.max(1, Math.ceil(ms / frameMs));
+}
 export const CALL_VAD_BARGEIN_FRAMES = 3; 
 export const CALL_VAD_PREROLL_MS = 400;
 
@@ -18,8 +20,8 @@ export function rmsFromPcm(frame: Float32Array): number {
   return Math.sqrt(sum / frame.length);
 }
 
-export function vadSilenceDurationMs(): number {
-  return CALL_VAD_SILENCE_FRAMES * CALL_VAD_FRAME_MS;
+export function vadSilenceDurationMs(ms=800): number {
+  return silenceFrames(ms) * CALL_VAD_FRAME_MS;
 }
 
 export interface VadGates {

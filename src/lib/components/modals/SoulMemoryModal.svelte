@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { withoutRefs } from "../../utils/memory-reference";
   import { onDestroy } from 'svelte';
   import SowSearch from '../ui/SowSearch.svelte';
   import SowModal from '../common/SowModal.svelte';
@@ -471,6 +472,7 @@
     return out;
   }
   function renderHistoryMarkdown(raw: string): string {
+    raw=withoutRefs(raw);
     const lines = (raw || '').replace(/\r\n?/g, '\n').split('\n');
     const html: string[] = [];
     let listBuf: string[] = [];
@@ -527,6 +529,7 @@
     return html.join('');
   }
   function stripMarkdown(s: string): string {
+    s=withoutRefs(s);
     return (s || '')
       .replace(/```[\s\S]*?```/g, ' ')
       .replace(/`([^`]+?)`/g, '$1')
@@ -822,7 +825,7 @@
                           </div>
                         {:else}
                           <div class="flex flex-col gap-1 flex-1 min-w-0">
-                            <p class="text-xs text-[var(--text-primary)] leading-relaxed select-text">{debt.text}</p>
+                            <p class="text-xs text-[var(--text-primary)] leading-relaxed select-text">{withoutRefs(debt.text)}</p>
                             {#if debt.date}<span class="text-[10px] font-mono flex items-center gap-1 {muted}"><Clock class="w-3 h-3" />{debt.date}</span>{/if}
                           </div>
                           <div class="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -974,7 +977,7 @@
                             <span class="text-[9px] uppercase font-semibold {promiseStatus === 'kept' ? 'text-[var(--success)]' : promiseStatus === 'broken' ? 'text-[var(--danger)]' : muted}">
                               {promiseStatus === 'kept' ? t.promisesPanel.statusKept : promiseStatus === 'broken' ? t.promisesPanel.statusBroken : t.promisesPanel.statusOpen}
                             </span>
-                            <p class="text-xs leading-relaxed select-text {promiseStatus === 'kept' ? 'text-[var(--text-muted)] line-through' : 'text-[var(--text-primary)]'}">{promise.text}</p>
+                            <p class="text-xs leading-relaxed select-text {promiseStatus === 'kept' ? 'text-[var(--text-muted)] line-through' : 'text-[var(--text-primary)]'}">{withoutRefs(promise.text)}</p>
                             {#if promise.date}<span class="text-[10px] font-mono flex items-center gap-1 {muted}"><Clock class="w-3 h-3" />{promise.date}</span>{/if}
                           </div>
                           <div class="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
@@ -1039,7 +1042,7 @@
                             </div>
                           {:else}
                             <div class="flex flex-col gap-1 flex-1 min-w-0">
-                              <p class="text-xs text-[var(--text-primary)] leading-relaxed select-text">{fact.text}</p>
+                              <p class="text-xs text-[var(--text-primary)] leading-relaxed select-text">{withoutRefs(fact.text)}</p>
                               {#if fact.date}<span class="text-[10px] font-mono flex items-center gap-1 {muted}"><Clock class="w-3 h-3" />{fact.date}</span>{/if}
                             </div>
                             <div class="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -1331,7 +1334,7 @@
                       <span class="text-[9px] uppercase font-semibold {muted}">{fact.category}</span>
                       {#if fact.date}<span class="text-[10px] font-mono {muted}">{fact.date}</span>{/if}
                     </div>
-                    <span class="text-[var(--text-primary)] leading-relaxed">{fact.text}</span>
+                    <span class="text-[var(--text-primary)] leading-relaxed">{withoutRefs(fact.text)}</span>
                   </div>
                 </button>
               {/each}

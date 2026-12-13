@@ -1,8 +1,9 @@
-const CACHE_VERSION = 'sow-web-v2';
+const CACHE_VERSION = 'sow-web-v3';
 const SHELL = [
     '/',
     '/static/style.css',
     '/static/script.js',
+    '/static/markdown.js',
     '/static/manifest.webmanifest',
     '/static/icon-192.png',
     '/static/icon-512.png'

@@ -210,7 +210,9 @@ fn build_engine(pack_id: &str) -> Result<OfflineRecognizer, String> {
     let mut cfg = OfflineRecognizerConfig::default();
     cfg.feat_config.sample_rate = STT_SAMPLE_RATE as i32;
     cfg.feat_config.feature_dim = 80;
-    cfg.model_config.num_threads = 2;
+    let (provider, threads) = crate::services::voice::device::select("stt");
+    cfg.model_config.provider = Some(provider.clone());
+    cfg.model_config.num_threads = threads;
     match pack.kind {
         "zipformer_bpe" => {
             cfg.model_config.transducer.encoder = Some(path_str(&dir.join("encoder.int8.onnx")));
@@ -228,9 +230,17 @@ fn build_engine(pack_id: &str) -> Result<OfflineRecognizer, String> {
         }
         other => return Err(format!("STT_KIND_UNKNOWN: {other}")),
     }
-    OfflineRecognizer::create(&cfg).ok_or_else(|| {
+    OfflineRecognizer::create(&cfg).or_else(|| {
+        if provider == "cpu" {return None;}
+        crate::services::AppLogger::warn("stt", "Provider failed to initialise, retrying on CPU");
+        cfg.model_config.provider = Some("cpu".into());
+        OfflineRecognizer::create(&cfg)
+    }).ok_or_else(|| {
         format!("STT_ENGINE_INIT_FAILED: sherpa-onnx could not create a recognizer for \"{pack_id}\".")
     })
+}
+pub(crate) fn clear_cache() {
+    if let Ok(mut map) = engines().lock() { map.clear(); }
 }
 fn get_engine(pack_id: &str) -> Result<Arc<OfflineRecognizer>, String> {
     let mut map = engines().lock().map_err(|_| "STT_LOCK_POISONED".to_string())?;
@@ -343,6 +353,48 @@ pub fn transcribe(
     })
 }
 pub fn build_vad() -> Result<VoiceActivityDetector, String> {
+    create_detector(false)
+}
+
+#[tauri::command]
+pub async fn voice_confirm_speech(request: tauri::ipc::Request<'_>) -> Result<bool, String> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("VAD_PCM_REQUIRED".into());
+    };
+    if data.len() < 8 || data.len() % 4 != 0 || data.len() > 384004 {
+        return Err("VAD_PCM_LENGTH".into());
+    }
+    let rate = u32::from_le_bytes(data[..4].try_into().unwrap());
+    if !(8000..=192000).contains(&rate) || data.len() / 4 - 1 > rate as usize / 2 {
+        return Err("VAD_PCM_RATE".into());
+    }
+    let pcm: Vec<f32> = data[4..].chunks_exact(4)
+        .map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
+    if !pcm.iter().all(|v| v.is_finite()) { return Err("VAD_PCM_INVALID".into()); }
+    tokio::task::spawn_blocking(move || {
+        static PROBE: Mutex<Option<VoiceActivityDetector>> = Mutex::new(None);
+        let mut detector = PROBE.lock().map_err(|e| e.to_string())?;
+        if !vad_path().is_file() {
+            *detector = None;
+            return Err("STT_VAD_MISSING".to_string());
+        }
+        if detector.is_none() { *detector = Some(create_detector(true)?); }
+        let vad = detector.as_ref().unwrap();
+        let mut samples = resample_to_16k(&pcm, rate);
+        let peak = samples.iter().fold(0.0f32, |a, v| a.max(v.abs()));
+        let gain = (0.6 / peak.max(0.001)).clamp(1.0, 12.0);
+        for sample in &mut samples { *sample *= gain; }
+        vad.clear();
+        vad.reset();
+        vad.accept_waveform(&samples);
+        let detected = vad.detected() || !vad.is_empty();
+        vad.clear();
+        vad.reset();
+        Ok(detected)
+    }).await.map_err(|e| e.to_string())?
+}
+
+fn create_detector(probe: bool) -> Result<VoiceActivityDetector, String> {
     let path = vad_path();
     if !path.is_file() {
         return Err(format!(
@@ -350,7 +402,7 @@ pub fn build_vad() -> Result<VoiceActivityDetector, String> {
             path.display()
         ));
     }
-    let cfg = VadModelConfig {
+    let mut cfg = VadModelConfig {
         sample_rate: STT_SAMPLE_RATE as i32,
         num_threads: 2,
         silero_vad: SileroVadModelConfig {
@@ -359,6 +411,12 @@ pub fn build_vad() -> Result<VoiceActivityDetector, String> {
         },
         ..Default::default()
     };
+    if probe {
+        cfg.silero_vad.threshold = 0.55;
+        cfg.silero_vad.min_speech_duration = 0.064;
+        cfg.silero_vad.min_silence_duration = 0.08;
+        cfg.silero_vad.window_size = 512;
+    }
     VoiceActivityDetector::create(&cfg, 30.0).ok_or_else(|| {
         "STT_VAD_INIT_FAILED: sherpa-onnx could not create the Silero VAD.".to_string()
     })

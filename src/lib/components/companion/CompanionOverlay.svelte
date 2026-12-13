@@ -10,7 +10,7 @@
   import { companionFocus } from '../../stores/companion-focus.svelte';
   import { COMPANION_MAX_TOOL_STEPS } from '../../agents/companion-brain';
   import { settingsStore } from '../../stores/settings.svelte';
-  import { ttsStore } from '../../stores/tts.svelte';
+  import { ttsStore, filterVoicingText } from '../../stores/tts.svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { listen, emit } from '@tauri-apps/api/event';
   import { LogicalPosition, LogicalSize } from '@tauri-apps/api/dpi';
@@ -141,7 +141,7 @@
       .replace(/\s+/g, ' ')
       .trim();
   }
-  async function speakOut(text: string) {
+  async function speakOut(text: string, seq?: number) {
     const c = companionStore.activeCharacter;
     if (!c || !text.trim()) return;
     const spoken = stripSpokenActions(text);
@@ -150,7 +150,7 @@
     if (companionStore.activeCharacter !== c) return;
     const sys: any = (settingsStore as any)?.system;
     try {
-      await ttsStore.speakMessage(c.name || 'Companion', `companion_${Date.now()}`, spoken, {
+      const opts = {
         voiceType: c.voice_type || c.voice,
         mode: sys?.ttsVoicingMode || 'Voice Everything',
         customRegex: sys?.ttsCustomRegex || '',
@@ -158,7 +158,26 @@
         volume: c?.tts_volume ?? 100,
         speak: buildSpeakParams(c),
         persist: false,
-      });
+      };
+      const name = c.name || 'Companion';
+      const id = `companion_${Date.now()}`;
+      const filtered = filterVoicingText(spoken, opts.mode, opts.customRegex);
+      if (!filtered) return;
+      if (seq !== undefined && opts.speak.engine !== 'Nothing') {
+        if (!companionStore.claimVoiceLine(seq)) return;
+        try {
+          if (ttsStore.beginLiveStream(name, id, { ...opts, mode: 'Voice Everything' }, s => s)) {
+            ttsStore.pushLiveText(filtered);
+            await ttsStore.finishLiveStream({ concat: false });
+            return;
+          }
+          await ttsStore.speakMessage(name, id, spoken, opts);
+        } finally {
+          companionStore.finishVoiceLine(seq);
+        }
+      } else {
+        await ttsStore.speakMessage(name, id, spoken, opts);
+      }
     } catch (err) {
       console.warn('[CompanionOverlay] speak failed:', err);
     }
@@ -168,7 +187,7 @@
     const line = companionStore.voiceLine;
     if (seq > voicedSeq) {
       voicedSeq = seq;
-      if (line && !document.hidden) void speakOut(line);
+      if (line && !document.hidden) void speakOut(line, seq);
     }
   });
   let displayedSubtitle = $state('');
@@ -758,7 +777,8 @@
       const idle =
         groups.find((g) => g.toLowerCase() === 'idle') ??
         groups.find((g) => g.toLowerCase() === 'neutral') ??
-        groups[Math.floor(Math.random() * groups.length)];
+        undefined;
+      if (!idle) return;
       await stageRef.playMotion(idle, 0);
     } catch {}
   }
