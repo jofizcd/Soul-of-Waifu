@@ -10,7 +10,7 @@
   );
 </script>
 <div
-  class="flex h-[26px] shrink-0 items-center justify-center gap-[2px] px-6 border-t border-[var(--glass-border)] bg-[#101014]/90 backdrop-blur-md"
+  class="flex h-[26px] shrink-0 items-center justify-center gap-[2px] px-6 border-t border-[var(--glass-border)] bg-[#101014]"
   role="meter"
   aria-label={t.meterLabel}
   aria-valuemin="0"

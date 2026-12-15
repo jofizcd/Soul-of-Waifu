@@ -7,7 +7,6 @@ import type {
 
 export type StudioKind = 'character' | 'lorebook' | 'stage';
 export type StudioPhase = 'brief' | 'draft';
-export type StudioMarginTab = 'context' | 'assist' | 'settings';
 export type StudioDifficulty = 'easy' | 'standard' | 'hard' | 'deadly';
 
 export interface StudioCharacterBrief {
@@ -145,7 +144,6 @@ export interface StudioLayout {
   contentsCollapsed: boolean;
   marginCollapsed: boolean;
   phase: StudioPhase;
-  marginTab: StudioMarginTab;
 }
 
 export interface StudioIssue {
@@ -172,7 +170,6 @@ export const DEFAULT_STUDIO_LAYOUT: StudioLayout = {
   contentsCollapsed: false,
   marginCollapsed: false,
   phase: 'brief',
-  marginTab: 'context',
 };
 
 export function newStudioId(prefix = 'draft'): string {

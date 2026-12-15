@@ -2,6 +2,15 @@ import { COMPANION_INTENT_WORDS } from './lexicon';
 
 export const NEGATIVE_REFUSAL_PHRASE = "I can't see / I can't do that";
 
+export function requestsScreenView(text: string, name = ''): boolean {
+  const prefix = name.trim().toLowerCase();
+  if (prefix && text.toLowerCase().startsWith(prefix) && /^[,!: ]/.test(text.slice(prefix.length))) {
+    text = text.slice(prefix.length).replace(/^[,!: ]+/, '');
+  }
+  if (/(?:^|\s)(?:не|нет|don't|do not|never)\s|["«»\x60]/iu.test(text)) return false;
+  return /^(?:(?:пожалуйста|можешь|можешь ли ты|а можешь|please|can you|could you)[,\s]+)*(?:(?:сделай|сделать)\s+скрин(?:шот)?|take a screenshot|(?:посмотри|взгляни|глянь|посмотреть|взглянуть|глянуть|опиши|покажи|проанализируй)(?:,?\s+пожалуйста,?)?\s+(?:на\s+)?(?:(?:мой|моём|моем|мне)\s+)?(?:экран|рабочий стол)|(?:посмотри[,\s]+)?что\s+(?:ты\s+видишь\s+)?(?:у меня\s+)?(?:сейчас\s+)?на\s+(?:мо[её]м\s+)?экране|(?:look at|check|describe|what(?:'s| is) on|what do you see on) (?:my |the )?(?:screen|desktop))(?=$|[\s,.!?…])/iu.test(text.trim());
+}
+
 export function detectOrderedToolDirective(input: string): string | null {
   const t = String(input || '').toLowerCase();
   if (!t) return null;
@@ -21,14 +30,12 @@ export function detectOrderedToolDirective(input: string): string | null {
   let tool = '';
   const w = COMPANION_INTENT_WORDS;
   if (has(...w.clipboard)) tool = 'read_clipboard';
-  else if (has(...w.screenshot) || (has('экран') && has(...w.screenLook))) tool = 'take_screenshot';
   else if (hasWord(...w.time)) tool = 'get_system_info';
   else if (has(...w.environment)) tool = 'get_environment_snapshot';
   else if (has(...w.openUrl)) tool = 'open_url';
   else if (has(...w.media)) tool = 'media_control';
   else if (has(...w.appControl)) tool = 'app_control';
   else if (has(...w.search)) tool = 'web_search';
-  else if (has(...w.screen)) tool = 'take_screenshot';
   if (!tool) return null;
   return [
     'ORDERED TOOL REQUEST: the user explicitly asked for an action. This is an ORDER, not a suggestion.',

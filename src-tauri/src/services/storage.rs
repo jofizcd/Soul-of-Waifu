@@ -716,7 +716,6 @@ impl StorageService {
         let source_chat = shard
             .chats
             .get(source_chat_id)
-            .cloned()
             .ok_or_else(|| format!("Source chat '{}' not found", source_chat_id))?;
         let new_chat_id = uuid::Uuid::new_v4().to_string();
         let branch_name = match new_name {
@@ -724,47 +723,44 @@ impl StorageService {
             _ => format!("{}_branch_{}", source_chat.name, &new_chat_id[..6]),
         };
         let mut branched_content: HashMap<String, ShardChatMessage> = HashMap::new();
-        let mut max_seq: u64 = u64::MAX;
-        let mut fork_variables_state: Option<HashMap<String, serde_json::Value>> = None;
-        if let Some(fork_id) = fork_msg_id {
-            if !fork_id.trim().is_empty() {
-                let fork_msg = source_chat
-                    .chat_content
-                    .get(fork_id)
-                    .ok_or_else(|| format!("Fork message '{}' not found in source chat", fork_id))?;
-                max_seq = fork_msg.sequence_number;
-                if let Some(before) = &fork_msg.variables_state_before {
-                    if !before.is_empty() {
-                        fork_variables_state = Some(before.clone());
-                    }
-                }
-            }
-        }
+        let anchor = fork_msg_id.filter(|id| !id.trim().is_empty())
+            .map(|id| source_chat.chat_content.get(id)
+                .ok_or_else(|| format!("Fork message '{}' not found in source chat", id)))
+            .transpose()?;
+        let mut next_message: Option<&ShardChatMessage> = None;
         for (msg_id, msg) in &source_chat.chat_content {
-            if msg.sequence_number <= max_seq {
+            if anchor.is_some_and(|fork| Self::cmp_messages(msg, fork).is_gt()) {
+                if next_message.is_none_or(|next| Self::cmp_messages(msg, next).is_lt()) {
+                    next_message = Some(msg);
+                }
+            } else {
                 branched_content.insert(msg_id.clone(), msg.clone());
             }
         }
         let mut sorted_messages: Vec<&ShardChatMessage> = branched_content.values().collect();
         sorted_messages.sort_by(|a, b| Self::cmp_messages(a, b));
-
-        if fork_variables_state.is_none() {
-            for m in sorted_messages.iter().rev() {
-                if let Some(before) = &m.variables_state_before {
-                    if !before.is_empty() {
-                        fork_variables_state = Some(before.clone());
-                        break;
-                    }
-                }
-            }
-        }
-        let branch_variables = fork_variables_state.unwrap_or_else(|| source_chat.variables_state.clone());
-        let (summary_text, last_summarized_sequence) = if source_chat.last_summarized_sequence > max_seq {
+        let snapshot = |m: &ShardChatMessage| m.extra.get("variables_state_snapshot")
+            .and_then(|v| serde_json::from_value::<HashMap<String, serde_json::Value>>(v.clone()).ok());
+        let branch_variables = match next_message {
+            None => source_chat.variables_state.clone(),
+            Some(next) => anchor.and_then(snapshot)
+                .or_else(|| next.variables_state_before.clone())
+                .or_else(|| sorted_messages.iter().rev().find_map(|m| snapshot(m).or_else(|| m.variables_state_before.clone())))
+                .unwrap_or_default(),
+        };
+        let covered = source_chat.last_summarized_sequence;
+        let crosses_fork = next_message.is_some_and(|m| covered == 0 || covered >= m.sequence_number)
+            || anchor.is_some_and(|m| covered > m.sequence_number);
+        let (summary_text, last_summarized_sequence) = if crosses_fork || source_chat.summary_text.trim().is_empty() {
             (String::new(), 0)
         } else {
             (source_chat.summary_text.clone(), source_chat.last_summarized_sequence)
         };
 
+        let mut branch_extra = source_chat.extra.clone();
+        if next_message.is_some() {
+            branch_extra.remove("variable_history");
+        }
         let mut branched_history = Vec::new();
         let mut current_turn_user = String::new();
         for msg in &sorted_messages {
@@ -775,7 +771,10 @@ impl StorageService {
                 .map(|v| v.text.as_str())
                 .unwrap_or("");
             if msg.is_user {
-                current_turn_user = active_text.to_string();
+                if !current_turn_user.is_empty() {
+                    current_turn_user.push_str("\n\n");
+                }
+                current_turn_user.push_str(active_text);
             } else {
                 branched_history.push(crate::models::ChatHistoryTurn {
                     user: std::mem::take(&mut current_turn_user),
@@ -792,7 +791,9 @@ impl StorageService {
         let new_session = ShardChatSession {
             name: branch_name,
             created_at: chrono::Utc::now().to_rfc3339(),
-            current_emotion: source_chat.current_emotion.clone(),
+            current_emotion: sorted_messages.iter().rev()
+                .find_map(|msg| msg.emotion.clone())
+                .unwrap_or_else(|| "neutral".to_string()),
             summary_text,
             last_summarized_sequence,
             chat_history: branched_history,
@@ -802,7 +803,7 @@ impl StorageService {
             is_branch: Some(true),
             parent_chat_id: Some(source_chat_id.to_string()),
             fork_message_id: fork_msg_id.map(|s| s.to_string()),
-            extra: source_chat.extra.clone(),
+            extra: branch_extra,
         };
         shard.chats.insert(new_chat_id.clone(), new_session);
         shard.current_chat = new_chat_id.clone();

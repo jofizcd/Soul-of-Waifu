@@ -5,6 +5,7 @@
     ArrowUpRight,
     BookOpen,
     Dices,
+    Trash2,
     Upload,
     UserRound,
   } from 'lucide-svelte';
@@ -13,11 +14,16 @@
   import { ruAiStudioFolio, enAiStudioFolio } from '../../../i18n/ai_studio_folio';
   import { aiStudioStore } from '../../../aistudio/store.svelte';
   import { applyStudioStarter, STUDIO_STARTERS, type StudioStarterId } from '../../../aistudio/starters';
-  import { parseStudioFileBytes } from '../../../aistudio/actions';
+  import { stageStore } from '../../../stores/stage.svelte';
+  import { charactersStore } from '../../../stores/characters.svelte';
+  import { libraryDraft, parseStudioFileBytes, parseStudioImport } from '../../../aistudio/actions';
   import type { StudioKind } from '../../../aistudio/types';
   import { settingsStore } from '../../../stores/settings.svelte';
   import { sow_toast } from '../../../stores/toast.svelte';
-  import { isTauri } from '../../../ipc';
+  import { onMount } from 'svelte';
+  import { dialogStore } from '../../../stores/dialog.svelte';
+  import SowSelect from '../../ui/SowSelect.svelte';
+  import { importSoulStage, isTauri } from '../../../ipc';
   import {
     fileNameFromPath,
     readFileBytesFromPath,
@@ -97,7 +103,7 @@
   }
 
   async function start(kind: StudioKind, starter?: StudioStarterId, title = ''): Promise<void> {
-    if (creating) return;
+    if (busy) return;
     creating = true;
     try {
       const draft = await aiStudioStore.create(kind, globalProvider);
@@ -116,103 +122,178 @@
     await aiStudioStore.open(id);
   }
 
-  async function triggerImport(): Promise<void> {
-    if (importing) return;
-    if (isTauri()) {
+  const library = $derived({
+    character: charactersStore.characters.map(c => ({ key: c.name, title: c.name })),
+    lorebook: Object.keys(settingsStore.userData?.lorebooks ?? {}).map(key => ({ key, title: key })),
+    stage: Object.values(stageStore.scenes).map(s => ({ key: s.id, title: s.title })),
+  });
+  const libraryOptions = $derived(kinds.flatMap(group => library[group.kind].map(item => ({
+    label: item.title,
+    sublabel: group.title,
+    value: JSON.stringify([group.kind, item.key]),
+  }))));
+  let librarySelection = $state('');
+  let removing = $state(false);
+  let disposed = false;
+  const busy = $derived(creating || importing || removing);
+  type Imported = NonNullable<ReturnType<typeof parseStudioFileBytes>>;
+
+  async function removeDrafts(id?: string) {
+    if (busy) return;
+    const rows = aiStudioStore.summaries.filter(row => !id || row.id === id);
+    if (!rows.length) return;
+    const action = id ? tf.desk.removeDraft : tf.desk.clearDrafts;
+    removing = true;
+    try {
+      const confirmed = await dialogStore.confirm(
+        action,
+        id ? tf.desk.deleteOne.replace('{name}', () => draftTitle(rows[0].title))
+          : tf.desk.deleteAll.replace('{count}', String(rows.length)),
+        action, t.toasts.replaceDraftCancel, true,
+      );
+      if (confirmed && !disposed) await aiStudioStore.removeDrafts(rows.map(row => row.id));
+    } catch {
+      sow_toast(tf.desk.deleteFailed, t.title, 'error');
+    } finally {
+      removing = false;
+    }
+  }
+
+  async function runImport(load: () => Promise<Imported[]>) {
+    if (busy || disposed) return;
+    importing = true;
+    try {
+      const items = await load();
+      if (!items.length || disposed) return;
+      await aiStudioStore.importDrafts(items, globalProvider);
+      const message = items.length > 1
+        ? tf.desk.importMany.replace('{count}', String(items.length))
+        : tf.desk.imported.replace('{name}', () => aiStudioStore.active?.title || tf.desk.untitled);
+      sow_toast(message, t.title, 'success', 3000);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      sow_toast(tf.desk.importError.replace('{error}', () => message), t.title, 'error', 4500);
+    } finally {
+      importing = false;
+      librarySelection = '';
+    }
+  }
+
+  function openLibraryItem(value: string) {
+    void runImport(async () => {
+      const [kind, key] = JSON.parse(value) as [StudioKind, string];
+      const parsed = await libraryDraft(kind, key);
+      if (!parsed) throw new Error(key);
+      return [parsed];
+    });
+  }
+
+  async function readImport(source: File | string): Promise<Imported> {
+    const name = typeof source === 'string' ? fileNameFromPath(source) : source.name;
+    const limit = 32 * 1024 * 1024;
+    if (!/\.(?:png|json|soul_stage)$/i.test(name)) throw new Error(name);
+    if (typeof source === 'string' && /\.soul_stage$/i.test(name)) {
+      const { scene } = await importSoulStage(source);
+      const parsed = parseStudioImport(JSON.stringify(scene), 'stage');
+      if (!parsed) throw new Error(name);
+      return parsed;
+    }
+    if (typeof source !== 'string' && source.size > limit) throw new Error(name);
+    let bytes = typeof source === 'string'
+      ? await readFileBytesFromPath(source, limit)
+      : new Uint8Array(await source.arrayBuffer());
+    if (/\.soul_stage$/i.test(name) && bytes[0] === 80 && bytes[1] === 75) {
+      const { unzipSync } = await import('three/examples/jsm/libs/fflate.module.js');
+      const files = unzipSync(bytes, {
+        filter: file => file.name === 'scene.json' && file.originalSize <= limit,
+      });
+      if (!files['scene.json']) throw new Error(name);
+      bytes = files['scene.json'];
+    }
+    const parsed = parseStudioFileBytes(bytes, /\.soul_stage$/i.test(name) ? 'stage' : null, name);
+    if (!parsed) throw new Error(name);
+    return parsed;
+  }
+
+  async function readImports(files: (File | string)[]) {
+    const items: Imported[] = [];
+    for (const file of files) {
+      if (disposed) break;
       try {
+        items.push(await readImport(file));
+      } catch {
+        const name = typeof file === 'string' ? fileNameFromPath(file) : file.name;
+        sow_toast(tf.desk.importError.replace('{error}', () => name), t.title, 'error', 4500);
+      }
+    }
+    return items;
+  }
+
+  function triggerImport() {
+    if (busy) return;
+    if (isTauri()) {
+      void runImport(async () => {
         const path = await pickFile({
           title: tf.desk.importAction,
-          filters: [{ name: 'Character card / JSON', extensions: ['json', 'soul_stage', 'png'] }],
+          filters: [{ name: tf.desk.importTitle, extensions: ['json', 'soul_stage', 'png'] }],
         });
-        if (!path) return;
-        await importBytes(await readFileBytesFromPath(path, 32 * 1024 * 1024), fileNameFromPath(path));
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        sow_toast(tf.desk.importError.replace('{error}', message), t.title, 'error', 4000);
-      }
-      return;
-    }
-    if (importInput) {
+        return path ? readImports([path]) : [];
+      });
+    } else if (importInput) {
       importInput.value = '';
       importInput.click();
     }
   }
 
-  async function importFile(event: Event): Promise<void> {
-    const file = (event.currentTarget as HTMLInputElement).files?.[0];
-    if (!file) return;
-    try {
-      await importBytes(new Uint8Array(await file.arrayBuffer()), file.name);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      sow_toast(tf.desk.importError.replace('{error}', message), t.title, 'error', 4000);
-    }
+  function importFile(event: Event) {
+    const files = Array.from((event.currentTarget as HTMLInputElement).files ?? []);
+    void runImport(() => readImports(files));
   }
 
-  function handleDragOver(event: DragEvent): void {
+  function handleDragOver(event: DragEvent) {
     event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
-    dragActive = true;
+    if (event.dataTransfer) event.dataTransfer.dropEffect = busy ? 'none' : 'copy';
+    dragActive = !busy;
   }
 
-  function handleDragLeave(event: DragEvent): void {
-    const next = event.relatedTarget;
-    if (!(next instanceof Node) || !(event.currentTarget as HTMLElement).contains(next)) {
-      dragActive = false;
-    }
+  function handleDragLeave(event: DragEvent) {
+    if (!(event.relatedTarget instanceof Node) || !(event.currentTarget as HTMLElement).contains(event.relatedTarget)) dragActive = false;
   }
 
-  async function handleDrop(event: DragEvent): Promise<void> {
+  function handleDrop(event: DragEvent) {
     event.preventDefault();
+    event.stopPropagation();
     dragActive = false;
-    const file = event.dataTransfer?.files?.[0];
-    if (!file) return;
-    try {
-      await importBytes(new Uint8Array(await file.arrayBuffer()), file.name);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      sow_toast(tf.desk.importError.replace('{error}', message), t.title, 'error', 4000);
-    }
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    if (files.length) void runImport(() => readImports(files));
   }
 
-  async function importBytes(bytes: Uint8Array, source: string): Promise<void> {
-    const parsed = parseStudioFileBytes(bytes);
-    if (!parsed) {
-      throw new Error(source);
+  onMount(() => {
+    let stop: (() => void) | undefined;
+    if (isTauri()) {
+      void import('@tauri-apps/api/webview').then(async ({ getCurrentWebview }) => {
+        if (disposed) return;
+        const unlisten = await getCurrentWebview().onDragDropEvent(({ payload }) => {
+          if (disposed) return;
+          dragActive = !busy && (payload.type === 'enter' || payload.type === 'over');
+          if (payload.type === 'drop') void runImport(() => readImports(payload.paths));
+        });
+        if (disposed) unlisten();
+        else stop = unlisten;
+      }).catch(error => console.warn('RP AI Studio drag and drop unavailable', error));
     }
-    await applyImport(parsed);
-  }
-
-  async function importText(text: string, source: string): Promise<void> {
-    const parsed = parseStudioFileBytes(new TextEncoder().encode(text));
-    if (!parsed) {
-      throw new Error(source);
-    }
-    await applyImport(parsed);
-  }
-
-  async function applyImport(
-    parsed: NonNullable<ReturnType<typeof parseStudioFileBytes>>,
-  ): Promise<void> {
-    if (importing) return;
-    importing = true;
-    try {
-      await aiStudioStore.create(parsed.kind, globalProvider);
-      const draft = aiStudioStore.active;
-      if (!draft) return;
-      aiStudioStore.applyGeneratedData(parsed.data);
-      if (!draft.title.trim()) draft.title = aiStudioStore.suggestTitle(draft) || tf.desk.untitled;
-      aiStudioStore.setPhase('draft');
-      aiStudioStore.touch();
-      await aiStudioStore.flush();
-      sow_toast(tf.desk.imported.replace('{name}', draft.title), t.title, 'success', 3000);
-    } finally {
-      importing = false;
-    }
-  }
+    return () => {
+      disposed = true;
+      stop?.();
+    };
+  });
 </script>
 
-<div class="rp-desk">
+<div class="rp-desk" role="region" aria-label={t.title}
+  ondragover={handleDragOver} ondragleave={handleDragLeave} ondrop={handleDrop}>
+  {#if dragActive}
+    <div class="rp-drop-overlay"><span>{tf.desk.dropHere}</span></div>
+  {/if}
   <header class="h-14 border-b border-[var(--glass-border)] bg-[var(--surface-glass)] backdrop-blur-xl px-4 flex items-center justify-between shrink-0 z-20 shadow-md gap-3">
     <div class="flex items-center gap-3 min-w-0">
       <button
@@ -265,7 +346,7 @@
           <button
             type="button"
             class="rp-type-card"
-            disabled={creating}
+            disabled={busy}
             onclick={() => void start(item.kind)}
           >
             <span class="rp-type-card-top">
@@ -305,6 +386,11 @@
               <h2 id="rp-desk-continue">{tf.desk.continueTitle}</h2>
               <p>{tf.desk.continueHint}</p>
             </div>
+            {#if aiStudioStore.summaries.length}
+              <button type="button" class="rp-remove rp-clear" disabled={busy} onclick={() => void removeDrafts()}>
+                <Trash2 size={14} />{tf.desk.clearDrafts}
+              </button>
+            {/if}
           </header>
 
           {#if aiStudioStore.summaries.length === 0}
@@ -315,7 +401,8 @@
           {:else}
             <div class="rp-draft-list">
               {#each aiStudioStore.summaries as draft (draft.id)}
-                <button type="button" class="rp-draft-row" onclick={() => void open(draft.id)}>
+                <div class="rp-draft-item">
+                <button type="button" disabled={busy} class="rp-draft-row" onclick={() => void open(draft.id)}>
                   <span class="rp-draft-kind">{t.modes[draft.kind]}</span>
                   <span class="rp-draft-main">
                     <span class="rp-draft-title">{draftTitle(draft.title)}</span>
@@ -339,6 +426,12 @@
                     <ArrowRight />
                   </span>
                 </button>
+                <button type="button" class="rp-remove" disabled={busy}
+                  aria-label={tf.desk.removeDraft + ' · ' + draftTitle(draft.title)}
+                  title={tf.desk.removeDraft} onclick={() => void removeDrafts(draft.id)}>
+                  <Trash2 size={15} />
+                </button>
+                </div>
               {/each}
             </div>
           {/if}
@@ -358,7 +451,7 @@
                 <button
                   type="button"
                   class="rp-starter-row"
-                  disabled={creating}
+                  disabled={busy}
                   onclick={() => void start(starter.kind, starter.id, blueprintTitle(starter.id))}
                 >
                   <span class="rp-starter-head">
@@ -376,9 +469,6 @@
             class="rp-panel rp-import-panel"
             class:is-dragging={dragActive}
             aria-labelledby="rp-desk-import"
-            ondragover={handleDragOver}
-            ondragleave={handleDragLeave}
-            ondrop={(event) => void handleDrop(event)}
           >
             <header class="rp-panel-head">
               <div>
@@ -387,6 +477,14 @@
               </div>
             </header>
 
+            <SowSelect
+              bind:value={librarySelection}
+              options={libraryOptions}
+              placeholder={tf.desk.libraryCopy}
+              disabled={busy || libraryOptions.length === 0}
+              searchable
+              onchange={openLibraryItem}
+            />
             <div class="rp-import-drop" class:is-active={dragActive}>
               <Upload />
               <span>{tf.desk.importDrop}</span>
@@ -395,14 +493,14 @@
             <button
               type="button"
               class="rp-import-button"
-              disabled={importing}
+              disabled={busy}
               onclick={() => void triggerImport()}
             >
               {tf.desk.importAction}
             </button>
             <input
               bind:this={importInput}
-              type="file"
+              type="file" multiple
               class="hidden"
               accept=".json,.soul_stage,.png,application/json,image/png"
               onchange={importFile}
@@ -414,7 +512,28 @@
 </div>
 
 <style>
+  .rp-drop-overlay {
+    position: absolute;
+    inset: 12px;
+    z-index: 40;
+    display: grid;
+    place-items: center;
+    border-radius: 14px;
+    border: 2px dashed var(--accent);
+    background: color-mix(in srgb, var(--bg-primary) 78%, transparent);
+    pointer-events: none;
+  }
+
+  .rp-drop-overlay span {
+    padding: 14px 22px;
+    border-radius: 12px;
+    background: var(--bg-primary);
+    color: var(--accent-bright);
+    font-weight: 600;
+  }
+
   .rp-desk {
+    position: relative;
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -710,7 +829,42 @@
     border-top: 1px solid var(--glass-border);
   }
 
+  .rp-draft-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border-bottom: 1px solid var(--glass-border);
+  }
+
+  .rp-remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 32px;
+    min-height: 32px;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    cursor: pointer;
+    color: var(--text-muted);
+    flex: none;
+  }
+
+  .rp-clear {
+    padding: 0 9px;
+    font-size: 11px;
+    border-color: var(--glass-border);
+  }
+
+  .rp-remove:hover:not(:disabled), .rp-remove:focus-visible {
+    color: #fda4af;
+    background: #fb71851a;
+  }
+
   .rp-draft-row {
+    flex: 1;
+    min-width: 0;
     appearance: none;
     display: grid;
     grid-template-columns: 86px minmax(0, 1fr) 72px 16px;
@@ -719,7 +873,6 @@
     width: 100%;
     padding: 13px 4px;
     border: 0;
-    border-bottom: 1px solid var(--glass-border);
     background: transparent;
     color: inherit;
     font-family: var(--font-ui);
@@ -728,7 +881,7 @@
     transition: background-color 140ms ease;
   }
 
-  .rp-draft-row:last-child {
+  .rp-draft-item:last-child {
     border-bottom: 0;
   }
 
@@ -987,6 +1140,7 @@
       border-color 140ms ease,
       background-color 140ms ease;
   }
+
 
   .rp-import-button:hover:not(:disabled) {
     border-color: color-mix(in srgb, var(--accent) 35%, var(--glass-border));

@@ -114,7 +114,7 @@ export async function countTokensBatch(texts: string[]): Promise<number[]> {
   if (missingTexts.length > 0) {
     try {
       const batchCounts = await countTokensBatchExact(missingTexts);
-      for (let j = 0; j < missingIndices.length && j < batchCounts.length; j++) {
+      for (let j = 0; j < missingIndices.length; j++) {
         const origIdx = missingIndices[j];
         const val = batchCounts[j];
         if (typeof val === 'number' && Number.isFinite(val) && val > 0) {

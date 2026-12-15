@@ -1,3 +1,4 @@
+import { tokenStore } from './stores/tokens.svelte';
 import { buildAssembledPrompt, type ChatTurnInput, type AssembledPrompt } from './utils/prompt-engine';
 import { contextFromTurns, type TimedTurn } from './utils/time-context';
 import type { LoungeMessage, LoungeParticipant, SoulLoungeRoom } from './lounge-contracts';
@@ -282,6 +283,7 @@ export function buildLoungePrompt(input: LoungePromptInput): AssembledPrompt {
     variablesState: {},
     summaryText: input.summaryText || '',
     history,
+    historyCounter: text => tokenStore.count(text),
     pendingUserText: frameLines.join('\n'),
     lorebooks: input.lorebooks || {},
     directorNote: '',

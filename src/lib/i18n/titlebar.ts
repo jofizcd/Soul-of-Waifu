@@ -1,3 +1,4 @@
+import { version as appVersion } from '../../../package.json';
 export interface TitlebarTranslations {
   title: string;
   version: string;
@@ -16,7 +17,7 @@ export interface TitlebarTranslations {
 };
 export const ruTitlebar: TitlebarTranslations = {
   title: 'SOUL OF WAIFU',
-  version: 'v3.0.2',
+  version: `v${appVersion}`,
   tagline: 'Soul Solstice',
   updateAvailable: 'Доступно обновление',
   logs: 'Журнал',
@@ -32,7 +33,7 @@ export const ruTitlebar: TitlebarTranslations = {
 };
 export const enTitlebar: TitlebarTranslations = {
   title: 'SOUL OF WAIFU',
-  version: 'v3.0.2',
+  version: `v${appVersion}`,
   tagline: 'Soul Solstice',
   updateAvailable: 'Update available',
   logs: 'Logs',

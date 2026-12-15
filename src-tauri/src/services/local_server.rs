@@ -17,6 +17,7 @@ struct LocalServerInternalState {
     status: String,
     pid: Option<u32>,
     port: u16,
+    launch_args: Vec<String>,
     active_model_path: Option<String>,
     gpu_layers: u32,
     context_size: u32,
@@ -39,6 +40,7 @@ fn get_server_state() -> &'static RwLock<LocalServerInternalState> {
             status: "stopped".to_string(),
             pid: None,
             port: LOCAL_SERVER_DEFAULT_PORT,
+            launch_args: Vec::new(),
             active_model_path: None,
             gpu_layers: 33,
             context_size: 8192,
@@ -241,6 +243,23 @@ impl LocalServerService {
         }
         args
     }
+    fn display_args(args: &[String]) -> Vec<String> {
+        let mut secret = false;
+        args.iter().map(|arg| {
+            if secret {
+                secret = false;
+                return "[redacted]".into();
+            }
+            let name = arg.split('=').next().unwrap_or(arg);
+            if matches!(name, "--api-key" | "--hf-token" | "-hft" | "--huggingface-token" | "--rpc-key") {
+                if arg.contains('=') {
+                    return format!("{name}=[redacted]");
+                }
+                secret = true;
+            }
+            arg.clone()
+        }).collect()
+    }
     pub fn build_llama_server_args(config: &LocalServerLaunchConfig, port: u16) -> Vec<String> {
         let ctx_arg = if config.context_size <= 0 { "0".to_string() } else { config.context_size.to_string() };
         let device = Self::normalize_compute_device(&config.compute_device);
@@ -253,13 +272,14 @@ impl LocalServerService {
             "--port".to_string(), port.to_string(),
             "--parallel".to_string(), "1".to_string(),
         ];
-        if !config.enable_reasoning_mode {
+        if !config.enable_reasoning_mode || config.reasoning_effort.trim().eq_ignore_ascii_case("none") {
             args.extend(["--reasoning-budget".to_string(), "0".to_string(), "--reasoning".to_string(), "off".to_string()]);
         } else {
             let budget: Option<&str> = match config.reasoning_effort.trim().to_lowercase().as_str() {
-                "low" => Some("1024"),
-                "medium" => Some("4096"),
-                "high" | "xhigh" => Some("16384"),
+                "low" => Some("1000"),
+                "medium" => Some("4000"),
+                "high" => Some("10000"),
+                "xhigh" => Some("20000"),
                 _ => None,
             };
             if let Some(b) = budget {
@@ -284,9 +304,12 @@ impl LocalServerService {
             args.extend(["--mmproj".to_string(), config.mmproj_path.trim().to_string()]);
         }
         let kv_type = Self::normalize_kv_cache_type(&config.kv_cache_type);
-        let quantized_kv = kv_type != "f16";
-        let flash_attention = config.enable_flash_attention || quantized_kv;
-        let quantize_v = quantized_kv && (is_cpu || backend != "Vulkan");
+        let flash_attention = config.enable_flash_attention;
+        let value_type = match config.value_cache_type.as_str() {
+            "" | "auto" if !flash_attention || (!is_cpu && backend == "Vulkan") => "f16".into(),
+            "" | "auto" => kv_type.clone(),
+            raw => Self::normalize_kv_cache_type(raw),
+        };
         if !is_cpu {
             let gpu_layers = if config.gpu_layers >= 99 {
                 "auto".to_string()
@@ -295,7 +318,8 @@ impl LocalServerService {
             };
             args.extend(["-ngl".to_string(), gpu_layers]);
             args.extend(Self::gpu_placement_args_auto(config.main_gpu, &config.tensor_split));
-        } else if config.cpu_threads > 0 {
+        }
+        if config.cpu_threads > 0 {
             args.extend(["--threads".to_string(), config.cpu_threads.to_string(),
                         "--threads-batch".to_string(), config.cpu_threads.to_string()]);
         }
@@ -303,17 +327,11 @@ impl LocalServerService {
         if config.enable_mlock {
             args.extend(["--load-mode".to_string(), "mmap+mlock".to_string()]);
         }
-        if quantized_kv {
-            args.extend(["--cache-type-k".to_string(), kv_type.clone()]);
-            if quantize_v {
-                args.extend(["--cache-type-v".to_string(), kv_type]);
-            } else {
-                args.extend(["--cache-type-v".to_string(), "f16".to_string()]);
-            }
-        }
+        args.extend(["--cache-type-k".into(), kv_type, "--cache-type-v".into(), value_type]);
         if config.prompt_batch_size > 0 {
-            args.extend(["--batch-size".to_string(), config.prompt_batch_size.to_string(),
-                        "--ubatch-size".to_string(), config.prompt_batch_size.to_string()]);
+            let micro = if config.micro_batch_size == 0 { 512 } else { config.micro_batch_size };
+            args.extend(["--batch-size".into(), config.prompt_batch_size.to_string(),
+                         "--ubatch-size".into(), micro.min(config.prompt_batch_size).to_string()]);
         }
         if !is_cpu && config.moe_cache_mib > 0 {
             args.extend(["--moe-cache-mib".to_string(),config.moe_cache_mib.to_string(),"--moe-cache-cpu-share".to_string(),config.moe_cache_cpu_share.clamp(0.0,1.0).to_string()]);
@@ -1340,7 +1358,11 @@ impl LocalServerService {
             Self::emit_stage(&app, "ERROR", &msg);
             return Err(msg);
         }
+        if !config.enable_flash_attention && config.value_cache_type.starts_with('q') {
+            return Err("Quantized V cache requires Flash Attention. Select Auto or F16.".into());
+        }
         let args = Self::build_llama_server_args(config, port);
+        let display_args = Self::display_args(&args);
         if !harness && device == "GPU" {
             let devices = Self::probe_backend_devices(engine_key);
             if devices.is_empty() {
@@ -1354,19 +1376,6 @@ impl LocalServerService {
                 }
                 Self::emit_stage_meta(&app, "WARNING", &warning, None, None, Some(&warning));
             }
-        }
-        if !harness
-            && Self::normalize_kv_cache_type(&config.kv_cache_type) != "f16"
-            && !config.enable_flash_attention
-        {
-            let warning = "Flash Attention was enabled automatically: a quantized KV cache requires it.".to_string();
-            AppLogger::warn("Local Server", &warning);
-            if let Ok(mut st) = get_server_state().write() {
-                if st.warning_message.is_none() {
-                    st.warning_message = Some(warning.clone());
-                }
-            }
-            Self::emit_stage_meta(&app, "WARNING", &warning, None, None, Some(&warning));
         }
         if device == "GPU" {
             let placement = Self::gpu_placement_args_auto(config.main_gpu, &config.tensor_split);
@@ -1387,6 +1396,7 @@ impl LocalServerService {
                 let mut st = get_server_state().write().map_err(|e| e.to_string())?;
                 st.pid = Some(pid);
                 st.status = "running".to_string();
+                st.launch_args = display_args.clone();
                 st.active_model_path = Some(config.model_path.to_string());
                 st.gpu_layers = config.gpu_layers;
                 st.context_size = config.context_size.max(0) as u32;
@@ -1404,6 +1414,7 @@ impl LocalServerService {
                 status: "running".to_string(),
                 pid: Some(pid),
                 port,
+                launch_args: display_args.clone(),
                 active_model_path: Some(config.model_path.to_string()),
                 gpu_layers: config.gpu_layers,
                 context_size: config.context_size.max(0) as u32,
@@ -1421,7 +1432,7 @@ impl LocalServerService {
         let working_dir = exe_path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
         AppLogger::info(
             "Local Server",
-            &format!("exec: {} {}", exe_path.to_string_lossy(), args.join(" ")),
+            &format!("exec: {} {}", exe_path.to_string_lossy(), display_args.join(" ")),
         );
         let mut spawn_cmd = Command::new(&exe_path);
         spawn_cmd
@@ -1456,6 +1467,7 @@ impl LocalServerService {
             st.child = Some(child);
             st.pid = Some(pid);
             st.status = "starting".to_string();
+            st.launch_args = display_args.clone();
             st.active_model_path = Some(config.model_path.to_string());
             st.gpu_layers = config.gpu_layers;
             st.context_size = config.context_size.max(0) as u32;
@@ -1525,6 +1537,7 @@ impl LocalServerService {
             status: "starting".to_string(),
             pid: Some(pid),
             port,
+            launch_args: display_args.clone(),
             active_model_path: Some(config.model_path.to_string()),
             gpu_layers: config.gpu_layers,
             context_size: config.context_size.max(0) as u32,
@@ -1545,6 +1558,7 @@ impl LocalServerService {
             st.status = "stopped".to_string();
             st.pid = None;
             st.active_model_path = None;
+            st.launch_args.clear();
             st.loading_stage = None;
             st.reachable = None;
             st.error_message = None;
@@ -1569,6 +1583,7 @@ impl LocalServerService {
             status: st.status.clone(),
             pid: st.pid,
             port: st.port,
+            launch_args: st.launch_args.clone(),
             active_model_path: st.active_model_path.clone(),
             gpu_layers: st.gpu_layers,
             context_size: st.context_size,

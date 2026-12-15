@@ -9,11 +9,12 @@ import {
   resolveEngineKey,
   type EngineStatus,
 } from '../ipc';
+import { genSpeedStore } from './gen-speed.svelte';
 import type { LocalGgufModelItem, LocalServerStatus, LocalServerLaunchConfig } from '../types/contracts';
 import type { ActiveDownload, FavoriteRemoteModel, HuggingFaceModelItem, RecommendedModel } from '../types/models';
 import { cancelHfDownload, type ModelDownloadProgress } from '../ipc';
 import { i18n } from '../i18n/translations.svelte';
-import { settingsStore } from './settings.svelte';
+import { DEFAULT_LLM_SETTINGS, settingsStore } from './settings.svelte';
 import { appLogger } from '../utils/logger';
 import { sow_toast } from './toast.svelte';
 const MODELS_DIR_KEY = 'sow_models_dir';
@@ -347,6 +348,7 @@ class ModelsStore {
   private buildLaunchConfig(modelPath: string): LocalServerLaunchConfig {
     const llm = settingsStore.localLlm;
     const ctx = llm.contextSize ?? 8192;
+    const promptBatchSize = llm.promptBatchSize ?? DEFAULT_LLM_SETTINGS.promptBatchSize;
     let draftModel = '';
     if ((llm as { draftEnabled?: boolean }).draftEnabled) {
       const file = (llm as { draftFile?: string }).draftFile;
@@ -375,7 +377,9 @@ class ModelsStore {
       enableFlashAttention: llm.enableFlashAttention ?? true,
       enableMlock: llm.enableMlock ?? false,
       kvCacheType: llm.kvCacheType || 'f16',
-      promptBatchSize: llm.promptBatchSize ?? 2048,
+      microBatchSize: Math.min(llm.microBatchSize || DEFAULT_LLM_SETTINGS.microBatchSize, promptBatchSize),
+      valueCacheType: llm.valueCacheType || 'auto',
+      promptBatchSize,
       cpuThreads: llm.cpuThreads ?? 0,
       cpuMoeLayers: llm.cpuMoeLayers ?? 0, moeCacheMib:llm.moeCacheMib, moeCacheCpuShare:llm.moeCacheCpuShare,
       chatTemplate: llm.chatTemplate || 'Auto',
@@ -389,6 +393,19 @@ class ModelsStore {
       tensorSplit: llm.tensorSplit || '',
       port: resolvePortFromEndpoint(llm.serverEndpoint),
     };
+  }
+
+  private startedSettings = $state('');
+  private launchSignature() {
+    const s = settingsStore.localLlm;
+    return JSON.stringify([s.computeDevice, s.gpuBackend, s.gpuLayers, s.contextSize, s.enableFlashAttention,
+      s.enableMlock, s.kvCacheType, s.valueCacheType, s.promptBatchSize, s.microBatchSize, s.cpuThreads,
+      s.cpuMoeLayers, s.moeCacheMib, s.moeCacheCpuShare, s.chatTemplate, s.enableReasoningMode,
+      s.reasoningEffort, s.draftEnabled, s.draftFile, s.draftMax, s.mmprojEnabled, s.mmprojFile,
+      s.customArgs, s.mainGpu, s.tensorSplit, resolvePortFromEndpoint(s.serverEndpoint)]);
+  }
+  get restartRequired() {
+    return this.serverStatus.status === 'running' && !!this.startedSettings && this.startedSettings !== this.launchSignature();
   }
 
   async startServer(modelPath?: string) {
@@ -413,7 +430,10 @@ class ModelsStore {
       if (settingsStore.localLlm.mmprojEnabled) this.models = await scanLocalModels(this.modelsDir);
       const config = this.buildLaunchConfig(targetModel);
       appLogger.info('local-llm', `start requested: model="${targetModel}" ctx=${config.contextSize} layers=${config.gpuLayers}`);
+      const signature = this.launchSignature();
       const res = await startLocalServer(config);
+      this.startedSettings = signature;
+      genSpeedStore.lastLocal = null;
       if (res) {
         this.serverStatus = res;
       }
@@ -441,7 +461,7 @@ class ModelsStore {
 
 
   async restartServer() {
-    const targetPath = this.models.find((m) => m.isLoaded)?.fullPath
+    const targetPath = this.serverStatus.activeModelPath || this.models.find((m) => m.isLoaded)?.fullPath
       || this.models.find((m) => m.id === this.selectedModelId)?.fullPath;
     if (!targetPath) {
       throw new Error('No model selected to start local server');

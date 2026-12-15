@@ -42,6 +42,7 @@
     passiveVisionEnabled?: boolean;
     visionIntervalSec?: number;
     visionThreshold?: number;
+    semanticVisionEnabled?: boolean;
     remoteVisionEnabled?: boolean;
     telemetryEnabled?: boolean;
     eyeTracking?: boolean;
@@ -80,6 +81,7 @@
     passiveVisionEnabled = false,
     visionIntervalSec = 120,
     visionThreshold = 8,
+    semanticVisionEnabled = false,
     remoteVisionEnabled = false,
     telemetryEnabled = true,
     eyeTracking = false,
@@ -102,15 +104,16 @@
     onHeaderMouseDown,
   }: Props = $props();
 
-  const preset = $derived(proactivityPreset === 'quiet' || proactivityPreset === 'talkative' ? proactivityPreset : 'normal');
+  const preset = $derived(proactivityPreset === 'off' || proactivityPreset === 'quiet' || proactivityPreset === 'talkative' ? proactivityPreset : 'normal');
   const presetHint = (value: string) => (
-    value === 'quiet'
+    value === 'off' ? t.overlay.presetHintOff : value === 'quiet'
       ? t.overlay.presetHintQuiet
       : value === 'talkative'
         ? t.overlay.presetHintTalkative
         : t.overlay.presetHintNormal
   );
   const presetOptions = $derived([
+    { id: 'off', label: t.view.presetOff },
     { id: 'quiet', label: t.view.presetQuiet },
     { id: 'normal', label: t.view.presetNormal },
     { id: 'talkative', label: t.view.presetTalkative },
@@ -428,7 +431,7 @@
 
     {:else if page === 'behavior'}
       <section aria-label={t.overlay.menuBehavior} class="menu-card">
-        <div class="grid grid-cols-3 gap-1 rounded-lg border border-white/10 bg-black/35 p-1" role="radiogroup" aria-label={t.view.presetLabel}>
+        <div class="grid grid-cols-2 gap-1 rounded-lg border border-white/10 bg-black/35 p-1" role="radiogroup" aria-label={t.view.presetLabel}>
           {#each presetOptions as option}
             <button
               type="button"
@@ -475,6 +478,16 @@
               <span class="block break-words text-[12px] font-semibold leading-snug">{t.overlay.visionPassiveLabel}</span>
             </span>
             {@render switchControl(passiveVisionEnabled)}
+          </button>
+          <button type="button" role="switch" aria-checked={semanticVisionEnabled}
+            title={t.overlay.semanticVisionHint} onclick={() => act('vision.semantic')}
+            class="menu-toggle-row {semanticVisionEnabled ? 'menu-row-on' : ''}">
+            <span class="menu-row-icon"><Eye class="h-4 w-4" /></span>
+            <span class="min-w-0 flex-1">
+              <span class="block text-[12px] font-semibold">{t.overlay.semanticVisionLabel}</span>
+              <span class="block text-[11px] leading-tight opacity-75">{t.overlay.semanticVisionHint}</span>
+            </span>
+            {@render switchControl(semanticVisionEnabled)}
           </button>
           <div class="grid grid-cols-2 gap-1">
             <button

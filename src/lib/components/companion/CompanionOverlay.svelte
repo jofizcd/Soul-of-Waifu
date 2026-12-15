@@ -592,10 +592,10 @@
       }
       case 'vision.interval': {
         const p = companionStore.loadPetPrefs();
-        const order = [60, 120, 180, 300];
+        const order = [10, 20, 30, 60, 120, 180, 300];
         const i = order.indexOf(p.visionIntervalSec);
         companionStore.savePetPrefs({
-          visionIntervalSec: order[(i + 1 + order.length) % order.length] as 60 | 120 | 180 | 300,
+          visionIntervalSec: order[(i + 1 + order.length) % order.length],
         });
         reloadPrefs();
         break;
@@ -610,6 +610,10 @@
         reloadPrefs();
         break;
       }
+      case 'vision.semantic':
+        companionStore.savePetPrefs({ semanticVisionEnabled: !petPrefs.semanticVisionEnabled });
+        reloadPrefs();
+        break;
       case 'vision.remote':
         companionStore.savePetPrefs({ remoteVisionEnabled: !petPrefs.remoteVisionEnabled });
         reloadPrefs();
@@ -723,8 +727,8 @@
             console.warn('[CompanionOverlay] wake.save failed:', err);
           }
         } else if (id.startsWith('preset:')) {
-          const p = id.slice('preset:'.length) as 'quiet' | 'normal' | 'talkative';
-          if (p === 'quiet' || p === 'normal' || p === 'talkative') {
+          const p = id.slice('preset:'.length) as 'off' | 'quiet' | 'normal' | 'talkative';
+          if (p === 'off' || p === 'quiet' || p === 'normal' || p === 'talkative') {
             companionStore.applyProactivityPreset(p);
             reloadPrefs();
           }
@@ -1885,6 +1889,7 @@
           passiveVisionEnabled={petPrefs.passiveVisionEnabled}
           visionIntervalSec={petPrefs.visionIntervalSec ?? 120}
           visionThreshold={petPrefs.visionThreshold ?? 8}
+          semanticVisionEnabled={petPrefs.semanticVisionEnabled}
           remoteVisionEnabled={petPrefs.remoteVisionEnabled}
           telemetryEnabled={petPrefs.telemetryEnabled !== false}
           eyeTracking={petPrefs.eyeTracking}

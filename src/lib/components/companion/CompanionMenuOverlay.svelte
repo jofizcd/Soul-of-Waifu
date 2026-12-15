@@ -185,6 +185,7 @@
     if (action === 'vision.toggle') {
       petPrefs = { ...petPrefs, passiveVisionEnabled: !petPrefs.passiveVisionEnabled, visionOnboarded: true };
     }
+    if (action === 'vision.semantic') petPrefs = { ...petPrefs, semanticVisionEnabled: !petPrefs.semanticVisionEnabled };
     if (action === 'vision.remote') petPrefs = { ...petPrefs, remoteVisionEnabled: !petPrefs.remoteVisionEnabled };
     if (action === 'telemetry.toggle') {
       petPrefs = { ...petPrefs, telemetryEnabled: !petPrefs.telemetryEnabled };
@@ -198,7 +199,7 @@
       petPrefs = { ...petPrefs, speakGapMin: order[(i + 1) % order.length] };
     }
     if (action === 'vision.interval') {
-      const order = [60, 120, 180, 300];
+      const order = [10, 20, 30, 60, 120, 180, 300];
       const i = order.indexOf(petPrefs.visionIntervalSec ?? 120);
       petPrefs = { ...petPrefs, visionIntervalSec: order[(i + 1) % order.length] };
     }
@@ -411,7 +412,8 @@
       passiveVisionEnabled={petPrefs.passiveVisionEnabled}
       visionIntervalSec={petPrefs.visionIntervalSec ?? 120}
       visionThreshold={petPrefs.visionThreshold ?? 8}
-      remoteVisionEnabled={petPrefs.remoteVisionEnabled}
+      semanticVisionEnabled={petPrefs.semanticVisionEnabled}
+          remoteVisionEnabled={petPrefs.remoteVisionEnabled}
       telemetryEnabled={petPrefs.telemetryEnabled !== false}
       eyeTracking={petPrefs.eyeTracking}
       clickThrough={syncClickThrough}

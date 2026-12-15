@@ -5,6 +5,8 @@
   import { nav, syncDiscordRpcForTab } from './lib/stores/navigation.svelte';
   import { theme } from './lib/stores/theme.svelte';
   import { settingsStore } from './lib/stores/settings.svelte';
+  import { charactersStore } from './lib/stores/characters.svelte';
+  import type { ShardChatMessage } from './lib/types/contracts';
   import { chatStore } from './lib/stores/chat.svelte';
   import ToastContainer from './lib/components/common/ToastContainer.svelte';
   import StarfieldCanvas from './lib/components/common/StarfieldCanvas.svelte';
@@ -126,6 +128,26 @@
       if (isMainWindow()) {
         try {
           const { listen } = await import('@tauri-apps/api/event');
+          await listen<{ charName: string; chatId: string; message: ShardChatMessage }>('companion-message-saved', ({ payload }) => {
+            const { charName, chatId, message } = payload;
+            const shard = charactersStore.activeShard;
+            if (!shard || shard.character_name !== charName || !message?.message_id) return;
+            const chat = shard.chats?.[chatId];
+            if (!chat) return;
+            chat.chat_content ??= {};
+            if (!chat.chat_content[message.message_id]) {
+              chat.chat_content[message.message_id] = message;
+              charactersStore.rebuildChatHistory(chat);
+            }
+            if (chatStore.activeChatId !== chatId) return;
+            const variant = message.variants?.find(v => v.variant_id === message.current_variant_id) ?? message.variants?.[0];
+            if (!variant?.text) return;
+            chatStore.appendExternalMessage({
+              charName, chatId, messageId: message.message_id, text: variant.text,
+              authorName: message.author_name, isUser: message.is_user,
+              timestamp: message.timestamp ?? undefined, emotion: message.emotion ?? undefined,
+            });
+          });
           await listen(SETTINGS_REQUEST_EVENT, (event) => {
             const req = event.payload as SettingsRequest;
             if (req?.kind === 'tool-state' && req.toolId) {

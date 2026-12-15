@@ -25,6 +25,7 @@ export interface SidebarTranslations {
     tapToStart: string;
     openTooltip: string;
     statusAria: string;
+    usageHint: string;
     genSpeedHint: string;
     tpsUnit: string;
   };
@@ -63,6 +64,7 @@ export const ruSidebar: SidebarTranslations = {
     tapToStart: 'Нажмите для запуска',
     openTooltip: 'Статус локального ИИ-движка llama.cpp — клик для перехода',
     statusAria: 'Статус локального движка',
+    usageHint: 'Последний запрос. Токены от API, скорость по времени получения ответа',
     genSpeedHint: 'Скорость генерации токенов в реальном времени (приблизительно)',
     tpsUnit: 'ток/с'
   },
@@ -101,6 +103,7 @@ export const enSidebar: SidebarTranslations = {
     tapToStart: 'Click to launch',
     openTooltip: 'Local llama.cpp engine status — click to open',
     statusAria: 'Local engine status',
+    usageHint: 'Last request. API token counts, speed measured on the client',
     genSpeedHint: 'Real-time token generation speed (approximate)',
     tpsUnit: 'tok/s'
   },

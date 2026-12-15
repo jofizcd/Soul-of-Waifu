@@ -63,6 +63,11 @@
   );
   const zoneBreadcrumbs = $derived.by(() => session ? getZoneBreadcrumbs(session) : []);
   const scene = $derived(stageStore.activeScene);
+  const maxTokens = $derived(stageStore.contextResolution.tokens);
+  const isUnlimited = $derived(stageStore.contextResolution.unlimited);
+  const reserve = $derived(stageStore.stageBudget.reserve);
+  const content = $derived(stageStore.previewSystemTokens + stageStore.previewUserTokens);
+  const statusColor = $derived(isUnlimited ? '#34d399' : content >= (maxTokens - reserve) * 0.85 ? '#fb7185' : content >= (maxTokens - reserve) * 0.6 ? '#fbbf24' : '#34d399');
   let inputAction = $state('');
   let showWorldInfo = $state(false);
   let worldInfoTab = $state<'overview' | 'facts' | 'summary' | 'ledger' | 'system'>('overview');
@@ -725,6 +730,17 @@ function backdropFailed(e: Event) {
     {#if session}
       <div class="flex items-center gap-3 flex-wrap justify-end">
 
+        <button type="button" class="inline-flex items-center gap-2 h-[34px] rounded-full border border-[var(--glass-border)] bg-black/40 hover:bg-black/60 px-3 text-[11px] font-mono"
+          title={i18n.t.chatwidgets.budget.title + (isUnlimited ? '' : ' · ' + i18n.t.stage.reserveTokBreakdown.replace('{count}', String(reserve)))}
+          onclick={() => dialogStore.openModal('stage_context')}>
+          ≈{content.toLocaleString()} / {isUnlimited ? '∞' : maxTokens.toLocaleString()} {i18n.t.chat.tokens}
+          <div class="relative w-16 h-1.5 bg-white/10 rounded-full overflow-hidden ml-1 hidden sm:block">
+      {#if !isUnlimited}
+        <div class="h-full transition-all duration-300" style:width={Math.min(content, Math.max(0, maxTokens - reserve)) * 100 / Math.max(1, maxTokens) + '%'} style:background-color={statusColor}></div>
+        <div class="absolute inset-y-0 right-0 bg-gray-400" style:width={Math.min(100, reserve * 100 / Math.max(1, maxTokens)) + '%'}></div>
+      {/if}
+    </div>
+        </button>
         <div class="flex items-center gap-3 text-xs font-mono">
           {#if resourcesEnabled && session.resources.hp !== undefined}
             <span class="flex items-center gap-1 text-[var(--success)]" use:tooltip={{ text: i18n.t.stage.hpLabel, position: 'bottom' }}>

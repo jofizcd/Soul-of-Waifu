@@ -1,6 +1,6 @@
 export const enVoiceTools = {
   optional: "Optional",
-  cudaHelp: "NVIDIA only. Requires CUDA 12 with cuBLAS, cuFFT and CUDA_PATH. Restart the app after installation.",
+  cudaHelp: "Requires a compatible NVIDIA driver. CUDA 12 libraries are included. Restart the app after installation.",
   rvcHelp: "RVC requires both ContentVec and RMVPE. Regular speech synthesis works without them.",
   fishPrivacy: "Text is sent to Fish Audio. Your key is stored locally on this device.",
   defaultVoice: "Default",
@@ -56,7 +56,7 @@ export const enVoiceTools = {
 
 export const ruVoiceTools: typeof enVoiceTools = {
   optional: "Дополнительно",
-  cudaHelp: "Для NVIDIA. Нужны CUDA 12 с cuBLAS, cuFFT и переменная CUDA_PATH. После установки перезапустите приложение.",
+  cudaHelp: "Нужен совместимый драйвер NVIDIA. Библиотеки CUDA 12 входят в пакет. После установки перезапустите приложение.",
   rvcHelp: "Для RVC нужны оба компонента, ContentVec и RMVPE. Для обычной озвучки они не требуются.",
   fishPrivacy: "Текст отправляется в Fish Audio. Ключ хранится локально на этом устройстве.",
   defaultVoice: "По умолчанию",

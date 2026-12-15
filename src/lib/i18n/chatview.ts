@@ -95,6 +95,9 @@ export interface ChatViewTranslations {
   newChatMemoryCleared: string;
   newChatMemoryClearFail: string;
   newBranchSummaryTitle: string;
+  newBranchRebuildAction: string;
+  newBranchRebuild: string;
+  newBranchRebuildFailed: string;
   newBranchSummaryText: string;
   newBranchMemoryTitle: string;
   newBranchMemoryText: string;
@@ -238,6 +241,9 @@ export const ruChatview: ChatViewTranslations = {
   newChatMemoryCleared: 'Новый чат начат с чистой памятью, включая «Узы»',
   newChatMemoryClearFail: 'Не удалось очистить память: {error}',
   newBranchSummaryTitle: 'Перенести саммари в ветку?',
+  newBranchRebuildAction: 'Создать саммари',
+  newBranchRebuild: 'Старое саммари может включать события после развилки. Создать новое по сообщениям ветки через выбранную модель?',
+  newBranchRebuildFailed: 'Ветка сохранена без саммари. Сжатие можно повторить в инспекторе контекста.',
   newBranchSummaryText: 'В исходном чате есть саммари. Перенести его в новую ветку как отправную точку истории?',
   newBranchMemoryTitle: 'Память новой ветки',
   newBranchMemoryText: 'Начать ветку с чистой Soul Memory или перенести память до точки ветвления? Сводка переносится отдельно.',
@@ -381,6 +387,9 @@ export const enChatview: ChatViewTranslations = {
   newChatMemoryCleared: 'New chat started with clean memory, including Bonds',
   newChatMemoryClearFail: 'Failed to clear memory: {error}',
   newBranchSummaryTitle: 'Carry over summary to branch?',
+  newBranchRebuildAction: 'Generate summary',
+  newBranchRebuild: 'The old summary may include later events. Generate a new one from the branch history using the selected model?',
+  newBranchRebuildFailed: 'Branch saved without a summary. Retry compression in the context inspector.',
   newBranchSummaryText: 'The source chat has a summary. Carry it over into the new branch as the story starting point?',
   newBranchMemoryTitle: 'New branch Soul Memory',
   newBranchMemoryText: 'Start the branch with fresh Soul Memory or carry over memory up to the branching point? The summary is a separate choice.',

@@ -53,7 +53,6 @@ import { TOOL_SPECS, isSafeTool } from '../../tools/registry';
     Eye,
     Gamepad2,
     Boxes,
-    Users,
     Plus
   } from 'lucide-svelte';
   let searchQuery = $state('');
@@ -668,40 +667,6 @@ class="text-left rounded-2xl p-4 flex flex-col gap-3 transition-all duration-200
       {/each}
     </div>
   </SettingsCard>
-  <SettingsCard>
-    <SettingsSectionHeader
-      icon={Users}
-      title={i18n.t.settings.sections.tools.companionTitle}
-      description={i18n.t.settings.sections.tools.companionDesc}
-    />
-    <label class="flex items-center gap-3 cursor-pointer select-none p-3 rounded-xl bg-white/[0.02] border border-white/[0.06] min-w-0">
-      <input
-        type="checkbox"
-        bind:checked={settingsStore.tools.companion_require_approval}
-        onchange={() => settingsStore.saveToolCalling()}
-        class="sr-only peer"
-      />
-      <div class="w-5 h-5 rounded-[5px] bg-[rgba(0,0,0,0.3)] border border-white/20 peer-checked:bg-[rgba(25,25,35,0.9)] peer-checked:border-white/60 flex items-center justify-center transition-all shadow-inner shrink-0">
-        {#if settingsStore.tools.companion_require_approval}
-          <svg class="w-3.5 h-3.5 text-white stroke-[2.5]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-          </svg>
-        {/if}
-      </div>
-      <div class="flex flex-col min-w-0">
-        <span class="text-xs font-bold text-white tracking-wide">
-          {i18n.t.settings.sections.tools.companionToggle}
-        </span>
-        <span class="text-[11px] text-white/50">
-          {settingsStore.tools.companion_require_approval
-            ? i18n.t.settings.sections.tools.companionOn
-            : i18n.t.settings.sections.tools.companionOff}
-        </span>
-      </div>
-    </label>
-  </SettingsCard>
-
-  
   <SettingsCard>
     <SettingsSectionHeader
       icon={AppWindow}

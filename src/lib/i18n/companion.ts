@@ -18,10 +18,6 @@ export interface CompanionTranslations {
     interruptBtn: string;
     toolsTitle: string;
     toolsDesc: string;
-    companionApprovalLabel: string;
-    companionApprovalHintOn: string;
-    companionApprovalHintOff: string;
-    companionApprovalLimit: string;
     screenshotBtn: string;
     sysResBtn: string;
     mediaLabel: string;
@@ -58,6 +54,7 @@ export interface CompanionTranslations {
     eyeTrackingLabel: string;
     eyeTrackingHint: string;
     presetLabel: string;
+    presetOff: string;
     presetQuiet: string;
     presetNormal: string;
     presetTalkative: string;
@@ -334,6 +331,7 @@ export interface CompanionTranslations {
     wakeHintOnCall: string;
     wakeHintAlways: string;
     wakeSaveHint: string;
+    presetHintOff: string;
     presetHintQuiet: string;
     presetHintNormal: string;
     presetHintTalkative: string;
@@ -363,6 +361,8 @@ export interface CompanionTranslations {
     menuSizeSmall: string;
     menuSizeMedium: string;
     menuSizeLarge: string;
+    semanticVisionLabel: string;
+    semanticVisionHint: string;
     visionPassiveLabel: string;
     visionPassiveHint: string;
     remoteVisionHint: string;
@@ -390,10 +390,6 @@ export const ruCompanion: CompanionTranslations = {
     interruptBtn: 'Прервать',
     toolsTitle: 'Инструменты агента',
     toolsDesc: 'Нативные десктопные инструменты с системой Human-in-the-Loop и автоматическим fail-closed таймаутом 27 секунд.',
-    companionApprovalLabel: 'Спрашивать перед каждым опасным действием',
-    companionApprovalHintOn: 'Включено: компаньон показывает запрос и ждёт 27 секунд. Нет ответа — действие отклоняется.',
-    companionApprovalHintOff: 'Выключено: компаньон выполняет инструменты сам, без запроса. Только если вы доверяете компаньону свой компьютер.',
-    companionApprovalLimit: 'Отключение не расширяет доступ: инструменты, выключенные в настройках инструментов, компаньону недоступны в любом случае.',
     screenshotBtn: 'Снимок экрана',
     sysResBtn: 'Системные ресурсы',
     mediaLabel: 'Медиа',
@@ -430,6 +426,7 @@ export const ruCompanion: CompanionTranslations = {
     eyeTrackingLabel: 'Слежение взглядом',
     eyeTrackingHint: 'Следит за курсором по всему экрану.',
     presetLabel: 'Характер болтливости',
+    presetOff: 'Выкл.',
     presetQuiet: 'Тихий',
     presetNormal: 'Обычный',
     presetTalkative: 'Болтливый',
@@ -706,6 +703,7 @@ export const ruCompanion: CompanionTranslations = {
     wakeHintOnCall: 'Молчит, пока не позовёшь по имени или фразе',
     wakeHintAlways: 'Отвечает на всё подряд, имя не проверяет',
     wakeSaveHint: 'Сохраняет фразы и режим для этого персонажа',
+    presetHintOff: 'Без самостоятельных реплик. Ответы на запросы и напоминания остаются включёнными.',
     presetHintQuiet: 'Тихий режим: только значимые поводы',
     presetHintNormal: 'Обычный режим: значимые события и уместное продолжение разговора',
     presetHintTalkative: 'Разговорчивый режим: ниже порог значимости для инициативы',
@@ -735,6 +733,8 @@ export const ruCompanion: CompanionTranslations = {
     menuSizeSmall: 'Маленький',
     menuSizeMedium: 'Средний',
     menuSizeLarge: 'Большой',
+    semanticVisionLabel: 'Анализ экрана SoulSense',
+    semanticVisionHint: 'Отправляет снимки активной модели. При интервале до 30 с сравнивает два кадра. Для удалённой модели нужно отдельное разрешение.',
     visionPassiveLabel: 'Пассивное наблюдение экрана',
     visionPassiveHint: 'Следит только за изменением картинки. Содержимое экрана не передаётся без отдельных разрешений.',
     remoteVisionHint: 'Разрешает передавать снимки и их описания удалённой модели.',
@@ -762,10 +762,6 @@ export const enCompanion: CompanionTranslations = {
     interruptBtn: 'Interrupt',
     toolsTitle: 'Agent tools',
     toolsDesc: 'Native desktop tools with human-in-the-loop approval and an automatic fail-closed timeout of 27 seconds.',
-    companionApprovalLabel: 'Ask before every dangerous action',
-    companionApprovalHintOn: 'On: the companion shows a prompt and waits 27 seconds. No answer means the action is declined.',
-    companionApprovalHintOff: 'Off: the companion runs its tools on its own, with no prompt. Only for someone who trusts the companion with their machine.',
-    companionApprovalLimit: 'Turning it off does not widen access: tools switched off in Tool Settings stay unavailable to the companion either way.',
     screenshotBtn: 'Take screenshot',
     sysResBtn: 'System resources',
     mediaLabel: 'Media',
@@ -802,6 +798,7 @@ export const enCompanion: CompanionTranslations = {
     eyeTrackingLabel: 'Eye tracking',
     eyeTrackingHint: 'Follows the cursor across the whole screen.',
     presetLabel: 'Chattiness',
+    presetOff: 'Off',
     presetQuiet: 'Quiet',
     presetNormal: 'Normal',
     presetTalkative: 'Talkative',
@@ -1078,6 +1075,7 @@ export const enCompanion: CompanionTranslations = {
     wakeHintOnCall: 'Stays silent until called by name or phrase',
     wakeHintAlways: 'Answers everything, name is not checked',
     wakeSaveHint: 'Saves phrases and mode for this character',
+    presetHintOff: 'No spontaneous speech. Direct requests and scheduled reminders still work.',
     presetHintQuiet: 'Quiet: speaks only for highly relevant reasons',
     presetHintNormal: 'Normal: responds to meaningful events and timely continuity',
     presetHintTalkative: 'Talkative: uses a lower relevance threshold for initiative',
@@ -1107,6 +1105,8 @@ export const enCompanion: CompanionTranslations = {
     menuSizeSmall: 'Small',
     menuSizeMedium: 'Medium',
     menuSizeLarge: 'Large',
+    semanticVisionLabel: 'SoulSense screen analysis',
+    semanticVisionHint: 'Sends screenshots to the active model. Intervals up to 30s compare two frames. Remote models require separate permission.',
     visionPassiveLabel: 'Passive screen observation',
     visionPassiveHint: 'Watches only for image changes. Screen contents are not sent without separate permissions.',
     remoteVisionHint: 'Allows screenshots and their descriptions to be sent to the remote model.',

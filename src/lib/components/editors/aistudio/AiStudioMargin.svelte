@@ -4,18 +4,15 @@
   import { ruAiStudio, enAiStudio } from '../../../i18n/ai_studio';
   import { ruAiStudioFolio, enAiStudioFolio } from '../../../i18n/ai_studio_folio';
   import { collectIssues, computeCompleteness } from '../../../aistudio/completeness';
-  import type { StudioDraft, StudioIssue, StudioMarginTab } from '../../../aistudio/types';
+  import type { StudioDraft, StudioIssue } from '../../../aistudio/types';
   import { charactersStore } from '../../../stores/characters.svelte';
   import { settingsStore } from '../../../stores/settings.svelte';
   import { wizardProviderOptions } from '../../../utils/character-wizard';
-  import StudioTabs from './fields/StudioTabs.svelte';
   import StudioSelect from './fields/StudioSelect.svelte';
   import StudioRange from './fields/StudioRange.svelte';
 
   let {
     draft,
-    tab,
-    onTab,
     onChange,
     onJump,
     onGenerateRemaining,
@@ -23,8 +20,6 @@
     generating = false,
   }: {
     draft: StudioDraft;
-    tab: StudioMarginTab;
-    onTab: (tab: StudioMarginTab) => void;
     onChange: () => void;
     onJump?: (sectionId: string) => void;
     onGenerateRemaining?: () => void;
@@ -69,11 +64,11 @@
     return map[issue.code] || issue.code;
   }
 
-  const tabOptions = $derived([
-    { value: 'context', label: tf.workspace.context },
-    { value: 'assist', label: tf.workspace.assist },
-    { value: 'settings', label: tf.workspace.settings },
-  ]);
+  let reviewSection: HTMLElement;
+  export function showReview() {
+    reviewSection?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    reviewSection?.focus({ preventScroll: true });
+  }
 
   const lorebookOptions = $derived([
     { value: '', label: tf.workspace.none },
@@ -103,119 +98,110 @@
 </script>
 
 <aside class="rp-margin" aria-label={tf.workspace.settings}>
-  <StudioTabs
-    value={tab}
-    options={tabOptions}
-    ariaLabel={tf.workspace.settings}
-    onchange={(value) => onTab(value as StudioMarginTab)}
-  />
-
+  <div class="rp-provider">
+      <StudioSelect
+        label={tf.workspace.provider}
+        value={draft.settings.provider}
+        options={providerOptions}
+        searchable
+        onchange={(value) => {
+          draft.settings.provider = String(value);
+          onChange();
+        }}
+      />
+  </div>
   <div class="rp-margin-scroll">
-    {#if tab === 'context'}
-      <section class="rp-margin-section">
-        <h3>{tf.workspace.context}</h3>
-        {#if draft.kind === 'character' || draft.kind === 'stage'}
-          <StudioSelect
-            label={tf.workspace.contextLorebook}
-            value={draft.context.lorebookKey}
-            options={lorebookOptions}
-            searchable
-            onchange={(value) => {
-              draft.context.lorebookKey = String(value);
-              onChange();
-            }}
-          />
-        {/if}
-        {#if draft.kind === 'lorebook' || draft.kind === 'stage'}
-          <StudioSelect
-            label={tf.workspace.contextCharacter}
-            value={draft.context.characterKey}
-            options={characterOptions}
-            searchable
-            onchange={(value) => {
-              draft.context.characterKey = String(value);
-              onChange();
-            }}
-          />
-        {/if}
-      </section>
-    {:else if tab === 'assist'}
-      <section class="rp-margin-section">
-        <h3>{tf.workspace.assist}</h3>
-        <p class="rp-margin-stat">{tf.workspace.assistProgress.replace('{percent}', String(completeness.percent))}</p>
-
-        {#if onGenerateRemaining}
-          <button
-            type="button"
-            class="rp-margin-generate"
-            disabled={generating || missingCount === 0}
-            onclick={onGenerateRemaining}
-          >
-            {tf.workspace.generateRemaining}{#if missingCount > 0}<span> · {missingCount}</span>{/if}
-          </button>
-          <p class="rp-margin-note">{tf.workspace.generateRemainingHint}</p>
-        {/if}
-
-        {#if issues.length > 0}
-          <div class="rp-margin-issues">
-            {#each issues as issue (issue.code + issue.field)}
-              <button
-                type="button"
-                class="rp-margin-issue"
-                onclick={() => onJump?.(issue.sectionId)}
-              >
-                <span
-                  class="rp-margin-issue-dot"
-                  class:is-error={issue.severity === 'error'}
-                  class:is-warning={issue.severity === 'warning'}
-                  aria-hidden="true"
-                ></span>
-                <span class="rp-margin-issue-label">{issueLabel(issue)}</span>
-                <ChevronRight />
-              </button>
-            {/each}
-          </div>
-          <p class="rp-margin-note">{tf.workspace.reviewHint}</p>
-        {:else}
-          <p class="rp-margin-note">{tf.workspace.assistNoIssues}</p>
-        {/if}
-      </section>
-    {:else}
-      <section class="rp-margin-section">
-        <h3>{tf.workspace.generation}</h3>
+    <section class="rp-margin-section">
+      <h3>{tf.workspace.generation}</h3>
+      <StudioRange
+        label={tf.workspace.temperature}
+        value={draft.settings.temperature}
+        min={0.2}
+        max={1.3}
+        step={0.05}
+        format={(value) => value.toFixed(2)}
+        oninput={(value) => {
+          draft.settings.temperature = value;
+          onChange();
+        }}
+      />
+      <StudioSelect
+        label={tf.workspace.maxTokens}
+        value={draft.settings.maxTokens}
+        options={tokenOptions}
+        onchange={(value) => {
+          draft.settings.maxTokens = Number(value) || 0;
+          onChange();
+        }}
+      />
+    </section>
+    <section class="rp-margin-section">
+      <h3>{tf.workspace.context}</h3>
+      {#if draft.kind === 'character' || draft.kind === 'stage'}
         <StudioSelect
-          label={tf.workspace.provider}
-          value={draft.settings.provider}
-          options={providerOptions}
+          label={tf.workspace.contextLorebook}
+          value={draft.context.lorebookKey}
+          options={lorebookOptions}
           searchable
           onchange={(value) => {
-            draft.settings.provider = String(value);
+            draft.context.lorebookKey = String(value);
             onChange();
           }}
         />
-        <StudioRange
-          label={tf.workspace.temperature}
-          value={draft.settings.temperature}
-          min={0.2}
-          max={1.3}
-          step={0.05}
-          format={(value) => value.toFixed(2)}
-          oninput={(value) => {
-            draft.settings.temperature = value;
-            onChange();
-          }}
-        />
+      {/if}
+      {#if draft.kind === 'lorebook' || draft.kind === 'stage'}
         <StudioSelect
-          label={tf.workspace.maxTokens}
-          value={draft.settings.maxTokens}
-          options={tokenOptions}
+          label={tf.workspace.contextCharacter}
+          value={draft.context.characterKey}
+          options={characterOptions}
+          searchable
           onchange={(value) => {
-            draft.settings.maxTokens = Number(value) || 0;
+            draft.context.characterKey = String(value);
             onChange();
           }}
         />
-      </section>
-    {/if}
+      {/if}
+    </section>
+    <section class="rp-margin-section" bind:this={reviewSection} tabindex="-1">
+      <h3>{tf.workspace.assist}</h3>
+      <p class="rp-margin-stat">{tf.workspace.assistProgress.replace('{percent}', String(completeness.percent))}</p>
+
+      {#if onGenerateRemaining}
+        <button
+          type="button"
+          class="rp-margin-generate"
+          disabled={generating || missingCount === 0}
+          onclick={onGenerateRemaining}
+        >
+          {tf.workspace.generateRemaining}{#if missingCount > 0}<span> · {missingCount}</span>{/if}
+        </button>
+        <p class="rp-margin-note">{tf.workspace.generateRemainingHint}</p>
+      {/if}
+
+      {#if issues.length > 0}
+        <div class="rp-margin-issues">
+          {#each issues as issue}
+            <button
+              type="button"
+              class="rp-margin-issue"
+              onclick={() => onJump?.(issue.sectionId)}
+            >
+              <span
+                class="rp-margin-issue-dot"
+                class:is-error={issue.severity === 'error'}
+                class:is-warning={issue.severity === 'warning'}
+                aria-hidden="true"
+              ></span>
+              <span class="rp-margin-issue-label">{issueLabel(issue)}</span>
+              <ChevronRight />
+            </button>
+          {/each}
+        </div>
+        <p class="rp-margin-note">{tf.workspace.reviewHint}</p>
+      {:else}
+        <p class="rp-margin-note">{tf.workspace.assistNoIssues}</p>
+      {/if}
+    </section>
   </div>
 </aside>
 
@@ -226,6 +212,18 @@
     min-height: 0;
     border-left: 1px solid var(--glass-border);
     background: color-mix(in srgb, var(--surface-glass-card) 22%, var(--bg-primary));
+  }
+
+  .rp-provider {
+    padding: 16px 18px;
+    border-bottom: 1px solid var(--glass-border);
+    flex: none;
+  }
+
+  .rp-margin-section + .rp-margin-section {
+    margin-top: 20px;
+    padding-top: 18px;
+    border-top: 1px solid var(--glass-border);
   }
 
   .rp-margin-scroll {

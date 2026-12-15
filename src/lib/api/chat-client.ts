@@ -13,6 +13,7 @@ import {
   hasEnabledExternalTools,
 } from '../tools/registry';
 import {
+  stripReasoningBlocks,
   splitThinkStream,
   flushThinkStream,
   extractDeltaReasoning,
@@ -97,6 +98,7 @@ export function resolveChatProvider(
     ?? 'Local LLM';
 }
 export interface StreamCallbacks {
+  onUsage?: (usage: { output: number; speed: number; server: boolean }) => void;
   onText: (delta: string, full: string) => void;
   onThought?: (delta: string, full: string) => void;
   signal?: AbortSignal;
@@ -177,6 +179,7 @@ export interface ProviderSettingsSnapshot extends LocalAdvancedSampling {
   apiKeys: Record<string, string>;
   baseUrls: Record<string, string>;
   models: Record<string, string>;
+  useEndpointSamplers?: boolean;
   localEndpoint: string;
   temperature: number; topP: number; maxTokens: number;
   frequencyPenalty: number; presencePenalty: number;
@@ -278,16 +281,14 @@ export function buildLocalExtraBody(
     }
   }
   let max = maxTokens;
-  if (s.enableReasoningMode === false) {
+  if (s.enableReasoningMode === false || !s.reasoningEffort || s.reasoningEffort === 'none') {
     extra.chat_template_kwargs = { enable_thinking: false };
   } else {
-    const effort = s.reasoningEffort || 'none';
-    const kwargs: Record<string, unknown> = { enable_thinking: true };
-    if (effort !== 'none') kwargs.reasoning_effort = effort;
-    extra.chat_template_kwargs = kwargs;
+    const effort = s.reasoningEffort;
+    extra.chat_template_kwargs = { enable_thinking: true, reasoning_effort: effort };
     extra.reasoning_format = 'auto';
     const budget = REASONING_EFFORT_TO_BUDGET[effort];
-    if (effort !== 'none' && budget) {
+    if (budget) {
       max = Math.max(max, budget + 1024);
     }
   }
@@ -682,6 +683,20 @@ function safeEnabledToolIds(): string[] {
 
 
 
+function completionParts(content: unknown): { text: string; thought: string } {
+  if (typeof content === 'string') return { text: content, thought: '' };
+  let text = '', thought = '';
+  if (Array.isArray(content)) {
+    for (const part of content) {
+      if (typeof part === 'string') text += part;
+      else if (/^(?:thinking|thought|reasoning|reasoning_text)$/.test(part?.type)) {
+        thought += part.thinking ?? part.reasoning ?? part.text ?? '';
+      } else if (typeof part?.text === 'string') text += part.text;
+    }
+  }
+  return { text, thought };
+}
+
 function parseOneShotChatCompletion(raw: unknown): {
   text: string;
   thought: string;
@@ -702,16 +717,19 @@ function parseOneShotChatCompletion(raw: unknown): {
   const choice = parsed?.choices?.[0];
   if (!choice || typeof choice !== 'object') return null;
   const msg = choice.message && typeof choice.message === 'object' ? choice.message : {};
-  let text = '';
-  const content = msg.content ?? (choice as any).text ?? '';
-  if (typeof content === 'string') {
-    text = content;
-  } else if (Array.isArray(content)) {
-    text = content
-      .map((p) => (typeof p?.text === 'string' ? p.text : typeof p === 'string' ? p : ''))
-      .join('');
+  const parts = completionParts(msg.content ?? choice.text);
+  let structured = false;
+  if (/^\s*[{[]/.test(parts.text)) {
+    try {
+      JSON.parse(parts.text);
+      structured = true;
+    } catch {}
   }
-  const thought = extractDeltaReasoning(msg) || extractDeltaReasoning((choice as any).delta ?? {});
+  const { clean: text, thought: inline } = structured
+    ? { clean: parts.text, thought: '' }
+    : stripReasoningBlocks(parts.text);
+  const thought = [extractDeltaReasoning(msg) || extractDeltaReasoning(choice.delta) || parts.thought, inline]
+    .filter(Boolean).join('\n');
   const toolCalls = extractToolCallsFromMessage(msg);
   if (!text.trim() && !thought.trim() && toolCalls.length === 0) return null;
   return { text: text.trim(), thought: thought.trim(), toolCalls };
@@ -736,6 +754,15 @@ async function verifyLocalVision(endpoint: string, signal?: AbortSignal) {
   if (vision === false) throw new Error('VISION_UNAVAILABLE');
 }
 
+function requestSampling(payload: Record<string, unknown>, provider: string, useEndpoint?: boolean) {
+  if (!useEndpoint || (provider !== 'Local LLM' && provider !== 'Open AI')) return payload;
+  const body = { ...payload };
+  for (const key of Object.keys(body)) {
+    if (/^(?:temperature|top_p|top_k|min_p|typ_p|frequency_penalty|presence_penalty|repeat_penalty|repeat_last_n|samplers|top_n_sigma|dynatemp_.*|dry_.*|xtc_.*|adaptive_.*)$/.test(key)) delete body[key];
+  }
+  return body;
+}
+
 export async function fetchOpenAiSse(
   endpoint: string, headers: Record<string, string>, payload: Record<string, unknown>,
   cb: StreamCallbacks,
@@ -751,6 +778,8 @@ export async function fetchOpenAiSse(
   let ttfbExpired = false;
   let idleExpired = false;
   let userAborted = false;
+
+  let localTimings: unknown;
   let firstToken = false;
   let activeTimer: ReturnType<typeof setTimeout> | null = null;
   const clearTimer = () => {
@@ -773,6 +802,7 @@ export async function fetchOpenAiSse(
   const onActivity = () => armForPhase();
   armForPhase();
   const provider = typeof timeouts?.method === 'string' ? timeouts.method : 'Local LLM';
+  const meter = genSpeedStore.measure(provider);
   const onAbort = () => { userAborted = true; try { ctrl.abort(); } catch {} };
   cb.signal?.addEventListener('abort', onAbort, { once: true });
 
@@ -782,13 +812,14 @@ export async function fetchOpenAiSse(
   try {
     let response: Response | null = null;
     let lastNetErr: unknown = null;
+    let includeUsage = ['Open AI', 'DeepSeek', 'OpenRouter'].includes(provider) && !payload.stream_options;
     for (let attempt = 1; ; attempt++) {
       lastNetErr = null;
       try {
         response = await providerFetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...headers },
-          body: JSON.stringify(payload),
+          body: JSON.stringify(includeUsage ? { ...payload, stream_options: { include_usage: true } } : payload),
           signal: cb.signal ? combineFetchSignals(cb.signal, ctrl.signal) : ctrl.signal,
         });
       } catch (err) {
@@ -797,6 +828,11 @@ export async function fetchOpenAiSse(
         response = null;
       }
       const status = response?.status ?? 0;
+      if (includeUsage && response && (status === 400 || status === 422) &&
+          /stream_options|include_usage/i.test(await response.clone().text())) {
+        includeUsage = false;
+        continue;
+      }
       const retryable = response === null || status === 429 || (status >= 500 && status <= 599);
       if (!retryable || attempt > 1 || userAborted || cb.signal?.aborted) break;
       if (response === null) continue;
@@ -824,7 +860,6 @@ export async function fetchOpenAiSse(
       throw new Error(`HTTP_${response.status}${hint}`);
     }
     const state = { thought: '', speech: '' };
-    let fullText = '';
     let inThink = false;
     const toolCollector = createToolCallCollector();
     const handleData = (data: string): boolean => {
@@ -832,6 +867,8 @@ export async function fetchOpenAiSse(
       let reason = '';
       try {
         const parsed = JSON.parse(data);
+        meter.usage(parsed.usage);
+        if (provider === 'Local LLM' && parsed.timings?.predicted_per_second) localTimings = parsed.timings;
         const errObj = (parsed as any)?.error;
         if (errObj) {
           const msg = typeof errObj === 'string' ? errObj : (errObj.message || JSON.stringify(errObj)).slice(0, 300);
@@ -866,13 +903,14 @@ export async function fetchOpenAiSse(
           appLogger.warn('chat-client', `Unhandled finish_reason: ${finish}`);
         }
         const delta = parsed.choices?.[0]?.delta ?? parsed.choices?.[0]?.message ?? {};
-        token = delta.content ?? parsed.choices?.[0]?.text ?? '';
+        const parts = completionParts(delta.content ?? parsed.choices?.[0]?.text);
+        token = parts.text;
         if (delta.tool_calls !== undefined) {
           toolCollector.feed(delta.tool_calls);
         } else if (delta.function_call !== undefined) {
           toolCollector.feed([{ index: 0, id: 'call_0', type: 'function', function: delta.function_call }]);
         }
-        reason = extractDeltaReasoning(delta);
+        reason = extractDeltaReasoning(delta) || parts.thought;
       } catch (e: any) {
         if (e && typeof e.message === 'string' && /^(LLAMA_)/.test(e.message)) throw e;
         return false;
@@ -883,16 +921,15 @@ export async function fetchOpenAiSse(
 
         armForPhase();
       }
-      if (token || reason) { genSpeedStore.begin(provider); genSpeedStore.add(token + reason); }
+      meter.add(token + reason);
       if (reason) {
         state.thought += reason;
         cb.onThought?.(reason, state.thought);
       }
       if (token) {
-        fullText += token;
         inThink = splitThink(token, inThink, cb, state);
       }
-      streamText = state.speech || fullText;
+      streamText = state.speech;
       streamThought = state.thought;
       return false;
     };
@@ -906,12 +943,13 @@ export async function fetchOpenAiSse(
       clearTimer();
       const oneShot = parseOneShotChatCompletion(raw);
       if (oneShot) {
+        const meta = JSON.parse(raw);
+        meter.usage(meta.usage);
+        if (provider === 'Local LLM' && meta.timings?.predicted_per_second) localTimings = meta.timings;
         if (!firstToken) firstToken = true;
-        if (oneShot.text || oneShot.thought) {
-          genSpeedStore.begin(provider);
-          genSpeedStore.add(oneShot.text + oneShot.thought);
-        }
-        fullText = oneShot.text;
+        meter.add(oneShot.text + oneShot.thought);
+        if (oneShot.thought) cb.onThought?.(oneShot.thought, oneShot.thought);
+        if (oneShot.text) cb.onText(oneShot.text, oneShot.text);
         state.thought = oneShot.thought;
         state.speech = oneShot.text;
         streamText = oneShot.text;
@@ -939,10 +977,12 @@ export async function fetchOpenAiSse(
       await readSseLines(response, handleData, cb.signal, onActivity);
       clearTimer();
     }
+    const usage = meter.finish(localTimings);
+    if (usage) cb.onUsage?.(usage);
     flushThinkStream(inThink, cb, state);
     let toolCalls = toolCollector.finish();
     if (toolCalls.length === 0) {
-      const rawCombined = state.speech || fullText;
+      const rawCombined = state.speech;
       const textCalls = parseToolCalls(rawCombined);
       if (textCalls.length > 0) {
         toolCalls = textCalls.map((c, i) => ({
@@ -955,7 +995,7 @@ export async function fetchOpenAiSse(
       }
     }
     return {
-      text: state.speech || fullText,
+      text: state.speech,
       thought: state.thought,
       ...(toolCalls.length ? { toolCalls } : {}),
     };
@@ -1243,6 +1283,7 @@ export async function fetchAnthropicSse(
   cb.signal?.addEventListener('abort', onAbort, { once: true });
   const toolSlots: Array<{ id: string; name: string; args: string }> = [];
   const provider = typeof timeouts?.method === 'string' ? timeouts.method : 'Anthropic';
+  const meter = genSpeedStore.measure(provider);
   try {
     const response = await providerFetch(endpoint, {
       method: 'POST',
@@ -1262,6 +1303,8 @@ export async function fetchAnthropicSse(
     await readSseLines(response, (data) => {
       let evt: any;
       try { evt = JSON.parse(data); } catch { return false; }
+      if (evt.type === 'message_start') meter.usage(evt.message?.usage);
+      if (evt.type === 'message_delta') meter.usage(evt.usage);
       if (evt.type === 'content_block_start' && evt.content_block?.type === 'tool_use') {
         const idx = typeof evt.index === 'number' ? evt.index : toolSlots.length;
         while (toolSlots.length <= idx) toolSlots.push({ id: '', name: '', args: '' });
@@ -1274,6 +1317,7 @@ export async function fetchAnthropicSse(
         const idx = typeof evt.index === 'number' ? evt.index : 0;
         while (toolSlots.length <= idx) toolSlots.push({ id: '', name: '', args: '' });
         if (typeof evt.delta.partial_json === 'string') {
+          meter.add('');
           toolSlots[idx].args += evt.delta.partial_json;
         }
         return false;
@@ -1281,8 +1325,7 @@ export async function fetchAnthropicSse(
       if (evt.type === 'content_block_delta' && evt.delta?.type === 'text_delta' && evt.delta.text) {
         if (!firstToken) { firstToken = true; }
         poke();
-        genSpeedStore.begin(provider);
-        genSpeedStore.add(evt.delta.text);
+        meter.add(evt.delta.text);
         inThink = splitThink(evt.delta.text, inThink, cb, state);
       } else if (
         evt.type === 'content_block_delta' &&
@@ -1292,7 +1335,7 @@ export async function fetchAnthropicSse(
       ) {
         if (!firstToken) { firstToken = true; }
         poke();
-        genSpeedStore.add(evt.delta.thinking);
+        meter.add(evt.delta.thinking);
         state.thought += evt.delta.thinking;
         cb.onThought?.(evt.delta.thinking, state.thought);
       } else if (evt.type === 'message_stop') {
@@ -1304,6 +1347,8 @@ export async function fetchAnthropicSse(
     }, cb.signal);
     clearTimeout(timer);
     flushThinkStream(inThink, cb, state);
+    const usage = meter.finish();
+    if (usage) cb.onUsage?.(usage);
     let toolCalls = toolSlots
       .filter((s) => s.name)
       .map((s, i) => ({
@@ -1436,7 +1481,7 @@ async function sendViaActiveProviderOnce(
     resolved.headers = { ...resolved.headers, 'x-session-id': String(cb.sessionId).slice(0, 256) };
     payload.session_id = String(cb.sessionId).slice(0, 256);
   }
-  const { text, thought, toolCalls } = await fetchOpenAiSse(resolved.endpoint, resolved.headers, payload, cb, {
+  const { text, thought, toolCalls } = await fetchOpenAiSse(resolved.endpoint, resolved.headers, requestSampling(payload, resolved.method, snapshot.useEndpointSamplers), cb, {
     method: resolved.method,
   });
   return { text, thought, fallback: false, ...(toolCalls?.length ? { toolCalls } : {}) };
@@ -1444,6 +1489,8 @@ async function sendViaActiveProviderOnce(
 
 
 export interface SummaryCallOpts {
+  frequencyPenalty?: number;
+  presencePenalty?: number;
   maxTokens?: number;
   temperature?: number;
   topP?: number;
@@ -1514,10 +1561,10 @@ export async function sendSummaryDetailed(
     const temperature = opts?.temperature ?? 0.5;
     const topP = opts?.topP ?? (typeof base.top_p === 'number' ? base.top_p : 0.9);
     const stop: string[] | undefined = opts?.stop ?? (Array.isArray(base.stop) ? (base.stop as string[]) : undefined);
-    const frequencyPenalty =
-      typeof base.frequency_penalty === 'number' ? base.frequency_penalty : undefined;
-    const presencePenalty =
-      typeof base.presence_penalty === 'number' ? base.presence_penalty : undefined;
+    const frequencyPenalty = opts?.frequencyPenalty ??
+      (typeof base.frequency_penalty === 'number' ? base.frequency_penalty : undefined);
+    const presencePenalty = opts?.presencePenalty ??
+      (typeof base.presence_penalty === 'number' ? base.presence_penalty : undefined);
 
     if (resolved.kind === 'anthropic-sse') {
       const payload = toAnthropicPayload(messages, resolved.model, {
@@ -1530,7 +1577,7 @@ export async function sendSummaryDetailed(
 
       let formatSent = false;
       if (opts?.jsonSchema) {
-        Object.assign(payload, buildAnthropicBrainOutputConfig());
+        Object.assign(payload, buildAnthropicBrainOutputConfig(opts.jsonSchema.schema));
         formatSent = true;
       }
       const postAnthropic = (body: Record<string, unknown>): Promise<Response> =>
@@ -1615,15 +1662,17 @@ export async function sendSummaryDetailed(
     if (opts?.jsonSchema || opts?.jsonObject) {
 
 
-      const mapped = getBrainResponseFormat(resolved.method) ?? { type: 'json_object' as const };
-      (payload as any).response_format = mapped;
+      const mapped = getBrainResponseFormat(resolved.method);
+      payload.response_format = opts.jsonSchema && mapped?.type === 'json_schema'
+        ? { type: 'json_schema', json_schema: opts.jsonSchema }
+        : { type: 'json_object' };
       formatSent = true;
     }
     const postOnce = async (mt: number): Promise<Response> =>
       providerFetch(resolved.endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...resolved.headers },
-        body: JSON.stringify({ ...payload, max_tokens: mt }),
+        body: JSON.stringify(requestSampling({ ...payload, max_tokens: mt }, resolved.method, snapshot.useEndpointSamplers)),
         signal: signal ?? AbortSignal.timeout(defaultTimeout),
       });
     const failNotOk = async (resp: Response, body: string): Promise<SummaryCallResult> => {
@@ -1947,7 +1996,7 @@ export async function runToolLoop(
               payload.tool_choice = 'auto';
             }
           }
-          const r = await fetchOpenAiSse(resolved.endpoint, headers, payload, roundCb, { method: resolved.method });
+          const r = await fetchOpenAiSse(resolved.endpoint, headers, requestSampling(payload, resolved.method, snapshot.useEndpointSamplers), roundCb, { method: resolved.method });
           roundOut = r.text;
           finalThought = r.thought || finalThought;
           calls = r.toolCalls ?? [];

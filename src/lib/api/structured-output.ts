@@ -51,10 +51,10 @@ export function getBrainResponseFormat(method: string): BrainResponseFormat | nu
     json_schema: { name: COMPANION_DECISION_SCHEMA_NAME, schema: COMPANION_DECISION_JSON_SCHEMA },
   };
 }
-export function buildAnthropicBrainOutputConfig(): Record<string, unknown> {
+export function buildAnthropicBrainOutputConfig(schema: Record<string, unknown> = COMPANION_DECISION_JSON_SCHEMA): Record<string, unknown> {
   return {
     output_config: {
-      format: { type: 'json_schema', schema: COMPANION_DECISION_JSON_SCHEMA },
+      format: { type: 'json_schema', schema },
     },
   };
 }

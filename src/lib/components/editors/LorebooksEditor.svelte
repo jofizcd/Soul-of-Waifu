@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { version as appVersion } from '../../../../package.json';
   import { settingsStore } from '../../stores/settings.svelte';
   import SowSearch from '../ui/SowSearch.svelte';
   import { i18n } from '../../i18n/translations.svelte';
@@ -475,7 +476,7 @@
     syncCurrentEntryToMemory();
     const data = {
       name: bookName,
-      description: 'Exported from Soul of Waifu v3.0.2',
+      description: `Exported from Soul of Waifu v${appVersion}`,
       scan_depth: bookDepth,
       recursive_scanning: bookRecursive,
       recursion_depth: bookRecursionDepth,

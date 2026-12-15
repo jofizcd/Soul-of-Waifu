@@ -17,6 +17,7 @@
     thought,
     error,
     parseError,
+    usage,
     elapsed,
     generating,
     onTab,
@@ -30,6 +31,7 @@
     thought: string;
     error: string;
     parseError: string;
+    usage: { output: number; speed: number; server: boolean } | null;
     elapsed: number;
     generating: boolean;
     onTab: (tab: StudioActivityTab) => void;
@@ -46,8 +48,8 @@
     { value: 'thought', label: tf.activity.thought },
     { value: 'raw', label: tf.activity.raw },
   ]);
-  const tokens = $derived(tokenStore.heuristic(`${text}\n${thought}`));
-  const speed = $derived(elapsed > 0 ? (tokens / elapsed).toFixed(1) : '0.0');
+  const tokens = $derived(usage?.output ?? tokenStore.heuristic(`${text}\n${thought}`));
+  const speed = $derived(usage ? usage.speed.toFixed(1) : elapsed > 0 ? (tokens / elapsed).toFixed(1) : '0.0');
   const elapsedLabel = $derived(
     `${String(Math.floor(elapsed / 60)).padStart(2, '0')}:${String(elapsed % 60).padStart(2, '0')}`,
   );
@@ -91,7 +93,7 @@
     <div class="rp-activity-title">
       <span>{tf.activity.title}</span>
       {#if generating}
-        <span class="rp-activity-meta">{elapsedLabel} · {tokens.toLocaleString()} {tf.status.tokens} · {speed} tok/s</span>
+        <span class="rp-activity-meta">{elapsedLabel} · {usage ? '' : '≈'}{tokens.toLocaleString()} {tf.status.tokens} · {usage?.server ? '' : '≈'}{speed} tok/s</span>
       {/if}
     </div>
     <div class="rp-activity-actions">
@@ -118,7 +120,7 @@
     {#if tab === 'progress'}
       {#if generating}
         <p class="rp-activity-copy">{t.streaming.title} · {t.streaming.elapsed}: {elapsedLabel}</p>
-        <p class="rp-activity-copy">{t.streaming.liveTokens}: {tokens.toLocaleString()}</p>
+        <p class="rp-activity-copy">{t.streaming.liveTokens}: {usage ? '' : '≈'}{tokens.toLocaleString()}</p>
       {:else if !error}
         <p class="rp-activity-empty">{tf.activity.empty}</p>
       {/if}

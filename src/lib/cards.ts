@@ -1,3 +1,4 @@
+import { version as appVersion } from '../../package.json';
 import type { CharacterShard, TavernCardV2Package, TavernCardV2Data } from './types/contracts';
 import { mergeGreetingVariants } from './greeting-variants';
 function decodeBase64Utf8(b64: string): string {
@@ -339,7 +340,7 @@ export function convertShardToCardV2(shard: CharacterShard, charName: string): T
       scenario: shard.scenario || '',
       first_mes: shard.first_message || '',
       mes_example: shard.example_messages || '',
-      creator_notes: 'Exported from Soul of Waifu v3.0.2',
+      creator_notes: `Exported from Soul of Waifu v${appVersion}`,
       ...(shard.character_title?.trim()
         ? { character_title: shard.character_title.trim() }
         : {}),

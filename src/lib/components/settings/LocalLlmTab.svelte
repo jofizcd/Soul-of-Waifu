@@ -2,6 +2,7 @@
   import { onMount, onDestroy } from 'svelte';
   import SowSwitch from '../ui/SowSwitch.svelte';
   import { settingsStore, CONTEXT_VALUES } from '../../stores/settings.svelte';
+  import { genSpeedStore } from '../../stores/gen-speed.svelte';
   import { modelsStore } from '../../stores/models.svelte';
   import { i18n } from '../../i18n/translations.svelte';
   import { sow_toast } from '../../stores/toast.svelte';
@@ -242,6 +243,9 @@
       }
     } catch {}
   });
+  const llmConfig = $derived(settingsStore.localLlm);
+  const automaticV = $derived(!llmConfig.enableFlashAttention ||
+    (llmConfig.computeDevice === 'GPU' && llmConfig.gpuBackend === 'Vulkan') ? 'f16' : llmConfig.kvCacheType);
   const serverRunning = $derived(modelsStore.serverStatus?.status === 'running');
   let restartingServer = $state(false);
   async function handleRestartServer() {
@@ -617,6 +621,33 @@
       <span class="text-[11px] text-white/40 font-medium">{i18n.t.settings.llm.tabs.advancedHint}</span>
     </button>
   </div>
+  {#if serverRunning}
+    <div class="my-3 space-y-2 text-xs text-white/70">
+      {#if modelsStore.restartRequired}
+        <div class="flex flex-wrap items-center gap-3 text-amber-300">
+          {i18n.t.settings.llm.hardware.settingsChanged}
+          <button type="button" class="underline" disabled={restartingServer} onclick={() => void handleRestartServer()}>
+            {i18n.t.settings.llm.hardware.restartServerBtn}
+          </button>
+        </div>
+      {/if}
+      {#if modelsStore.serverStatus.launchArgs?.length}
+        <details>
+          <summary class="cursor-pointer">{i18n.t.settings.llm.hardware.runningArgs}</summary>
+          <code class="block break-all py-2">{modelsStore.serverStatus.launchArgs.map(arg => /\s/.test(arg) ? JSON.stringify(arg) : arg).join(' ')}</code>
+        </details>
+      {/if}
+      {#if genSpeedStore.lastLocal}
+        {@const m = genSpeedStore.lastLocal}
+        <div class="flex flex-wrap gap-4 tabular-nums">
+          <span>{i18n.t.settings.llm.hardware.lastRequestLabel} · {m.tokens} {i18n.t.settings.llm.hardware.tokenUnit}</span>
+          <span>{i18n.t.settings.llm.hardware.promptRate} {m.prompt?.toFixed(1) ?? '—'} {i18n.t.sidebar.engine.tpsUnit}</span>
+          <span>{i18n.t.settings.llm.hardware.generationRate} {m.generation.toFixed(1)} {i18n.t.sidebar.engine.tpsUnit}</span>
+          <span>{i18n.t.settings.llm.hardware.firstTokenLabel} {Math.round(m.ttft)} {i18n.t.settings.llm.hardware.msUnit}</span>
+        </div>
+      {/if}
+    </div>
+  {/if}
   {#if activeSubtab === 'general'}
     <div class="flex flex-col gap-6 animate-in fade-in duration-150 min-w-0">
       <SettingsCard>
@@ -701,24 +732,67 @@
                 <HelpCircle class="w-3.5 h-3.5" />
               </span>
             </label>
-            <div class="md:col-span-8 min-w-0">
-              <SowSelect
-                value={settingsStore.localLlm.reasoningEffort}
-                options={[
-                  { value: 'none', label: i18n.t.settings.llm.general.reasoningOff },
-                  { value: 'low', label: i18n.t.settings.llm.general.reasoningLow },
-                  { value: 'medium', label: i18n.t.settings.llm.general.reasoningMedium },
-                  { value: 'high', label: i18n.t.settings.llm.general.reasoningHigh }
-                ]}
-                onchange={(val) => {
-                  settingsStore.localLlm.reasoningEffort = val;
-                  settingsStore.saveLocalLlm();
-                }}
-              />
+            <div class="md:col-span-8 flex flex-wrap items-center gap-4 min-w-0">
+              <div class="flex-1 min-w-[10rem]">
+                <SowSelect
+                  value={settingsStore.localLlm.reasoningEffort}
+                  options={[
+                    { value: 'none', label: i18n.t.settings.llm.general.reasoningOff },
+                    { value: 'low', label: i18n.t.settings.llm.general.reasoningLow },
+                    { value: 'medium', label: i18n.t.settings.llm.general.reasoningMedium },
+                    { value: 'high', label: i18n.t.settings.llm.general.reasoningHigh }
+                  ]}
+                  onchange={(val) => {
+                    settingsStore.localLlm.reasoningEffort = val;
+                    settingsStore.localLlm.enableReasoningMode = val !== 'none';
+                    settingsStore.saveLocalLlm();
+                  }}
+                />
+              </div>
+              <label class="flex items-center gap-2 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={llmConfig.enableReasoningMode && llmConfig.reasoningEffort !== 'none'}
+                  onchange={(event) => {
+                    settingsStore.localLlm.enableReasoningMode = event.currentTarget.checked;
+                    if (event.currentTarget.checked && llmConfig.reasoningEffort === 'none') {
+                      settingsStore.localLlm.reasoningEffort = 'medium';
+                    }
+                    settingsStore.saveLocalLlm();
+                  }}
+                  class="sr-only peer"
+                />
+                <div class="w-5 h-5 shrink-0 peer-focus-visible:ring-2 rounded-[5px] bg-[rgba(0,0,0,0.3)] border border-white/20 peer-checked:bg-[rgba(25,25,35,0.9)] peer-checked:border-white/60 flex items-center justify-center transition-all shadow-inner">
+                  {#if llmConfig.enableReasoningMode && llmConfig.reasoningEffort !== 'none'}
+                    <svg class="w-3.5 h-3.5 text-white stroke-[2.5]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                    </svg>
+                  {/if}
+                </div>
+                <span class="text-xs font-medium text-white/90">{i18n.t.settings.llm.hardware.thinkLabel}</span>
+                <span
+                  class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
+                  use:tooltip={{
+                    text: i18n.t.settings.llm.hardware.reasoningTooltip,
+                    position: 'top'
+                  }}
+                >
+                  <HelpCircle class="w-3.5 h-3.5" />
+                </span>
+              </label>
             </div>
           </div>
         </div>
         <div class="flex flex-col gap-4 min-w-0">
+          <label class="flex items-center gap-2 text-xs text-white/90 cursor-pointer">
+            <input type="checkbox" checked={llmConfig.useEndpointSamplers}
+              onchange={(event) => {
+                settingsStore.localLlm.useEndpointSamplers = event.currentTarget.checked;
+                settingsStore.saveLocalLlm();
+              }}
+            />
+            {i18n.t.settings.llm.general.endpointSamplers}
+          </label>
           <div class="flex flex-col sm:flex-row items-center gap-4 min-w-0">
             <label 
               for="temp-slider"
@@ -1169,6 +1243,20 @@
               />
             </div>
           </div>
+          <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6">
+            <span class="md:col-span-4 text-xs font-semibold">{i18n.t.settings.llm.hardware.valueCacheLabel}</span>
+            <div class="md:col-span-8">
+              <SowSelect value={llmConfig.valueCacheType || 'auto'}
+                options={[
+                  {value:'auto', label:i18n.t.settings.llm.hardware.autoValueCache + ' · ' + automaticV.toUpperCase()},
+                  {value:'f16', label:'F16'},
+                  ...(llmConfig.enableFlashAttention ? ['q8_0','q4_1','q4_0'].map(value => ({value, label:value.toUpperCase()})) : [])
+                ]}
+                onchange={(val) => { settingsStore.localLlm.valueCacheType = val; settingsStore.saveLocalLlm(); }}
+              />
+              <p class="mt-1 text-[11px] text-white/50">{i18n.t.settings.llm.hardware.flashTooltip}</p>
+            </div>
+          </div>
           <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6 pt-1 min-w-0">
             <span class="hidden md:block md:col-span-4"></span>
             <div class="md:col-span-8 flex flex-wrap items-center gap-5 min-w-0">
@@ -1200,8 +1288,12 @@
               <label class="flex items-center gap-2 cursor-pointer select-none">
                 <input
                   type="checkbox"
-                  bind:checked={settingsStore.localLlm.enableFlashAttention}
-                  onchange={() => settingsStore.saveLocalLlm()}
+                  checked={llmConfig.enableFlashAttention}
+                  onchange={(event) => {
+                    settingsStore.localLlm.enableFlashAttention = event.currentTarget.checked;
+                    if (!event.currentTarget.checked && llmConfig.valueCacheType?.startsWith('q')) settingsStore.localLlm.valueCacheType = 'auto';
+                    settingsStore.saveLocalLlm();
+                  }}
                   class="sr-only peer"
                 />
                 <div class="w-5 h-5 rounded-[5px] bg-[rgba(0,0,0,0.3)] border border-white/20 peer-checked:bg-[rgba(25,25,35,0.9)] peer-checked:border-white/60 flex items-center justify-center transition-all shadow-inner">
@@ -1216,31 +1308,6 @@
                   class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
                   use:tooltip={{
                     text: i18n.t.settings.llm.hardware.flashTooltip,
-                    position: 'top'
-                  }}
-                >
-                  <HelpCircle class="w-3.5 h-3.5" />
-                </span>
-              </label>
-              <label class="flex items-center gap-2 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  bind:checked={settingsStore.localLlm.enableReasoningMode}
-                  onchange={() => settingsStore.saveLocalLlm()}
-                  class="sr-only peer"
-                />
-                <div class="w-5 h-5 rounded-[5px] bg-[rgba(0,0,0,0.3)] border border-white/20 peer-checked:bg-[rgba(25,25,35,0.9)] peer-checked:border-white/60 flex items-center justify-center transition-all shadow-inner">
-                  {#if settingsStore.localLlm.enableReasoningMode}
-                    <svg class="w-3.5 h-3.5 text-white stroke-[2.5]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-                    </svg>
-                  {/if}
-                </div>
-                <span class="text-xs font-medium text-white/90">{i18n.t.settings.llm.hardware.thinkLabel}</span>
-                <span
-                  class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
-                  use:tooltip={{
-                    text: i18n.t.settings.llm.hardware.reasoningTooltip,
                     position: 'top'
                   }}
                 >
@@ -1362,8 +1429,18 @@
                 step={128}
                 showInput={true}
                 bind:value={settingsStore.localLlm.promptBatchSize}
-                onchange={() => settingsStore.saveLocalLlm()}
+                onchange={() => {
+                  settingsStore.localLlm.microBatchSize = Math.min(llmConfig.microBatchSize || 512, llmConfig.promptBatchSize);
+                  settingsStore.saveLocalLlm();
+                }}
               />
+            </div>
+          </div>
+          <div class="flex flex-col sm:flex-row items-center gap-4 min-w-0">
+            <span class="w-full sm:w-44 text-xs font-semibold shrink-0">{i18n.t.settings.llm.hardware.microBatchLabel} (ubatch)</span>
+            <div class="flex-1 w-full min-w-0">
+              <SowSlider min={32} max={llmConfig.promptBatchSize} step={32} showInput={true}
+                bind:value={settingsStore.localLlm.microBatchSize} onchange={() => settingsStore.saveLocalLlm()} />
             </div>
           </div>
           <div class="flex flex-col sm:flex-row items-center gap-4 min-w-0">
