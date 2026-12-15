@@ -210,7 +210,6 @@ const PET_VOICE_FLAG_KEY = 'sow_companion_voice_v1';
 export const PET_DEFAULT_SIZE = { w: 440, h: 660 } as const;
 
 export const PET_MIN_SIZE = { w: 280, h: 420 } as const;
-export const PET_MAX_SIZE = { w: 720, h: 1080 } as const;
 
 export interface PetSize {
   w: number;
@@ -393,8 +392,8 @@ function screenshotFromToolResult(result: unknown): { dataUrl: string; width?: n
 
 export function normalizePetSize(width: unknown, height: unknown): PetSize {
   return {
-    w: Math.min(PET_MAX_SIZE.w, Math.max(PET_MIN_SIZE.w, finiteOr(width, PET_DEFAULT_SIZE.w))),
-    h: Math.min(PET_MAX_SIZE.h, Math.max(PET_MIN_SIZE.h, finiteOr(height, PET_DEFAULT_SIZE.h))),
+    w: Math.max(PET_MIN_SIZE.w, finiteOr(width, PET_DEFAULT_SIZE.w)),
+    h: Math.max(PET_MIN_SIZE.h, finiteOr(height, PET_DEFAULT_SIZE.h)),
   };
 }
 
@@ -1036,7 +1035,6 @@ export class CompanionStore {
 
   private speechQueue: Array<{ text: string; emotion?: CompanionMood | string; energyCost: number; origin: 'companion_dialogue' | 'companion_output' | 'companion_screen_output' }> = [];
   private speechPumpTimer: ReturnType<typeof setTimeout> | null = null;
-  private speechBubbleTimer: ReturnType<typeof setTimeout> | null = null;
 
   private speechActiveLine = false;
   private lastSpokenText = '';
@@ -2127,7 +2125,8 @@ export class CompanionStore {
   private micSampleRate = 48000;
   private segmentStartSample: number | null = null;
   private sttBusy = false;
-  private pendingVoiceSegments: Float32Array[] = [];
+  private voiceParts: string[] = [];
+  private pendingVoiceSegments: { samples: Float32Array; parts: string[]; final: boolean }[] = [];
 
   private micGeneration = 0;
   private noiseFloor = 0.01;
@@ -2242,6 +2241,7 @@ export class CompanionStore {
     this.pcmRing = null;
     this.segmentStartSample = null;
     this.pendingVoiceSegments = [];
+    this.voiceParts = [];
     this.sttBusy = false;
     try {
       this.micStream?.getTracks().forEach((t) => t.stop());
@@ -2434,6 +2434,9 @@ export class CompanionStore {
   }
 
   private async finalizeVoiceSegment(silenceDurationMs: number): Promise<void> {
+    const final = silenceDurationMs > 0;
+    const parts = this.voiceParts;
+    if (final) this.voiceParts = [];
     const ring = this.pcmRing;
     const start = this.segmentStartSample;
     this.segmentStartSample = null;
@@ -2446,40 +2449,40 @@ export class CompanionStore {
     const trimTail = (trimTailMs * this.micSampleRate) / 1000;
     const end = Math.max(start, ring.totalWritten - trimTail);
     const minLen = (CompanionStore.STT_MIN_SEGMENT_MS * this.micSampleRate) / 1000;
-    if (end - start < minLen) return;
-
-    const samples = ring.slice(start, end);
-    if (samples.length === 0) return;
+    const samples = end - start < minLen ? new Float32Array() : ring.slice(start, end);
+    if (!samples.length && !final) return;
+    const segment = { samples, parts, final };
     if (this.sttBusy) {
-      this.pendingVoiceSegments.push(samples);
+      this.pendingVoiceSegments.push(segment);
       if (this.pendingVoiceSegments.length > 4) {
         this.pendingVoiceSegments.shift();
         appLogger.warn('stt', 'Recognition queue full. Oldest segment discarded.');
       }
       return;
     }
-    await this.transcribeVoiceSamples(samples);
+    await this.transcribeVoiceSamples(segment);
   }
 
-  private async transcribeVoiceSamples(samples: Float32Array): Promise<void> {
+  private async transcribeVoiceSamples({ samples, parts, final }: { samples: Float32Array; parts: string[]; final: boolean }): Promise<void> {
     this.sttBusy = true;
     const source = this.pcmRing;
     try {
       const { sttTranscribePcm } = await import('../ipc');
-      const result = await sttTranscribePcm(
+      const result = samples.length ? await sttTranscribePcm(
         samples,
         this.micSampleRate,
         this.sttEngineChoice,
-      );
+      ) : null;
       if (source !== this.pcmRing) return;
       if (result?.engine && result.engine !== this.sttEngineChoice) {
         settingsStore.setSttEngine(result.engine as any);
       }
-      if (result && !result.hasSpeech) return;
-      const text = (result?.text || '').trim();
-      if (!text || !this.voiceOn) return;
+      if (!this.voiceOn) return;
+      const text = result?.hasSpeech ? result.text?.trim() : '';
+      if (text) parts.push(text);
+      if (!final || !parts.length) return;
       this.sttErrorNotified = false;
-      await this.onVoiceTranscript(text);
+      await this.onVoiceTranscript(parts.join(' '));
     } catch (err: any) {
       const msg = err instanceof Error ? err.message : String(err);
       appLogger.warn('companion', `local STT failed: ${msg}`);
@@ -5598,8 +5601,6 @@ export class CompanionStore {
     this.speechActiveLine = false;
     if (this.speechPumpTimer) clearTimeout(this.speechPumpTimer);
     this.speechPumpTimer = null;
-    if (this.speechBubbleTimer) clearTimeout(this.speechBubbleTimer);
-    this.speechBubbleTimer = null;
   }
 
   private emitSpeech(text: string, emotion: CompanionMood | string | undefined, energyCost: number, origin: string, notifyVoice = true): void {
@@ -5663,10 +5664,6 @@ export class CompanionStore {
     }
     this.persist();
 
-    if (this.speechBubbleTimer) clearTimeout(this.speechBubbleTimer);
-    this.speechBubbleTimer = setTimeout(() => {
-      this.speechBubbleText = '';
-    }, 8000);
   }
 
 

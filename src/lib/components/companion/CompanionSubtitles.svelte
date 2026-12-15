@@ -29,66 +29,6 @@
   }: Props = $props();
   const prettyText = $derived(prettifySubtitleQuotes(text, i18n.currentLanguage));
   const segments = $derived(splitSubtitleSegments(prettyText));
-  interface Token {
-    seg: number;
-    chunk: string;
-  }
-  const tokens = $derived<Token[]>(
-    segments.flatMap((s, i) =>
-      s.text
-        .split(/(\s+)/)
-        .filter((c) => c.length > 0)
-        .map((chunk) => ({ seg: i, chunk })),
-    ),
-  );
-  let shownWords = $state(0);
-  let revealTimer: ReturnType<typeof setInterval> | null = null;
-  function stopReveal() {
-    if (revealTimer) {
-      clearInterval(revealTimer);
-      revealTimer = null;
-    }
-  }
-  let prevText = '';
-  $effect(() => {
-    const cur = text;
-    const total = tokens.length;
-    stopReveal();
-    if (total === 0) {
-      shownWords = 0;
-      prevText = cur;
-      return;
-    }
-    const isAppend = prevText.length > 0 && cur.startsWith(prevText);
-    prevText = cur;
-    shownWords = isAppend ? Math.min(shownWords, total) : 0;
-    const perTick = Math.max(1, Math.ceil(total / 70));
-    revealTimer = setInterval(() => {
-      shownWords += perTick;
-      if (shownWords >= total) {
-        shownWords = total;
-        stopReveal();
-      }
-    }, 30);
-    return stopReveal;
-  });
-  interface VisibleSegment {
-    seg: SubtitleSegment;
-    text: string;
-  }
-  const visibleSegments = $derived.by<VisibleSegment[]>(() => {
-    const shown = tokens.slice(0, shownWords);
-    const out: VisibleSegment[] = [];
-    for (const t of shown) {
-      const last = out[out.length - 1];
-      if (last && segments[t.seg] === last.seg) {
-        last.text += t.chunk;
-      } else {
-        out.push({ seg: segments[t.seg], text: t.chunk });
-      }
-    }
-    return out;
-  });
   function segClass(seg: SubtitleSegment): string {
     if (seg.code) return 'font-mono text-[13px] bg-white/15 rounded px-1 py-px';
     if (seg.bold) return 'font-extrabold';
@@ -122,7 +62,7 @@
 >
   <p
     class="sow-sub-line motion-reduce:animate-none max-w-full text-center font-sans text-[15px] font-bold leading-snug text-white select-text bg-black/45 backdrop-blur-sm rounded-xl px-3 py-1.5 [text-shadow:0_2px_10px_rgba(0,0,0,0.95),0_0_3px_rgba(0,0,0,1)]"
-  >{#each visibleSegments as v, i (i)}{#if v.text}<span class={segClass(v.seg)}>{v.text}</span>{/if}{/each}</p>
+  >{#each segments as v, i (i)}{#if v.text}<span class={segClass(v)}>{v.text}</span>{/if}{/each}</p>
   {#if onReplay || onClose}
     <div
       class="absolute -top-7 left-1/2 -translate-x-1/2 flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity pointer-events-auto"

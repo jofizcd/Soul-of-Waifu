@@ -160,15 +160,13 @@ pub fn companion_window_event_action(
     }
 }
 pub const COMPANION_MIN_WIDTH: f64 = 280.0;
-pub const COMPANION_MAX_WIDTH: f64 = 720.0;
 pub const COMPANION_MIN_HEIGHT: f64 = 420.0;
-pub const COMPANION_MAX_HEIGHT: f64 = 1080.0;
 pub fn clamp_pet_size(width: f64, height: f64) -> (f64, f64) {
     let w = if width.is_finite() { width } else { 440.0 };
     let h = if height.is_finite() { height } else { 660.0 };
     (
-        w.clamp(COMPANION_MIN_WIDTH, COMPANION_MAX_WIDTH),
-        h.clamp(COMPANION_MIN_HEIGHT, COMPANION_MAX_HEIGHT),
+        w.max(COMPANION_MIN_WIDTH),
+        h.max(COMPANION_MIN_HEIGHT),
     )
 }
 static ACTIVE_COMPANION_CHARACTER: std::sync::RwLock<Option<serde_json::Value>> = std::sync::RwLock::new(None);

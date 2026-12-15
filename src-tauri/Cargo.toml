@@ -1,7 +1,7 @@
 [package]
 name = "Soul-of-Waifu"
-version = "3.0.4"
-description = "Soul of Waifu v3.0.4 Core Runtime"
+version = "3.0.5"
+description = "Soul of Waifu v3.0.5 Core Runtime"
 authors = ["Jofi (@jofizcd)"]
 edition = "2021"
 license-file = "../docs/EULA.txt"

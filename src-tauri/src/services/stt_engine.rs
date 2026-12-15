@@ -144,45 +144,39 @@ fn engines() -> &'static Mutex<HashMap<String, Arc<OfflineRecognizer>>> {
     static ENGINES: OnceLock<Mutex<HashMap<String, Arc<OfflineRecognizer>>>> = OnceLock::new();
     ENGINES.get_or_init(|| Mutex::new(HashMap::new()))
 }
-#[allow(dead_code)]
-fn vad_detector() -> &'static Mutex<Option<Arc<VoiceActivityDetector>>> {
-    static VAD: OnceLock<Mutex<Option<Arc<VoiceActivityDetector>>>> = OnceLock::new();
-    VAD.get_or_init(|| Mutex::new(None))
-}
+const VAD_WINDOW: usize = 512;
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum VadMode {
     Silero,
     Browser,
 }
-#[allow(dead_code)]
-fn get_vad() -> Option<Arc<VoiceActivityDetector>> {
-    if let Ok(slot) = vad_detector().lock() {
-        if let Some(v) = slot.as_ref() {
-            return Some(Arc::clone(v));
-        }
+fn feed_vad(vad: &VoiceActivityDetector, pcm: &[f32]) {
+    let mut frames = pcm.chunks_exact(VAD_WINDOW);
+    for frame in &mut frames {
+        vad.accept_waveform(frame);
     }
-    let built = build_vad().ok().map(Arc::new);
-    if let Ok(mut slot) = vad_detector().lock() {
-        *slot = built.clone();
+    let tail = frames.remainder();
+    if !tail.is_empty() {
+        let mut frame = [0.0; VAD_WINDOW];
+        frame[..tail.len()].copy_from_slice(tail);
+        vad.accept_waveform(&frame);
     }
-    built
 }
-#[allow(dead_code)]
-fn silero_speech_only(pcm: &[f32]) -> Option<Vec<f32>> {
-    let vad = get_vad()?;
-    let mut out: Vec<f32> = Vec::new();
+fn silero_has_speech(pcm: &[f32]) -> Option<bool> {
+    static VAD: Mutex<Option<VoiceActivityDetector>> = Mutex::new(None);
+    let mut slot = VAD.lock().ok()?;
+    if slot.is_none() {
+        *slot = Some(build_vad().ok()?);
+    }
+    let vad = slot.as_ref()?;
     vad.clear();
     vad.reset();
-    vad.accept_waveform(pcm);
+    feed_vad(vad, pcm);
     vad.flush();
-    while !vad.is_empty() {
-        if let Some(seg) = vad.front() {
-            out.extend_from_slice(seg.samples());
-        }
-        vad.pop();
-    }
-    Some(out)
+    let speech = !vad.is_empty();
+    vad.clear();
+    Some(speech)
 }
 fn path_str(p: &std::path::Path) -> String {
     p.to_string_lossy().into_owned()
@@ -292,6 +286,41 @@ pub fn resolve_pack_id(requested: Option<&str>) -> Result<&'static str, String> 
         "STT_NO_ENGINE: no local speech-to-text model is installed. Download one in Settings → Speech recognition.".to_string()
     })
 }
+fn decode_speech(engine: &OfflineRecognizer, mut pcm: &[f32], whisper: bool) -> String {
+    let rate = STT_SAMPLE_RATE as usize;
+    let tail = vec![0.0f32; rate / 2];
+    let mut parts = Vec::new();
+    while !pcm.is_empty() {
+        let split = if whisper && pcm.len() > rate * 12 {
+            let center = (pcm.len() - rate * 3).min(rate * 11);
+            let radius = rate / 2;
+            let frame = rate / 20;
+            let start = center - radius;
+            pcm[start..center + radius]
+                .chunks_exact(frame)
+                .enumerate()
+                .map(|(i, samples)| (i, samples.iter().map(|x| x * x).sum::<f32>()))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map_or(center, |(i, _)| start + i * frame + frame / 2)
+        } else {
+            pcm.len()
+        };
+        let (chunk, rest) = pcm.split_at(split);
+        pcm = rest;
+        let stream = engine.create_stream();
+        stream.accept_waveform(STT_SAMPLE_RATE as i32, chunk);
+        stream.accept_waveform(STT_SAMPLE_RATE as i32, &tail);
+        engine.decode(&stream);
+        if let Some(result) = stream.get_result() {
+            let text = result.text.trim();
+            if !text.is_empty() {
+                parts.push(text.to_owned());
+            }
+        }
+    }
+    parts.join(" ")
+}
+
 pub fn transcribe(
     samples: &[f32],
     from_rate: u32,
@@ -316,33 +345,24 @@ pub fn transcribe(
             has_speech: false,
         });
     }
-    let (pcm, vad_mode) = match silero_speech_only(&resampled) {
-        Some(trimmed) => {
-            if trimmed.len() < (STT_SAMPLE_RATE as usize) / 20 {
+    let pcm = resampled;
+    let vad_mode = match silero_has_speech(&pcm) {
+        Some(speech) => {
+            if !speech {
                 return Ok(SttOutcome {
                     text: String::new(),
                     engine: pack.id.to_string(),
                     duration_ms: started.elapsed().as_millis() as u64,
-                    audio_ms: ((trimmed.len() as u64) * 1000) / STT_SAMPLE_RATE as u64,
+                    audio_ms: ((pcm.len() as u64) * 1000) / STT_SAMPLE_RATE as u64,
                     vad: VadMode::Silero,
                     has_speech: false,
                 });
             }
-            (trimmed, VadMode::Silero)
+            VadMode::Silero
         }
-        None => (resampled, VadMode::Browser),
+        None => VadMode::Browser,
     };
-    let stream = engine.create_stream();
-    stream.accept_waveform(STT_SAMPLE_RATE as i32, &pcm);
-    let tail = vec![0.0f32; STT_SAMPLE_RATE as usize / 2];
-    stream.accept_waveform(STT_SAMPLE_RATE as i32, &tail);
-    engine.decode(&stream);
-    let text = stream
-        .get_result()
-        .map(|r| r.text)
-        .unwrap_or_default()
-        .trim()
-        .to_string();
+    let text = decode_speech(&engine, &pcm, pack.kind == "whisper");
     Ok(SttOutcome {
         text,
         engine: pack.id.to_string(),
@@ -386,7 +406,7 @@ pub async fn voice_confirm_speech(request: tauri::ipc::Request<'_>) -> Result<bo
         for sample in &mut samples { *sample *= gain; }
         vad.clear();
         vad.reset();
-        vad.accept_waveform(&samples);
+        feed_vad(vad, &samples);
         let detected = vad.detected() || !vad.is_empty();
         vad.clear();
         vad.reset();
@@ -407,6 +427,10 @@ fn create_detector(probe: bool) -> Result<VoiceActivityDetector, String> {
         num_threads: 2,
         silero_vad: SileroVadModelConfig {
             model: Some(path.to_string_lossy().into_owned()),
+            window_size: VAD_WINDOW as i32,
+            threshold: 0.4,
+            min_speech_duration: 0.12,
+            min_silence_duration: 0.35,
             ..Default::default()
         },
         ..Default::default()
@@ -415,7 +439,6 @@ fn create_detector(probe: bool) -> Result<VoiceActivityDetector, String> {
         cfg.silero_vad.threshold = 0.55;
         cfg.silero_vad.min_speech_duration = 0.064;
         cfg.silero_vad.min_silence_duration = 0.08;
-        cfg.silero_vad.window_size = 512;
     }
     VoiceActivityDetector::create(&cfg, 30.0).ok_or_else(|| {
         "STT_VAD_INIT_FAILED: sherpa-onnx could not create the Silero VAD.".to_string()

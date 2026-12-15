@@ -100,6 +100,8 @@ export function normalizeCallBackground(raw: unknown): CallBackground {
     src.type === 'Image' && image ? 'Image' : 'Solid Color';
   return { type, color, image };
 }
+type CallSpeechSegment = { samples: Float32Array; parts: string[]; final: boolean };
+
 export class CallingStore {
   state = $state<CallingState>('STOPPED');
   activeCharacter = $state<CharacterItem | null>(null);
@@ -272,7 +274,8 @@ export class CallingStore {
   private micSampleRate = 48000;
   private segmentStartSample: number | null = null;
   private sttBusy = false;
-  private pendingSegments: Float32Array[] = [];
+  private voiceParts: string[] = [];
+  private pendingSegments: CallSpeechSegment[] = [];
   private wasCallStartedForTurn = true;
   private postTurnGraceUntil = 0;
   private currentTurnAiPersisted = false;
@@ -903,7 +906,8 @@ export class CallingStore {
     if (this.isMicMuted) {
       this.gate.reset();
       this.speechActive = false;
-      this.segmentStartSample = null;
+      this.resetTranscription();
+      this.pcmRing?.clear();
       for (const track of this.micStream?.getAudioTracks() ?? []) {
         try {
           track.enabled = false;
@@ -1166,7 +1170,17 @@ export class CallingStore {
   }
 
 
+  private resetTranscription(): void {
+    this.segmentStartSample = null;
+    this.voiceParts = [];
+    this.pendingSegments = [];
+    this.sttBusy = false;
+  }
+
   private async finalizeSegment(silenceDurationMs: number): Promise<void> {
+    const final = silenceDurationMs > 0;
+    const parts = this.voiceParts;
+    if (final) this.voiceParts = [];
     const ring = this.pcmRing;
     const start = this.segmentStartSample;
     this.segmentStartSample = null;
@@ -1180,32 +1194,32 @@ export class CallingStore {
     const trimTail = (trimTailMs * this.micSampleRate) / 1000;
     const end = Math.max(start, ring.totalWritten - trimTail);
     const minLen = (CallingStore.STT_MIN_SEGMENT_MS * this.micSampleRate) / 1000;
-    if (end - start < minLen) return;
-
-    const samples = ring.slice(start, end);
-    if (samples.length === 0) return;
+    const samples = end - start < minLen ? new Float32Array() : ring.slice(start, end);
+    if (!samples.length && !final) return;
+    const segment = { samples, parts, final };
     if (this.sttBusy) {
-      this.pendingSegments.push(samples);
+      this.pendingSegments.push(segment);
       if (this.pendingSegments.length > 4) {
         this.pendingSegments.shift();
         appLogger.warn('stt', 'Recognition queue full. Oldest segment discarded.');
       }
       return;
     }
-    await this.transcribeSegment(samples);
+    await this.transcribeSegment(segment);
   }
 
-  private async transcribeSegment(samples: Float32Array): Promise<void> {
+  private async transcribeSegment({ samples, parts, final }: CallSpeechSegment): Promise<void> {
     this.sttBusy = true;
-    const source = this.pcmRing;
+    const queue = this.pendingSegments;
     try {
       const { sttTranscribePcm } = await import('../ipc');
-      const result = await sttTranscribePcm(
+      if (queue !== this.pendingSegments) return;
+      const result = samples.length ? await sttTranscribePcm(
         samples,
         this.micSampleRate,
         this.sttEngineChoice,
-      );
-      if (source !== this.pcmRing) return;
+      ) : null;
+      if (queue !== this.pendingSegments || this.callIsStopped || this.isMicMuted) return;
       if (result?.engine && result.engine !== this.sttEngineChoice) {
         settingsStore.setSttEngine(result.engine as SttEngine);
       }
@@ -1214,12 +1228,12 @@ export class CallingStore {
           'call',
           `local STT: engine=${result.engine} vad=${result.vad} hasSpeech=${result.hasSpeech} ${result.durationMs}ms`,
         );
-        if (!result.hasSpeech) return;
       }
-      const text = (result?.text || '').trim();
-      if (!text || this.callIsStopped) return;
-      this.onTranscript(text);
+      const text = result?.hasSpeech ? result.text?.trim() : '';
+      if (text) parts.push(text);
+      if (final && parts.length) this.onTranscript(parts.join(' '));
     } catch (err: any) {
+      if (queue !== this.pendingSegments) return;
       const msg = err instanceof Error ? err.message : String(err);
       const notInstalled =
         typeof msg === 'string' &&
@@ -1233,7 +1247,7 @@ export class CallingStore {
       }
       sow_toast(rt.stt.failed.replace('{err}', msg), rt.stt.noModelTitle, 'warning', 5000);
     } finally {
-      if (source !== this.pcmRing) return;
+      if (queue !== this.pendingSegments) return;
       this.sttBusy = false;
       const next = this.pendingSegments.shift();
       if (next && this.state !== 'STOPPED' && !this.isMicMuted) {
@@ -1333,9 +1347,7 @@ export class CallingStore {
     this.speechActive = false;
     this.speechFrames = 0;
     this.pcmRing = null;
-    this.segmentStartSample = null;
-    this.pendingSegments = [];
-    this.sttBusy = false;
+    this.resetTranscription();
     this.callTtsMessageId = null;
     this.callLiveTtsActive = false;
     void ttsStore.stop();

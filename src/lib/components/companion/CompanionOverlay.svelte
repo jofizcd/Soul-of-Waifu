@@ -192,72 +192,24 @@
   });
   let displayedSubtitle = $state('');
   let subtitleFading = $state(false);
-  let subtitleLingerTimer: ReturnType<typeof setTimeout> | null = null;
-  let subtitleFadeTimer: ReturnType<typeof setTimeout> | null = null;
-
   $effect(() => {
     const line = companionStore.speechBubbleText;
-    if (line && line.trim()) {
-      displayedSubtitle = line;
-      subtitleFading = false;
-      if (subtitleLingerTimer) {
-        clearTimeout(subtitleLingerTimer);
-        subtitleLingerTimer = null;
-      }
-      if (subtitleFadeTimer) {
-        clearTimeout(subtitleFadeTimer);
-        subtitleFadeTimer = null;
-      }
-
-      if (!busySpeaking) {
-        const lingerMs = Math.max(4500, Math.min(8500, line.length * 80));
-        subtitleLingerTimer = setTimeout(() => {
-          subtitleLingerTimer = null;
-          subtitleFading = true;
-          subtitleFadeTimer = setTimeout(() => {
-            subtitleFadeTimer = null;
-            subtitleFading = false;
-            displayedSubtitle = '';
-            if (companionStore.speechBubbleText === line) {
-              companionStore.speechBubbleText = '';
-            }
-          }, 700);
-        }, lingerMs);
-      }
-    } else if (!line && !subtitleFading && displayedSubtitle) {
+    if (!line.trim()) {
       subtitleFading = true;
-      subtitleFadeTimer = setTimeout(() => {
-        subtitleFadeTimer = null;
-        subtitleFading = false;
+      const fade = setTimeout(() => {
         displayedSubtitle = '';
+        subtitleFading = false;
       }, 700);
+      return () => clearTimeout(fade);
     }
+    displayedSubtitle = line;
+    subtitleFading = false;
+    if (companionStore.thinking || busySpeaking) return;
+    const linger = setTimeout(() => {
+      if (companionStore.speechBubbleText === line) companionStore.speechBubbleText = '';
+    }, Math.max(4500, Math.min(8500, line.length * 80)));
+    return () => clearTimeout(linger);
   });
-
-  let prevBusySpeaking = false;
-  $effect(() => {
-    const isBusy = busySpeaking;
-    if (prevBusySpeaking && !isBusy && displayedSubtitle) {
-      if (subtitleLingerTimer) clearTimeout(subtitleLingerTimer);
-      const lingerMs = Math.max(4500, Math.min(8500, displayedSubtitle.length * 80));
-      subtitleLingerTimer = setTimeout(() => {
-        subtitleLingerTimer = null;
-        subtitleFading = true;
-        subtitleFadeTimer = setTimeout(() => {
-          subtitleFadeTimer = null;
-          subtitleFading = false;
-          displayedSubtitle = '';
-          companionStore.speechBubbleText = '';
-        }, 700);
-      }, lingerMs);
-    }
-    prevBusySpeaking = isBusy;
-  });
-
-
-
-
-
 
   function replaySubtitle() {
     if (displayedSubtitle.trim()) void speakOut(displayedSubtitle);
@@ -991,6 +943,8 @@
     if (!isTauri()) return;
     try {
       const win = await currentWin();
+      if (wheelSaveTimer) clearTimeout(wheelSaveTimer);
+      wheelSaveTimer = null;
       await win.setSize(new LogicalSize(PET_DEFAULT_SIZE.w, PET_DEFAULT_SIZE.h));
       companionStore.savePetPrefs({ width: PET_DEFAULT_SIZE.w, height: PET_DEFAULT_SIZE.h });
     } catch {}
@@ -1501,14 +1455,6 @@
 
 
     companionStore.teardownSession('overlay destroyed');
-    if (subtitleLingerTimer) {
-      clearTimeout(subtitleLingerTimer);
-      subtitleLingerTimer = null;
-    }
-    if (subtitleFadeTimer) {
-      clearTimeout(subtitleFadeTimer);
-      subtitleFadeTimer = null;
-    }
     companionStore.setMotionPlayer(null);
     try {
       docStyleEl?.remove();
