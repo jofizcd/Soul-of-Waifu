@@ -99,6 +99,8 @@ export interface LocalLlmSettings {
   enableReasoningMode: boolean;
   gpuLayers: number;
   cpuMoeLayers: number; moeCacheMib:number; moeCacheCpuShare:number;
+  microBatchSize: number;
+  valueCacheType: string;
   promptBatchSize: number;
   cpuThreads: number;
   customArgs: string;
@@ -111,6 +113,7 @@ export interface LocalLlmSettings {
   draftMax: number;
   mmprojEnabled: boolean;
   mmprojFile: string;
+  useEndpointSamplers: boolean;
   enableAdvancedSampling: boolean;
   adaptivePEnabled: boolean;
   adaptiveTarget: number;
@@ -146,7 +149,6 @@ export interface ToolCallingSettings {
   enabledTools: Record<string, boolean>;
   enableMcp: boolean;
   mcpServerUrl: string;
-  companion_require_approval: boolean;
   toolPermissions: Record<string, ToolPermissionLevel>;
   actionPermissions: Record<string, boolean>;
   appAliases: Record<string, string>;
@@ -157,9 +159,6 @@ export interface ToolCallingSettings {
   searxng_public: boolean;
 }
 export type ToolPermissionLevel = 'auto' | 'ask' | 'deny';
-export interface CompanionSettings {
-  requireApprovalForEveryAction: boolean;
-}
 export interface SowModulesSettings {
   enableSowSystem: boolean;
   targetFps: '30 FPS' | '60 FPS' | '120 FPS';
@@ -261,7 +260,6 @@ export const DEFAULT_TOOL_CALLING_SETTINGS: ToolCallingSettings = {
   },
   enableMcp: false,
   mcpServerUrl: 'http://127.0.0.1:8000',
-  companion_require_approval: true,
   toolPermissions: {
     web_search: 'auto',
     browse_web: 'ask',
@@ -415,7 +413,9 @@ export const DEFAULT_LLM_SETTINGS: LocalLlmSettings = {
   enableReasoningMode: true,
   gpuLayers: 99,
   cpuMoeLayers: 0, moeCacheMib:0, moeCacheCpuShare:0,
-  promptBatchSize: 2048,
+  microBatchSize: 512,
+  valueCacheType: 'auto',
+  promptBatchSize: 512,
   cpuThreads: 0,
   customArgs: '',
   mainGpu: -1,
@@ -427,6 +427,7 @@ export const DEFAULT_LLM_SETTINGS: LocalLlmSettings = {
   draftMax: 16,
   mmprojEnabled: false,
   mmprojFile: '',
+  useEndpointSamplers: false,
   enableAdvancedSampling: false,
   ...REFERENCE_ADVANCED_SAMPLING,
 };
@@ -902,8 +903,6 @@ actionPermissions: {
             parsed.searxng_public === undefined
               ? DEFAULT_TOOL_CALLING_SETTINGS.searxng_public
               : parsed.searxng_public !== false,
-          companion_require_approval:
-            parsed.companion_require_approval !== false,
         };
       }
     } catch (e) {

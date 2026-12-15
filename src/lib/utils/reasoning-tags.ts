@@ -76,7 +76,7 @@ function collapseBlankLines(s: string): string {
 export function stripReasoningBlocks(raw: string): StrippedReasoning {
   if (!raw) return { thought: '', clean: '' };
   const thoughts: string[] = [];
-  let text = String(raw);
+  let text = String(raw).replace(/\[(\/?)THINKING\]/gi, '[$1THINK]');
   const sawOpen = (): boolean =>
     XML_OPEN.test(text) ||
     COHERE_OPEN.test(text) ||
@@ -286,8 +286,8 @@ const MARKER_RES: Array<{ kind: MarkerKind; re: RegExp }> = [
   { kind: 'cohere_wrap', re: /<\|\s*START_(?:RESPONSE|TEXT)\s*\|>/i },
   { kind: 'xml_open', re: new RegExp(`<\\s*(?:${NAME_RE})\\b[^<>]*>`, 'i') },
   { kind: 'xml_close', re: new RegExp(`<\\s*/\\s*(?:${NAME_RE})\\s*>`, 'i') },
-  { kind: 'ministral_open', re: /\[THINK\]/i },
-  { kind: 'ministral_close', re: /\[\/THINK\]/i },
+  { kind: 'ministral_open', re: /\[THINK(?:ING)?\]/i },
+  { kind: 'ministral_close', re: /\[\/THINK(?:ING)?\]/i },
   { kind: 'begin_open', re: /\|begin_of_thought\|/i },
   { kind: 'begin_close', re: /\|end_of_thought\|/i },
   { kind: 'pipe_open', re: /<\|(?:think|thinking|thought|reasoning)\|>/i },
@@ -318,7 +318,7 @@ function holdbackLen(buf: string): number {
     if (buf.length <= 64) return buf.length;
   }
   const cands: RegExp[] = [
-    /◁[^▷]*$/, /\[[A-Za-z/]{0,7}$/, /\|[A-Za-z_ ]{0,20}$/,
+    /◁[^▷]*$/, /\[[A-Za-z/]{0,9}$/, /\|[A-Za-z_ ]{0,20}$/,
     /[A-Za-z]{1,12}\s*\|>?$/,
   ];
   for (const re of cands) {
@@ -352,6 +352,7 @@ export function splitThinkStream(
       state.thought += (state.thought ? '' : '') + state.speech;
       cb.onThought?.(state.speech, state.thought);
       state.speech = '';
+      cb.onText?.('', '');
     }
     inThink = false;
     comment = false;

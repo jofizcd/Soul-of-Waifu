@@ -85,6 +85,7 @@ export interface PromptEngineInput {
   variablesState: Record<string, any>;
   summaryText: string;
   history: ChatTurnInput[];
+  historyCounter?: TokenCounter;
   pendingUserText: string;
   lorebooks: Record<string, any>;
   directorNote: string;
@@ -965,15 +966,23 @@ function truncateTextToTokens(text: string, maxTokens: number, counter: TokenCou
 }
 
 function truncateMemoryBlock(text: string, budget: number, counter: TokenCounter): string {
-  const fitted = truncateTextToTokens(text, budget, counter);
-  if (fitted.includes('\n') || counter(text) <= budget) return fitted;
+  if (counter(text) <= budget) return text;
   const boundary = text.indexOf('\n');
-  if (boundary < 0) return fitted;
-  const header = text.slice(0, boundary);
-  const remaining = budget - counter(header) - 2;
-  if (remaining <= 0) return '';
-  const body = truncateTextToTokens(text.slice(boundary + 1), remaining, counter);
-  return body.trim() ? `${header}\n${body}` : '';
+  if (boundary < 0) return '';
+  const header = text.slice(0, boundary + 1);
+  const body = text.slice(boundary + 1);
+  const marker = '\n[Excerpt]';
+  let low = 0, high = body.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (counter(header + body.slice(0, mid) + marker) <= budget) low = mid;
+    else high = mid - 1;
+  }
+  const prefix = body.slice(0, low);
+  const sentence = Array.from(prefix.matchAll(/[.!?…。！？](?=\s|$)|\n/g)).at(-1)?.index;
+  const excerpt = (sentence !== undefined ? prefix.slice(0, sentence + 1) : prefix.replace(/\S+$/, '')).trimEnd();
+  const result = header + excerpt + marker;
+  return excerpt && counter(result) <= budget ? result : '';
 }
 
 function contentText(content: LlmContent): string {
@@ -1106,31 +1115,38 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
     ? CHAT_SUMMARY_MAX_OUTPUT_TOKENS
     : Math.max(256, Math.min(CHAT_SUMMARY_MAX_OUTPUT_TOKENS, Math.floor(maxContext * 0.15)));
   const summaryContent = rawSummary.length > 5 ? trimSummaryToBudget(rawSummary, summaryBudget, counter) : '';
-  const summaryBlock = summaryContent ? `[Story Summary: ${summaryContent}]` : '';
-  const personaBlock = persona ? `[USER PROFILE]\nUser: ${personaName}\nDesc: ${personaDesc}` : '';
-  const authorBlock = input.globalAuthorNotes?.trim() ? `[AUTHOR NOTES]\n${input.globalAuthorNotes.trim()}` : '';
+  const summaryBlock = summaryContent ? `[STORY SUMMARY]\nEarlier events for continuity. Continue from the latest turn without recapping.\n${summaryContent}` : '';
+  const personaBlock = persona ? `[USER PROFILE]\nThis describes the user’s role. Leave their choices and dialogue to them.\nUser: ${personaName}\nDesc: ${personaDesc}` : '';
+  const authorBlock = input.globalAuthorNotes?.trim() ? `[AUTHOR NOTES]\nApply this creative direction to the next reply.\n${input.globalAuthorNotes.trim()}` : '';
   const charProfileParts: string[] = [];
   if (input.characterTitle?.trim()) charProfileParts.push(`Title: ${input.characterTitle.trim()}`);
   if (input.characterInformation?.trim()) charProfileParts.push(input.characterInformation.trim());
-  const charBlock = charProfileParts.length ? `[CHARACTER PROFILE]\n${charProfileParts.join('\n')}` : '';
+  const charBlock = charProfileParts.length ? `[CHARACTER PROFILE]\nUse these traits to shape the character’s motives, vocabulary and manner of speaking.\n${charProfileParts.join('\n')}` : '';
   const scenarioTextForBlock = (input.scenario || '').trim();
-  const scenarioBlock = scenarioTextForBlock ? `[SCENARIO & CURRENT SITUATION]\n${scenarioTextForBlock}` : '';
+  const scenarioBlock = scenarioTextForBlock ? `[SCENARIO & CURRENT SITUATION]\nUse this as the starting situation. Later events in the conversation take precedence.\n${scenarioTextForBlock}` : '';
   const stateBlock = buildStateBlock(input);
   const contextBlocks = (input.extraSystemBlocks || [])
     .filter((b) => b && b.trim())
     .map((b) => applyMacros(b, input.characterName, input.userName, input.userDescription, fullExtras));
   const isMemory = (block: string) => /^\[(?:CHARACTER PSYCHOLOGY|USER PROFILE & RELATIONSHIP)|^--- \[(?:DEEP MEMORY|DIARY ENTRY):/i.test(block);
-  const memories = contextBlocks.filter(isMemory);
+  const memories = contextBlocks.filter(isMemory).map(block => {
+    const guide = 'Use as past recollection. Keep the character’s current voice and follow the latest conversation.';
+    if (!block.startsWith('--- [') || block.includes(guide)) return block;
+    return block.replace(' ---\n', ' --- ' + guide + '\n');
+  });
   const additionalContext = contextBlocks.filter((block) => !isMemory(block));
   let memoryBudget = unlimited ? Infinity : Math.floor(maxContext * 0.15);
+  const ranked = memories.map((block, index) => ({ index, tokens: counter(block) }))
+    .sort((a, b) => a.tokens - b.tokens);
+  const shares: number[] = [];
+  for (const [rank, item] of ranked.entries()) {
+    const share = Math.max(0, Math.floor(memoryBudget / (ranked.length - rank)) - 2);
+    shares[item.index] = Math.min(item.tokens, share);
+    memoryBudget -= shares[item.index] + 2;
+  }
   const memoryBlocks = memories.flatMap((block, index) => {
-    const share = Math.floor(memoryBudget / (memories.length - index));
-    if (share < 24) return [];
-    const content = truncateMemoryBlock(block, share, counter);
-    if (!content) return [];
-    const tokens = counter(content);
-    memoryBudget -= tokens + 2;
-    return [{ key: 'memory' as const, title: 'Soul Memory', content, tokens }];
+    const content = truncateMemoryBlock(block, shares[index], counter);
+    return content ? [{ key: 'memory' as const, title: 'Soul Memory', content, tokens: counter(content) }] : [];
   });
   const memoryText = [...memoryBlocks.map((block) => block.content), ...additionalContext].join('\n\n');
 
@@ -1149,7 +1165,7 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
   const renderedAuth = authorBlock ? applyMacros(authorBlock, input.characterName, input.userName, input.userDescription, fullExtras) : '';
   const renderedState = stateBlock.trim() ? applyMacros(stateBlock, input.characterName, input.userName, input.userDescription, fullExtras) : '';
   const rawExamples = (input.exampleMessages || '').trim();
-  const exampleBlock = rawExamples ? `[EXAMPLE DIALOGUE]\n${rawExamples}` : '';
+  const exampleBlock = rawExamples ? `[EXAMPLE DIALOGUE]\nFollow the character’s register, rhythm and narrative style within the requested format. These examples are not current events.\n${rawExamples}` : '';
   const renderedExamples = exampleBlock ? applyMacros(exampleBlock, input.characterName, input.userName, input.userDescription, fullExtras) : '';
 
   bd.system_prompt = counter(renderedSys);
@@ -1234,7 +1250,7 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
   bd.lore_active_entries = activated.classic.length + activated.scenario.length;
   bd.lore_dropped = Math.max(0, uniqueCandidates.length - (activated.details?.length || 0));
 
-  const loreClassicBlock = activated.classic.length ? `[WORLD LORE & KNOWLEDGE]\n${activated.classic.map((e) => `- ${e}`).join('\n')}` : '';
+  const loreClassicBlock = activated.classic.length ? `[WORLD LORE & KNOWLEDGE]\nUse relevant facts as background within the character’s knowledge.\n${activated.classic.map((e) => `- ${e}`).join('\n')}` : '';
   bd.lore_active = counter(loreClassicBlock);
 
 
@@ -1279,6 +1295,9 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
     systemBlocks.push({ key: 'state', title: 'State & Variables', content: renderedState, tokens: bd.state });
   }
 
+  if (renderedSumm && !systemBlocks.some(b => b.key === 'summary')) {
+    systemBlocks.push({ key: 'summary', title: 'Story Summary', content: renderedSumm, tokens: bd.summary });
+  }
   systemBlocks.push(...memoryBlocks);
   if (additionalContext.length) {
     const content = additionalContext.join('\n\n');
@@ -1360,7 +1379,14 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
   const systemTokens = mergedSystem ? counter(mergedSystem) : 0;
 
 
-  bd.history_total = input.history.reduce((a, m) => a + counter(m.content || ''), 0);
+  const historyCounts = new Map<string, number>();
+  if (input.historyCounter) {
+    for (const turn of input.history.slice(-1500)) {
+      if (!historyCounts.has(turn.content)) historyCounts.set(turn.content, input.historyCounter(turn.content));
+    }
+  }
+  const historyCounter = (text: string) => historyCounts.get(text) ?? counter(text);
+  bd.history_total = input.history.reduce((a, m) => a + historyCounter(m.content || ''), 0);
   const historyInput: TurnMeta[] = input.history.map((m) => ({
     role: m.role === 'assistant' ? 'assistant' : 'user',
     content: m.content || '',
@@ -1386,8 +1412,8 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
     : Math.max(0, allocation.historyBudget - (noteDepth > 0 ? noteTokens : 0));
 
   const planOptions = {
-    counter,
-    coveredSeq: input.summaryCoverageSeq ?? 0,
+    counter: historyCounter,
+    coveredSeq: systemBlocksFinal.some(b => b.key === 'summary' && b.content.trim()) ? input.summaryCoverageSeq ?? 0 : 0,
     keepVerbatim: input.keepVerbatimAfterSummary ?? CHAT_SUMMARY_KEEP_VERBATIM,
   };
   let plan = planHistory(historyInput, { ...planOptions, budgetTokens: historyBudget });
@@ -1443,7 +1469,7 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
 
 
   const finalTokens = finalMessage ? contentTokens(finalMessage.content, counter) : 0;
-  let historyTokens = historyMessages.reduce((a, m) => a + contentTokens(m.content, counter), 0);
+  let historyTokens = historyMessages.reduce((a, m) => a + contentTokens(m.content, historyCounter), 0);
   if (!unlimited) {
     let overflow = systemTokens + historyTokens + finalTokens + bd.images + bd.reserve - maxContext;
     if (overflow > 0) {
@@ -1464,7 +1490,7 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
         for (const h of merged) {
           historyMessages.push({ role: h.role === 'assistant' ? 'assistant' : 'user', content: h.content });
         }
-        historyTokens = historyMessages.reduce((a, m) => a + contentTokens(m.content, counter), 0);
+        historyTokens = historyMessages.reduce((a, m) => a + contentTokens(m.content, historyCounter), 0);
         overflow = systemTokens + historyTokens + finalTokens + bd.images + bd.reserve - maxContext;
       }
     }

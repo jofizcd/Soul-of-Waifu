@@ -1,9 +1,9 @@
 import {
-  deleteStudioDraft,
+  deleteStudioDrafts,
   getStudioDraft,
   listStudioDrafts,
   listStudioVersions,
-  putStudioDraft,
+  putStudioDrafts,
   putStudioVersion,
   pruneStudioVersions,
 } from './db';
@@ -22,7 +22,6 @@ import {
   type StudioDraftSummary,
   type StudioIssue,
   type StudioKind,
-  type StudioMarginTab,
   type StudioPhase,
   type StudioVersion,
 } from './types';
@@ -51,11 +50,11 @@ export class AiStudioStore {
   active = $state<StudioDraft | null>(null);
   versions = $state<StudioVersion[]>([]);
   phase = $state<StudioPhase>('brief');
-  marginTab = $state<StudioMarginTab>('context');
   loading = $state(false);
   saveState = $state<StudioSaveState>('idle');
   error = $state('');
   generating = $state(false);
+  streamUsage = $state<{ output: number; speed: number; server: boolean } | null>(null);
   streamText = $state('');
   streamThought = $state('');
   streamElapsed = $state(0);
@@ -108,7 +107,6 @@ export class AiStudioStore {
     const draft = createStudioDraft(kind, provider);
     this.active = draft;
     this.phase = 'brief';
-    this.marginTab = 'context';
     this.versions = [];
     this.drafts = [draft, ...this.drafts.filter((item) => item.id !== draft.id)];
     await this.saveNow();
@@ -122,7 +120,6 @@ export class AiStudioStore {
     this.active = draft ? cloneDraft(draft) : null;
     if (!this.active) return null;
     this.phase = 'brief';
-    this.marginTab = 'context';
     await this.loadVersions();
     return this.active;
   }
@@ -133,7 +130,6 @@ export class AiStudioStore {
       this.active = null;
       this.versions = [];
       this.phase = 'brief';
-      this.marginTab = 'context';
     });
   }
 
@@ -168,7 +164,7 @@ export class AiStudioStore {
     this.error = '';
     try {
       draft.updatedAt = new Date().toISOString();
-      await putStudioDraft(draft);
+      await putStudioDrafts([draft]);
       const next = summaryOf(draft);
       const index = this.drafts.findIndex((item) => item.id === next.id);
       const row = cloneDraft(draft);
@@ -186,6 +182,7 @@ export class AiStudioStore {
     snapshot: ProviderSettingsSnapshot;
     context?: StudioGenerationContext;
     versionLabel: string;
+    preserveDraft?: boolean;
     maxTokens?: number;
     fieldsToGenerate?: Record<string, boolean>;
     merge?: {
@@ -198,6 +195,7 @@ export class AiStudioStore {
     this.generating = true;
     this.generationError = '';
     this.parseError = '';
+    this.streamUsage = null;
     this.streamText = '';
     this.streamThought = '';
     this.streamElapsed = 0;
@@ -218,11 +216,13 @@ export class AiStudioStore {
         context: args.context,
         maxTokens: args.maxTokens,
         sectionRequest: args.merge ? { sections: args.merge.sections } : undefined,
-        options: args.fieldsToGenerate
-          ? { fieldsToGenerate: args.fieldsToGenerate }
-          : undefined,
+        options: {
+          fieldsToGenerate: args.fieldsToGenerate,
+          existingData: args.preserveDraft ? draft.data : undefined,
+        },
         signal: this.#aborter.signal,
         callbacks: {
+          onUsage: (usage) => { this.streamUsage = usage; },
           onText: (full) => {
             this.#pendingText = full;
             this.#queuePaint();
@@ -284,6 +284,7 @@ export class AiStudioStore {
     this.stopGeneration();
     this.generationError = '';
     this.parseError = '';
+    this.streamUsage = null;
     this.streamText = '';
     this.streamThought = '';
     this.streamElapsed = 0;
@@ -396,24 +397,44 @@ export class AiStudioStore {
     return this.active ?? copy;
   }
 
-  async remove(id: string): Promise<void> {
-    await deleteStudioDraft(id);
-    this.drafts = this.drafts.filter((draft) => draft.id !== id);
-    if (this.active?.id === id) {
+  async importDrafts(items: { kind: StudioKind; data: StudioDraftData }[], provider: string): Promise<void> {
+    if (!items.length) return;
+    const drafts = items.map(({ kind, data }) => {
+      const draft = createStudioDraft(kind, provider);
+      draft.data = data;
+      if (draft.kind === 'character') draft.brief.generateVariables = draft.data.variables.length > 0;
+      if (draft.kind === 'stage') {
+        const level = draft.data.difficulty;
+        draft.brief.difficulty = level === 'easy' || level === 'hard' || level === 'deadly' ? level : 'standard';
+        draft.brief.soloMode = Boolean(draft.data.soloMode);
+        draft.brief.includeQuests = Boolean(draft.data.quests?.length);
+        draft.brief.includeClocks = Boolean(draft.data.clocks?.length);
+      }
+      draft.title = this.suggestTitle(draft);
+      return draft;
+    });
+    await putStudioDrafts(drafts);
+    this.drafts = [...drafts, ...this.drafts];
+    this.saveState = 'saved';
+    this.error = '';
+    if (drafts.length === 1) {
       this.resetGeneration();
-      this.active = null;
+      this.active = cloneDraft(drafts[0]);
+      this.phase = 'draft';
       this.versions = [];
-      this.phase = 'brief';
     }
+  }
+
+  async removeDrafts(ids: readonly string[]): Promise<void> {
+    const removed = new Set(ids);
+    await deleteStudioDrafts(ids);
+    this.drafts = this.drafts.filter(draft => !removed.has(draft.id));
   }
 
   setPhase(phase: StudioPhase): void {
     this.phase = phase;
   }
 
-  setMarginTab(tab: StudioMarginTab): void {
-    this.marginTab = tab;
-  }
 
   async loadVersions(): Promise<void> {
     if (!this.active) {

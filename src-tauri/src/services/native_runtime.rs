@@ -28,15 +28,64 @@ pub fn sherpa_lib_name() -> &'static str {
         "libsherpa-onnx-c-api.so"
     }
 }
-pub fn voice_cuda_dir() -> Option<PathBuf> {
-    if !cfg!(all(target_os="windows",target_arch="x86_64")) {return None}
-    let d=crate::services::PathResolver::resolve_owned("app/utils/sherpa-onnx-win-x64-cuda");
-    ["verified-v1.13.8","sherpa-onnx-c-api.dll","onnxruntime.dll","onnxruntime_providers_cuda.dll","cudnn64_9.dll","cudart64_12.dll"]
-        .iter().all(|name|d.join(name).is_file()).then_some(d)
+pub const VOICE_CUDA_DIR: &str = "app/utils/sherpa-onnx-win-x64-cuda-portable";
+pub const VOICE_CUDA_DLLS: &[&str] = &[
+    "cublas64_12.dll",
+    "cublasLt64_12.dll",
+    "cufft64_11.dll",
+    "nvrtc64_120_0.dll",
+    "nvrtc-builtins64_129.dll",
+    "cudart64_12.dll",
+    "cudnn64_9.dll",
+    "cudnn_adv64_9.dll",
+    "cudnn_cnn64_9.dll",
+    "cudnn_engines_precompiled64_9.dll",
+    "cudnn_engines_runtime_compiled64_9.dll",
+    "cudnn_graph64_9.dll",
+    "cudnn_heuristic64_9.dll",
+    "cudnn_ops64_9.dll",
+    "onnxruntime.dll",
+    "onnxruntime_providers_cuda.dll",
+    "onnxruntime_providers_shared.dll",
+    "onnxruntime_providers_tensorrt.dll",
+    "sherpa-onnx-c-api.dll",
+];
+
+fn legacy_cuda_bin() -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::var_os("CUDA_PATH").map(|root| PathBuf::from(root).join("bin"))
+        .into_iter().chain(std::env::split_paths(&path))
+        .find(|dir| dir.is_absolute() && ["cublas64_12.dll", "cublasLt64_12.dll", "cufft64_11.dll"]
+            .iter().all(|file| dir.join(file).is_file()))
 }
+
+pub fn voice_cuda_dir() -> Option<PathBuf> {
+    if !cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        return None;
+    }
+    let dir = crate::services::PathResolver::resolve_owned(VOICE_CUDA_DIR);
+    if dir.join("verified-v1.13.8").is_file() && VOICE_CUDA_DLLS.iter()
+        .all(|file| dir.join(file).metadata().is_ok_and(|m| m.is_file() && m.len() > 0)) {
+        return Some(dir);
+    }
+    let legacy = crate::services::PathResolver::resolve_owned("app/utils/sherpa-onnx-win-x64-cuda");
+    if ["verified-v1.13.8", "sherpa-onnx-c-api.dll", "onnxruntime.dll", "onnxruntime_providers_cuda.dll",
+        "cudnn64_9.dll", "cudart64_12.dll"].iter().all(|file| legacy.join(file).is_file())
+        && legacy_cuda_bin().is_some() {
+        return Some(legacy);
+    }
+    None
+}
+
 fn candidate_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Some(dir)=voice_cuda_dir() {dirs.push(dir);}
+    if let Some(dir) = voice_cuda_dir() {
+        let legacy = dir.ends_with("sherpa-onnx-win-x64-cuda");
+        dirs.push(dir);
+        if legacy {
+            dirs.extend(legacy_cuda_bin());
+        }
+    }
     let runtime_dir = sherpa_runtime_dir_name();
     dirs.push(crate::services::PathResolver::resolve(&format!(
         "app/utils/{}",

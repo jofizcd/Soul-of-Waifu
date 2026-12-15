@@ -1,3 +1,4 @@
+import { version } from './package.json';
 import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import tailwindcss from '@tailwindcss/vite';
@@ -6,7 +7,8 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig({
   plugins: [
     tailwindcss(),
-    svelte()
+    svelte(),
+    { name: 'sow-version', transformIndexHtml: html => html.replace('%SOW_VERSION%', version) }
   ],
   define: {
     __SOW_BUILD_STAMP__: JSON.stringify(

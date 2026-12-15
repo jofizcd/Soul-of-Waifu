@@ -116,21 +116,25 @@
       />
     {/if}
     {#if char && portraitActive}
-      {#if charAvatar.src && !charAvatar.failed}
-        <img
-          src={charAvatar.src}
-          alt={charName}
-          draggable="false"
-          onerror={() => charAvatar.markFailed()}
-          class="absolute inset-0 w-full h-full object-contain"
-        />
-      {:else}
-        <div class="absolute inset-0 flex items-center justify-center">
-          <span class="text-[9rem] font-black text-white/10 leading-none select-none">
-            {charName[0]}
-          </span>
+      <div class="absolute inset-0 grid place-items-center [container-type:size]">
+        <div class="relative aspect-square w-[min(62cqw,62cqh,360px)] overflow-hidden rounded-full bg-[#181820] shadow-xl ring-1 ring-white/15">
+          {#if charAvatar.src && !charAvatar.failed}
+            <img
+              src={charAvatar.src}
+              alt={charName}
+              draggable="false"
+              onerror={() => charAvatar.markFailed()}
+              class="absolute inset-0 w-full h-full object-cover"
+            />
+          {:else}
+            <div class="absolute inset-0 flex items-center justify-center">
+              <span class="text-[min(26cqw,26cqh,9rem)] font-black text-white/10 leading-none select-none">
+                {charName[0]}
+              </span>
+            </div>
+          {/if}
         </div>
-      {/if}
+      </div>
     {/if}
   </div>
   {#each [

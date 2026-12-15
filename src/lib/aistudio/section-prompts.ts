@@ -254,6 +254,7 @@ function canonBlock(draft: StudioDraft): string {
       entries: data.entries.map((entry) => ({
         name: entry.name,
         category: entry.category,
+        content: entry.content,
         keys: entry.keys,
         constant: entry.constant,
       })),

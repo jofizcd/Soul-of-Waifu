@@ -101,14 +101,14 @@
       {#if isUnlimited}
         {content.toLocaleString(locale)} / ∞ {tokWord}
       {:else}
-        {content.toLocaleString(locale)} / {budget.toLocaleString(locale)} {tokWord}
+        ≈{content.toLocaleString(locale)} / {maxTokens.toLocaleString(locale)} {tokWord}
       {/if}
     </span>
-    <div class="w-16 h-1.5 bg-white/10 rounded-full overflow-hidden ml-1 hidden sm:block">
-      <div
-        class="h-full rounded-full transition-all duration-300"
-        style="width: {percent}%; background-color: {statusColor};"
-      ></div>
+    <div class="relative w-16 h-1.5 bg-white/10 rounded-full overflow-hidden ml-1 hidden sm:block">
+      {#if !isUnlimited}
+        <div class="h-full transition-all duration-300" style:width={Math.min(content, Math.max(0, maxTokens - reserve)) * 100 / Math.max(1, maxTokens) + '%'} style:background-color={statusColor}></div>
+        <div class="absolute inset-y-0 right-0 bg-gray-400" style:width={Math.min(100, reserve * 100 / Math.max(1, maxTokens)) + '%'}></div>
+      {/if}
     </div>
   </div>
 
@@ -126,7 +126,7 @@
             {i18n.t.chatwidgets.budget.title}{loungeStore.lastSpeakerAlias ? ` · ${loungeStore.lastSpeakerAlias}` : ''}
           </span>
           <span class="font-mono text-[11px]" style="color: {statusColor};">
-            {percent}% • {statusLabel}
+            {Math.round(content * 100 / Math.max(1, maxTokens))}% • {statusLabel}
           </span>
         </div>
         <div class="flex flex-col gap-1.5 text-[11px]">
@@ -191,7 +191,7 @@
           {#if !isUnlimited && reserve > 0}
             <div class="flex items-center justify-between text-white/35">
               <span class="flex items-center gap-1.5">
-                <span class="w-2 h-2 rounded-full bg-white/10"></span>
+                <span class="w-2 h-2 rounded-full bg-gray-400"></span>
                 {i18n.t.chatwidgets.budget.reserve}
               </span>
               <span class="font-mono">{reserve.toLocaleString(locale)} {tokWord}</span>

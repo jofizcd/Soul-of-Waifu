@@ -91,8 +91,14 @@
   import { getProviderMeta } from '../../utils/providers';
   import { fade, fly } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
-  const genSpeedActive = $derived(genSpeedStore.active && genSpeedStore.tps >= 0.5);
-    const genSpeedLabel = $derived(`${genSpeedStore.tps.toFixed(1)} ${i18n.t.sidebar.engine.tpsUnit}`);
+  const usage = $derived(genSpeedStore.lastUsage);
+  const genSpeedActive = $derived(Boolean(usage) || (genSpeedStore.active && genSpeedStore.tps >= 0.5));
+  const genSpeedLabel = $derived(`${usage?.server ? '' : '≈'}${genSpeedStore.tps.toFixed(1)} ${i18n.t.sidebar.engine.tpsUnit}`);
+  const speedHint = $derived(usage
+    ? [usage.provider, usage.input !== null ? '↑ ' + usage.input : '', '↓ ' + usage.output + ' tok',
+        usage.cost !== null && usage.provider === 'OpenRouter' ? 'USD ' + usage.cost : '',
+        usage.server ? '' : i18n.t.sidebar.engine.usageHint].filter(Boolean).join(' · ')
+    : i18n.t.sidebar.engine.genSpeedHint);
   const serverSt = $derived(modelsStore.serverStatus);
   const llmStatus = $derived(serverSt.status || 'stopped');
   const loadingStage = $derived(serverSt.loadingStage || '');
@@ -199,7 +205,7 @@
       ? `${engine.model.name} ${engine.model.quant}`.trim()
       : statusDetail || engine.note || '';
     const base = second ? `${statusText} • ${second}` : statusText;
-    return genSpeedActive ? `${base} • ${genSpeedLabel}` : base;
+    return genSpeedActive ? `${base} • ${genSpeedLabel} • ${speedHint}` : base;
   });
   const mode = $derived(nav.effectiveSidebarMode);
   const barWidth = $derived(mode === 'full' ? 210 : mode === 'mini' ? 64 : 0);
@@ -350,7 +356,7 @@
       {#if genSpeedActive}
             <span
               class="font-mono text-[9.5px] block text-center text-white/50 whitespace-nowrap shrink-0 "
-              title={i18n.t.sidebar.engine.genSpeedHint}
+              title={speedHint}
             >
               {genSpeedLabel}
             </span>

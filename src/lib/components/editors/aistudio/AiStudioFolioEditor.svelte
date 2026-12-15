@@ -3,7 +3,7 @@
   import { aiStudioStore } from '../../../aistudio/store.svelte';
   import AiStudioDesk from './AiStudioDesk.svelte';
   import AiStudioWorkspace from './AiStudioWorkspace.svelte';
-  import type { StudioMarginTab, StudioPhase } from '../../../aistudio/types';
+  import type { StudioPhase } from '../../../aistudio/types';
 
   let {
     onBack,
@@ -35,9 +35,6 @@
     aiStudioStore.setPhase(phase);
   }
 
-  function setMarginTab(tab: StudioMarginTab): void {
-    aiStudioStore.setMarginTab(tab);
-  }
 
   function touch(): void {
     aiStudioStore.touch();
@@ -50,10 +47,8 @@
       draft={aiStudioStore.active}
       saveState={aiStudioStore.saveState}
       phase={aiStudioStore.phase}
-      marginTab={aiStudioStore.marginTab}
       onBack={back}
       onPhaseChange={setPhase}
-      onMarginTab={setMarginTab}
       onChange={touch}
       {onOpenCharacterEditor}
       {onOpenLorebooksEditor}

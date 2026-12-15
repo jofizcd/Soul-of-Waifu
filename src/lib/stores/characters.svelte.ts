@@ -132,6 +132,10 @@ class CharactersStore {
 
   private writeQueue: Promise<void> = Promise.resolve();
 
+  async flushWrites(): Promise<void> {
+    await this.writeQueue;
+  }
+
   private enqueueWrite<T>(op: () => Promise<T>): Promise<T> {
     const run = this.writeQueue.then(op);
     this.writeQueue = run.then(
@@ -637,6 +641,7 @@ class CharactersStore {
           timestamp: opts.timestamp ?? Date.now(),
           variablesStateBefore: opts.variablesStateBefore,
           extra: {
+            ...(opts.variablesStateSnapshot ? { variables_state_snapshot: opts.variablesStateSnapshot } : {}),
             ...(opts.attachments && opts.attachments.length > 0 ? { attachments: opts.attachments } : {}),
             ...(opts.toolUses && opts.toolUses.length > 0 ? { tool_uses: opts.toolUses } : {}),
             ...(opts.extra || {}),
@@ -661,6 +666,14 @@ class CharactersStore {
           }
           chat.chat_content[created.message_id] = created as any;
           this.rebuildChatHistory(chat);
+        }
+        if (created && opts.extra?.source === 'companion') {
+          try {
+            const { emitTo } = await import('@tauri-apps/api/event');
+            await emitTo('main', 'companion-message-saved', { charName: targetCharName, chatId: activeChatId, message: created });
+          } catch (error) {
+            console.warn('[CharactersStore] Companion chat sync failed', error);
+          }
         }
         return created;
       } catch (err) {

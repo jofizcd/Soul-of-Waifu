@@ -1,8 +1,8 @@
 import { buildSceneFieldsFromStageDraft } from '../utils/ai-studio';
 import { saveExportedText } from '../utils/saveExport';
 import { parsePngChunks } from '../cards';
-import { getCharacterShard } from '../ipc';
-import { charactersStore } from '../stores/characters.svelte';
+import { getCharacterShard, isTauri } from '../ipc';
+import { charactersStore, getMirrorShard } from '../stores/characters.svelte';
 import { settingsStore } from '../stores/settings.svelte';
 import { stageStore } from '../stores/stage.svelte';
 import type { CharacterShard } from '../types/contracts';
@@ -411,6 +411,37 @@ export function saveStageDraft(draft: Extract<StudioDraft, { kind: 'stage' }>): 
   return scene;
 }
 
+export async function libraryDraft(kind: StudioKind, key: string) {
+  let source: unknown;
+  if (kind === 'character') {
+    await charactersStore.flushWrites();
+    const card = isTauri() ? await getCharacterShard(key) : getMirrorShard(key);
+    if (!card) return null;
+    source = {
+      name: card.character_name, tagline: card.character_title,
+      description: card.character_description || card.character_information,
+      personality: card.character_personality, scenario: card.scenario,
+      first_message: card.first_message, alternate_greetings: card.alternate_greetings,
+      example_messages: card.example_messages, creator_notes: 'creator_notes' in card ? card.creator_notes : '',
+      system_prompt: card.selected_system_prompt_preset, tags: card.tags,
+      variables: card.sow_variables?.map(v => ({ ...v, value: v.default })),
+    };
+  } else if (kind === 'lorebook') {
+    const book = settingsStore.userData?.lorebooks?.[key];
+    if (!book) return null;
+    source = { ...book, bookName: key, entries: Object.values(book.entries || {}) };
+  } else {
+    const scene = stageStore.scenes[key];
+    if (!scene) return null;
+    source = {
+      ...scene, gmNarration: scene.opening_narration || scene.first_message,
+      choices: scene.legacy_extra?.choices ?? scene.legacy_extra?.starting_choices,
+    };
+  }
+  const data = parseStudioResponse(kind, JSON.stringify(source));
+  return data ? { kind, data } : null;
+}
+
 export function detectStudioImportKind(text: string): StudioKind | null {
   let raw: Record<string, unknown>;
   try {
@@ -421,7 +452,9 @@ export function detectStudioImportKind(text: string): StudioKind | null {
     return null;
   }
   if (
-    raw.schema_version !== undefined ||
+    (raw.title && raw.schema_version !== undefined) ||
+    raw.startingLocation !== undefined ||
+    raw.gmNarration !== undefined ||
     raw.starting_location !== undefined ||
     raw.location_map !== undefined ||
     raw.gm_directive !== undefined ||
@@ -431,7 +464,7 @@ export function detectStudioImportKind(text: string): StudioKind | null {
     return 'stage';
   }
   if (
-    raw.spec === 'chara_card_v2' ||
+    raw.spec === 'chara_card_v2' || raw.spec === 'chara_card_v3' ||
     raw.first_mes !== undefined ||
     raw.character_name !== undefined ||
     (raw.name && (raw.personality || raw.first_message || raw.scenario))
@@ -447,24 +480,41 @@ export function detectStudioImportKind(text: string): StudioKind | null {
 export function parseStudioImport(
   text: string,
   preferredKind?: StudioKind | null,
+  fallbackName = '',
 ): { kind: StudioKind; data: StudioDraftData } | null {
-  const detected = detectStudioImportKind(text);
-  const candidates: StudioKind[] = [];
-  if (detected) candidates.push(detected);
-  if (preferredKind && !candidates.includes(preferredKind)) candidates.push(preferredKind);
-  for (const kind of ['character', 'lorebook', 'stage'] as const) {
-    if (!candidates.includes(kind)) candidates.push(kind);
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return null;
   }
-  for (const kind of candidates) {
-    const data = parseStudioResponse(kind, text);
-    if (data) return { kind, data };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (raw.scene && typeof raw.scene === 'object') {
+    raw = raw.scene;
+    preferredKind = 'stage';
   }
-  return null;
+  const kind = preferredKind ?? detectStudioImportKind(JSON.stringify(raw)) ?? (raw.name ? 'character' : null);
+  if (!kind) return null;
+  if (kind === 'lorebook') {
+    raw.bookName ||= raw.book_name || raw.name || raw.title || raw.world_name || fallbackName;
+    if (raw.entries && typeof raw.entries === 'object') raw.entries = Object.values(raw.entries);
+  } else if (kind === 'stage') {
+    raw.gmNarration ||= raw.opening_narration || raw.first_message;
+    raw.choices ??= raw.legacy_extra?.choices ?? raw.legacy_extra?.starting_choices;
+  } else if (raw.character_name) {
+    raw.personality ??= raw.character_personality;
+    raw.tagline ??= raw.character_title;
+    raw.system_prompt ??= raw.selected_system_prompt_preset;
+    raw.variables ??= raw.sow_variables?.map((v: Record<string, unknown>) => ({ ...v, value: v.default }));
+  }
+  const data = parseStudioResponse(kind, JSON.stringify(raw));
+  return data ? { kind, data } : null;
 }
 
 export function parseStudioFileBytes(
   bytes: Uint8Array,
   preferredKind?: StudioKind | null,
+  fileName = '',
 ): { kind: StudioKind; data: StudioDraftData } | null {
   const isPng = bytes.length >= 8
     && bytes[0] === 137
@@ -472,7 +522,7 @@ export function parseStudioFileBytes(
     && bytes[2] === 78
     && bytes[3] === 71;
   if (!isPng) {
-    return parseStudioImport(new TextDecoder().decode(bytes), preferredKind);
+    return parseStudioImport(new TextDecoder().decode(bytes), preferredKind, fileName.replace(/\.json$/i, ''));
   }
   const pkg = parsePngChunks(bytes);
   const card = pkg?.data && typeof pkg.data === 'object' ? pkg.data : pkg;

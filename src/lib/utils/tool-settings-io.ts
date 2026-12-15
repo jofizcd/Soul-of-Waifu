@@ -3,7 +3,6 @@ export interface ToolCallingDiskShape {
   enabledTools: Record<string, boolean>;
   enableMcp: boolean;
   mcpServerUrl: string;
-  companion_require_approval?: boolean;
   toolPermissions?: Record<string, string>;
   actionPermissions?: Record<string, boolean>;
   appAliases?: Record<string, string>;
@@ -80,7 +79,6 @@ export function serializeToolsForDisk(tools: ToolCallingDiskShape): Record<strin
       enabledTools: { ...(tools.enabledTools || {}) },
       enableMcp: !!tools.enableMcp,
       mcpServerUrl: String(tools.mcpServerUrl || ''),
-      companion_require_approval: tools.companion_require_approval === true,
       toolPermissions: cleanPermissions(tools.toolPermissions),
       actionPermissions: cleanActionPermissions(tools.actionPermissions),
       appAliases: cleanStringMap(tools.appAliases),
@@ -113,11 +111,6 @@ export function applyToolsFromDisk<T extends ToolCallingDiskShape>(
   }
   if (typeof s.mcpServerUrl === 'string' || typeof s.mcpServerUrl === 'number') {
     tools.mcpServerUrl = String(s.mcpServerUrl);
-    applied++;
-  }
-  if ('companion_require_approval' in s) {
-    (tools as Record<string, unknown>).companion_require_approval =
-      s.companion_require_approval !== false;
     applied++;
   }
   if (s.toolPermissions !== undefined) {

@@ -952,7 +952,8 @@ class ChatStore {
         sowVariables: shard?.sow_variables || [],
         variablesState: session?.variables_state || {},
         summaryText: session?.summary_text || '',
-  history: this.buildPromptHistory(undefined, excludeUserId),
+      history: this.buildPromptHistory(undefined, excludeUserId),
+      historyCounter: text => tokenStore.count(text),
       pendingUserText: previewUserText,
       imageAttachments: previewAtt.images.length > 0 ? previewAtt.images : undefined,
       lorebooks: userData?.lorebooks || {},
@@ -1252,8 +1253,11 @@ class ChatStore {
         }
       }
 
+      const coveredThrough = Number(session.last_summarized_sequence) || 0;
+      let healedCoverage = 0;
       let seqIndex = 1;
       for (const m of healed) {
+        if (m.sequence_number > 0 && m.sequence_number <= coveredThrough && content[m.message_id]) healedCoverage = seqIndex;
         if (m.sequence_number !== seqIndex) {
           needsHeal = true;
           m.sequence_number = seqIndex;
@@ -1267,6 +1271,7 @@ class ChatStore {
           newChatContent[m.message_id] = m;
         }
         session.chat_content = newChatContent;
+        if (coveredThrough > 0) session.last_summarized_sequence = healedCoverage;
         charactersStore.rebuildChatHistory(session);
         void charactersStore.saveActiveShard().catch((err) =>
           appLogger.warn('chat', `self-heal shard save failed: ${shortErr(err)}`),
@@ -2239,6 +2244,7 @@ class ChatStore {
       apiKeys: api?.apiKeys || {},
       baseUrls: api?.baseUrls || {},
       models: api?.models || {},
+      useEndpointSamplers: llm?.useEndpointSamplers === true,
       localEndpoint: resolveLocalEndpoint(llm?.serverEndpoint),
       temperature: llm?.temperature ?? CHAT_DEFAULT_TEMPERATURE,
       topP: llm?.topP ?? CHAT_DEFAULT_TOP_P,
@@ -2593,8 +2599,10 @@ class ChatStore {
         : null,
       sowVariables: shard?.sow_variables || [],
       variablesState: session?.variables_state || {},
-      summaryText: excludeDerivedMemory ? '' : session?.summary_text || '',
+      summaryText: excludeDerivedMemory && Number(session?.last_summarized_sequence) >=
+        Number(session?.chat_content?.[excludeId]?.sequence_number ?? 0) ? '' : session?.summary_text || '',
       history: this.buildPromptHistory(excludeId, excludeUserId),
+      historyCounter: text => tokenStore.count(text),
       pendingUserText: [prompt, ...(sendAtt?.fileBlocks || [])].filter((s) => s && s.trim()).join('\n\n'),
       imageAttachments: sendAtt?.images && sendAtt.images.length > 0 ? sendAtt.images : undefined,
       lorebooks: userData?.lorebooks || {},
@@ -2856,6 +2864,10 @@ class ChatStore {
         }
       }
 
+      if (isTauri() && activeProvider === 'Open AI') {
+        const history = this.buildPromptHistory(opts.excludeId ?? charMessage.id, opts.excludeUserId);
+        await tokenStore.exactBatch(history.slice(-1500).map(m => m.content));
+      }
       const built = this.assembleTurn(
         opts.prompt,
         directorNote || '',
@@ -3522,6 +3534,7 @@ class ChatStore {
       apiKeys: api?.apiKeys || {},
       baseUrls: api?.baseUrls || {},
       models: api?.models || {},
+      useEndpointSamplers: llm?.useEndpointSamplers === true,
       localEndpoint: resolveLocalEndpoint(llm?.serverEndpoint),
       temperature: 0.3,
       topP: 0.9,
@@ -3927,7 +3940,7 @@ class ChatStore {
     this.summarizeInFlight = true;
     try {
       const result = await this.summarizeDeltaViaLlm(mode);
-      if (!result) return '';
+      if (!result || charactersStore.activeShard !== shard || this.activeChatId !== chatId) return '';
       await charactersStore.summarizeActiveChat(result.text, chatId, result.coveredUntil);
       if (session) session.summary_text = result.text;
       return result.text;
@@ -4533,12 +4546,17 @@ class ChatStore {
     const t = i18n.t.chatview;
     const oldSummary: string = (charactersStore.activeShard?.chats?.[currentChatId]?.summary_text || '').trim();
 
+    const source = charactersStore.activeShard?.chats?.[currentChatId];
+    const coverage = Number(source?.last_summarized_sequence) || 0;
+    const needsRebuild = idx < this.messages.length - 1 &&
+      (!coverage || coverage > Number(this.messages[idx].sequence_number) ||
+       coverage >= Number(this.messages[idx + 1].sequence_number));
     let carrySummary = false;
     if (oldSummary) {
       carrySummary = await dialogStore.confirm(
-        t.newBranchSummaryTitle || t.newChatSummaryTitle,
-        t.newBranchSummaryText || t.newChatSummaryText,
-        t.newChatSummaryYes,
+        needsRebuild ? t.newBranchRebuildAction : t.newBranchSummaryTitle || t.newChatSummaryTitle,
+        needsRebuild ? t.newBranchRebuild : t.newBranchSummaryText || t.newChatSummaryText,
+        needsRebuild ? t.newBranchRebuildAction : t.newChatSummaryYes,
         t.newChatSummaryNo,
       );
     }
@@ -4557,6 +4575,9 @@ class ChatStore {
     const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const branchName = `${t.branchNamePrefix || i18n.t.chat.runtime.branchNameDefault} ${timeStr}`;
 
+    await charactersStore.flushWrites();
+    if (this.activeChatId !== currentChatId || this.messages[idx]?.id !== msgId ||
+        charactersStore.activeShard?.character_name !== targetCharName) return;
     let newChatId = '';
     if (isTauri()) {
       try {
@@ -4565,8 +4586,9 @@ class ChatStore {
 
         const shard: any = charactersStore.activeShard;
         const session = shard?.chats?.[newChatId];
+        if (!session || shard.current_chat !== newChatId) throw new Error('Branch reload failed');
         if (session) {
-          if (!carrySummary && session.summary_text) {
+          if ((!carrySummary || needsRebuild) && (session.summary_text || session.last_summarized_sequence)) {
             session.summary_text = '';
             session.last_summarized_sequence = 0;
             await charactersStore.saveActiveShard();
@@ -4613,7 +4635,8 @@ class ChatStore {
           }
         }
       } catch (err) {
-        appLogger.warn('chat', `branchChat IPC failed, fallback to local clone: ${shortErr(err)}`);
+        sow_toast(t.toasts.branchCreateFail.replace('{error}', shortErr(err)), t.toasts.chatTitle, 'error');
+        return;
       }
     }
 
@@ -4621,8 +4644,6 @@ class ChatStore {
       const currentChat = charactersStore.activeShard.chats[currentChatId];
       if (currentChat) {
         newChatId = `branch-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-        const userTurns = this.messages.slice(0, idx + 1).filter((m) => m.sender === 'user').length;
-        const clonedHistory = (currentChat.chat_history || []).slice(0, userTurns);
         const clonedContent: Record<string, any> = {};
         for (let i = 0; i <= idx; i++) {
           const m = this.messages[i];
@@ -4633,22 +4654,25 @@ class ChatStore {
         const forkAnchor = this.messages[idx] as any;
         const forkVars = forkAnchor?.variables_state_snapshot || forkAnchor?.variables_state_before;
         const forkMaxSeq = Math.max(0, ...Object.values(clonedContent).map((m: any) => m.sequence_number || 0));
-        const summaryStale = (currentChat.last_summarized_sequence || 0) > forkMaxSeq;
+        const summaryStale = needsRebuild || (currentChat.last_summarized_sequence || 0) > forkMaxSeq;
         charactersStore.activeShard.chats[newChatId] = {
           name: branchName,
           created_at: new Date().toISOString(),
-          current_emotion: currentChat.current_emotion || 'neutral',
+          current_emotion: this.messages.slice(0, idx + 1).reverse().find(m => m.emotion)?.emotion || 'neutral',
           summary_text: carrySummary && !summaryStale ? (currentChat.summary_text || '') : '',
           last_summarized_sequence: carrySummary && !summaryStale ? (currentChat.last_summarized_sequence || 0) : 0,
-          chat_history: clonedHistory,
+          chat_history: [],
           chat_content: clonedContent,
-          variables_state: { ...(forkVars || currentChat.variables_state || {}) },
+          variables_state: { ...(idx === this.messages.length - 1 ? currentChat.variables_state :
+            forkAnchor.variables_state_snapshot ?? this.messages[idx + 1]?.variables_state_before ?? forkVars ?? {}) },
+          author_notes: currentChat.author_notes,
           item_metadata: { ...((currentChat as any).item_metadata || {}) },
-          variable_history: Array.isArray((currentChat as any).variable_history) ? [...(currentChat as any).variable_history] : [],
+          variable_history: idx === this.messages.length - 1 && Array.isArray((currentChat as any).variable_history) ? [...(currentChat as any).variable_history] : [],
           is_branch: true,
           parent_chat_id: currentChatId,
           fork_message_id: msgId,
         };
+        charactersStore.rebuildChatHistory(charactersStore.activeShard.chats[newChatId]);
         charactersStore.activeShard.current_chat = newChatId;
         await charactersStore.saveActiveShard();
         this.messages = this.messages.slice(0, idx + 1);
@@ -4694,13 +4718,17 @@ class ChatStore {
       }
     }
 
-    if (carrySummary) {
+    if (this.activeChatId !== newChatId || charactersStore.activeShard?.character_name !== targetCharName) return;
+    if (carrySummary && needsRebuild) {
+      const rebuilt = await this.regenerateSummaryViaLlm('full').catch(() => '');
+      if (!rebuilt) sow_toast(t.newBranchRebuildFailed, t.toasts.chatTitle, 'warning');
+    } else if (carrySummary && charactersStore.activeShard?.chats?.[newChatId]?.summary_text) {
       sow_toast(t.newBranchCarriedSummary || t.newChatCarriedSummary, t.toasts.chatTitle, 'info');
     }
 
+    if (this.activeChatId !== newChatId || charactersStore.activeShard?.character_name !== targetCharName) return;
     try {
-      memoryStore.charName = targetCharName;
-      memoryStore.chatId = newChatId;
+      memoryStore.lastSentTopicsText = '';
       await memoryStore.loadMemory(targetCharName, newChatId);
     } catch {}
 

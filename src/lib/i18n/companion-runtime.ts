@@ -1,4 +1,5 @@
 export interface CompanionRuntimeText {
+  saveFailed: string;
   visionNoModel: string;
   visionTextOnly: string;
   screenshotOff: string;
@@ -40,6 +41,7 @@ export const companionPrompts = {
 };
 
 export const companionRuntimeRu: CompanionRuntimeText = {
+  saveFailed: 'Не удалось сохранить сообщение в чате.',
   visionNoModel: '❌ Модель ИИ не настроена или недоступна.',
   visionTextOnly: 'Эта модель не принимает изображения. Я могу ответить по тексту и последним результатам.',
   screenshotOff: '❌ Снимок экрана выключен в настройках.',
@@ -62,6 +64,7 @@ export const companionRuntimeRu: CompanionRuntimeText = {
 };
 
 export const companionRuntimeEn: CompanionRuntimeText = {
+  saveFailed: 'Could not save this message to chat.',
   visionNoModel: '❌ AI model is not configured or unavailable.',
   visionTextOnly: 'This model does not accept images. I can answer from text and the last known results.',
   screenshotOff: '❌ Screenshots are off in Settings.',

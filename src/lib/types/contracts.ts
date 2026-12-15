@@ -531,6 +531,8 @@ export interface LocalServerLaunchConfig {
   enableFlashAttention: boolean;
   enableMlock: boolean;
   kvCacheType: string;
+  microBatchSize: number;
+  valueCacheType: string;
   promptBatchSize: number;
   cpuThreads: number;
   cpuMoeLayers: number; moeCacheMib?:number; moeCacheCpuShare?:number;
@@ -546,6 +548,7 @@ export interface LocalServerLaunchConfig {
   tensorSplit?: string;
 }
 export interface LocalServerStatus {
+  launchArgs?: string[];
   status: 'stopped' | 'starting' | 'running' | 'error';
   pid?: number;
   port: number;

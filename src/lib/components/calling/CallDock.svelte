@@ -30,7 +30,7 @@
   const iconBtn =
     'flex items-center justify-center border transition-colors duration-150 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed';
 </script>
-<div class="flex shrink-0 flex-col border-t border-white/5 bg-[#101014]/90 backdrop-blur-md">
+<div class="flex shrink-0 flex-col border-t border-white/5 bg-[#101014]">
   {#if error}
     <p class="border-b border-white/5 px-4 py-1 text-[11px] text-amber-300/80">{error}</p>
   {/if}

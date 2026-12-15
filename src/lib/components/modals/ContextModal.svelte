@@ -48,7 +48,7 @@
   const persona = $derived(chatStore.activePersona);
   const assemblyState = $derived.by(() => {
     try {
-      const prompt = chatStore.lastAssembledPrompt || chatStore.currentAssembledPrompt || chatStore.getAssembledPrompt('');
+      const prompt = (chatStore.isStreaming ? chatStore.lastAssembledPrompt : chatStore.currentAssembledPrompt) || chatStore.currentAssembledPrompt || chatStore.getAssembledPrompt('');
       return { prompt, error: prompt ? '' : lastAssemblyFailure };
     } catch (e: any) {
       return { prompt: null, error: String(e?.message || e || 'unknown') };
@@ -67,18 +67,9 @@
   const contentFitted = $derived(
     bd ? Math.max(0, bd.content_fitted ?? (bd.total_fitted - reserveTok)) : totalFitted,
   );
-  const conversationBudget = $derived(
-    isUnlimited ? 0 : Math.max(0, maxContext - reserveTok),
-  );
-  const budgetBase = $derived(conversationBudget > 0 ? conversationBudget : Math.max(1, maxContext));
+  const budgetBase = $derived(Math.max(1, maxContext));
   const freeTokens = $derived(isUnlimited ? 999999 : (bd?.free ?? Math.max(0, maxContext - totalFitted)));
-  const percent = $derived(
-    isUnlimited
-      ? 0
-      : conversationBudget > 0
-        ? Math.min(100, Math.round((contentFitted / conversationBudget) * 1000) / 10)
-        : Math.min(100, Math.round((contentFitted / Math.max(1, maxContext)) * 1000) / 10),
-  );
+  const percent = $derived(isUnlimited ? 0 : Math.min(100, Math.round(contentFitted * 1000 / budgetBase) / 10));
   const statusColor = $derived(chatStore.tokenStatusColor);
   const isTruncated = $derived(bd?.history_truncated ?? false);
   const sysTok = $derived((bd?.system_prompt ?? 0) + (bd?.character_info ?? 0) + (bd?.scenario ?? 0));
@@ -271,13 +262,13 @@
     return validMsgs.map((m) => {
       const seq = sessionMeta.seqById.get(m.id) ?? 0;
       const inContext = seq > 0 ? keptSeqs.has(seq) : false;
-      const covered = seq > 0 && seq <= sessionMeta.lastSummarizedSeq;
+      const covered = summaryTok > 0 && seq > 0 && seq <= sessionMeta.lastSummarizedSeq;
       const status: 'context' | 'summary' | 'not_covered' = inContext
         ? 'context'
         : covered
           ? 'summary'
           : 'not_covered';
-      const textToCount = `${m.thought || ''}\n${m.text || ''}`;
+      const textToCount = m.text || '';
       return {
         id: m.id,
         role: m.sender,
@@ -376,14 +367,14 @@
     let cancelled = false;
     (async () => {
       const validMsgs = chatStore.messages.filter((m) => (m.text || '').trim());
-      const texts = validMsgs.map((m) => `${m.thought || ''}\n${m.text || ''}`);
+      const texts = validMsgs.map((m) => m.text || '');
       if (texts.length === 0) return;
       try {
         const counts = await countTokensBatch(texts);
         if (!cancelled) {
           const next: Record<string, number> = {};
           validMsgs.forEach((m, idx) => {
-            next[m.id] = counts[idx] ?? countTokensHeuristic(`${m.thought || ''}\n${m.text || ''}`);
+            next[m.id] = counts[idx] ?? countTokensHeuristic(m.text || '');
           });
           perMessageExact = next;
         }
@@ -408,11 +399,11 @@
             <span class="text-sm text-white font-semibold flex items-center gap-2">
               {t.activeContext}
               <span class="font-mono text-white font-bold">
-                {contentFitted.toLocaleString()}
+                ≈{contentFitted.toLocaleString()}
               </span>
               <span class="text-white/40 font-normal">/</span>
               <span class="font-mono text-white/70">
-                {isUnlimited ? t.unlimited : `${conversationBudget.toLocaleString()} tok`}
+                {isUnlimited ? t.unlimited : `${maxContext.toLocaleString()} tok`}
               </span>
             </span>
           </div>
@@ -428,6 +419,10 @@
           </div>
         </div>
         <div class="w-full bg-black/40 h-4 rounded-full overflow-hidden flex border border-white/10 shadow-inner p-0.5 gap-0.5">
+          {#if !isUnlimited && reserveTok > 0}
+            <div class="order-last ml-auto shrink-0 bg-gray-400 h-full rounded-r-full" style:width={reserveTok * 100 / budgetBase + '%'}
+              title={i18n.t.chatwidgets.budget.reserve + ' · ' + reserveTok.toLocaleString() + ' tok'}></div>
+          {/if}
           <div class="bg-sky-500 h-full rounded-l-full transition-all" style="width: {pctSys}%" use:tooltip={{ text: t.tooltips.system.replace('{tokens}', String(sysTok)), position: 'top' }}></div>
           {#if personaTok > 0}
             <div class="bg-teal-500 h-full transition-all" style="width: {pctPersona}%" use:tooltip={{ text: t.tooltips.persona.replace('{tokens}', String(personaTok)), position: 'top' }}></div>

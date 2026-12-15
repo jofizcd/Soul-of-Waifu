@@ -51,6 +51,7 @@ export interface SettingsLlmTranslations {
     maxTokensTooltip: string;
     reasoningLabel: string;
     reasoningTooltip: string;
+    endpointSamplers: string;
     reasoningOff: string;
     reasoningLow: string;
     reasoningMedium: string;
@@ -94,6 +95,17 @@ export interface SettingsLlmTranslations {
     flashTooltip: string;
     thinkLabel: string;
     reasoningTooltip: string;
+    settingsChanged: string;
+    runningArgs: string;
+    lastRequestLabel: string;
+    tokenUnit: string;
+    promptRate: string;
+    generationRate: string;
+    firstTokenLabel: string;
+    msUnit: string;
+    valueCacheLabel: string;
+    autoValueCache: string;
+    microBatchLabel: string;
     restartTitle: string;
     restartServerBtn: string;
     restartServerTip: string;
@@ -278,6 +290,7 @@ export const ruSettingsLlm: SettingsLlmTranslations = {
     maxTokensTooltip: 'Максимальная длина ответа модели. Увеличьте этот параметр, если используете reasoning-модели (DeepSeek R1, OpenAI o1), так как внутренние размышления также учитываются в этом лимите.',
     reasoningLabel: 'Глубина рассуждений',
     reasoningTooltip: 'Управляет объемом внутреннего мыслительного процесса моделей перед генерацией ответа. Применяется к OpenAI o-series/GPT-5, Claude thinking, Gemini, DeepSeek R1, Grok. Для локальных моделей через llama.cpp задаёт бюджет рассуждений сервера (--reasoning-budget).',
+    endpointSamplers: 'Использовать сэмплеры сервера для Local LLM и Open AI API (включая совместимые серверы)',
     reasoningOff: 'Отключено (Off)',
     reasoningLow: 'Низкая (Low)',
     reasoningMedium: 'Средняя (Medium)',
@@ -311,16 +324,27 @@ export const ruSettingsLlm: SettingsLlmTranslations = {
     versionLabel: 'Версия движка',
     versionTooltip: 'Текущая установленная версия скомпилированного движка llama.cpp для выбранного бэкенда.',
     versionUnknown: '{key}: версия неизвестна',
-    kvLabel: 'Тип KV-кеша',
+    kvLabel: 'Тип K-кэша',
     kvTooltip: 'Квантование кеша контекста для значительной экономии VRAM при длинных диалогах.',
     kvF16: 'f16 (Полная точность)',
     kvQ8: 'q8_0 (8-бит квантование)',
     kvQ41: 'q4_1 (4-бит сбалансированный)',
     kvQ40: 'q4_0 (4-бит максимум экономии)',
     mlockTooltip: 'Блокирует модель в оперативной памяти (RAM), предотвращая её сброс в файл подкачки (swap). На Windows VirtualLock часто недоступен: загрузка не сломается, но появится предупреждение и блокировка не применится.',
-    flashTooltip: 'Включает оптимизированный алгоритм внимания, существенно ускоряющий генерацию и экономящий VRAM. Для квантованного KV-кеша включается автоматически; для Vulkan V-кеш принудительно остаётся f16 из-за артефактов.',
+    flashTooltip: 'Для квантования V нужен Flash Attention. В режиме «Авто» V использует F16 на Vulkan и при выключенном Flash Attention, иначе тип K. Квантование V на Vulkan может вызвать артефакты.',
     thinkLabel: 'Включить режим рассуждений (<think>)',
-    reasoningTooltip: 'Для локальных reasoning-моделей (Qwen3, DeepSeek-R1-Distill, gpt-oss и др.): сервер запускается с бюджетом рассуждений и отдаёт мышление отдельно от ответа. Требует перезапуска сервера (кнопка рядом).',
+    reasoningTooltip: 'Для локальных reasoning-моделей (Qwen3, DeepSeek-R1-Distill, gpt-oss и др.): сервер запускается с бюджетом рассуждений и отдаёт мышление отдельно от ответа. Перезапустите сервер в продвинутых настройках.',
+    settingsChanged: "Настройки изменились. Перезапустите сервер для применения.",
+    runningArgs: "Аргументы запущенного llama-server",
+    lastRequestLabel: "Последний запрос",
+    tokenUnit: "ток.",
+    promptRate: "Промпт",
+    generationRate: "Генерация",
+    firstTokenLabel: "Первый токен",
+    msUnit: "мс",
+    valueCacheLabel: "Тип V-кэша",
+    autoValueCache: "Авто",
+    microBatchLabel: "Микробатч",
     restartTitle: 'Локальный сервер',
     restartServerBtn: 'Перезапустить сервер',
     restartServerTip: 'Остановить и запустить локальный сервер заново с текущими настройками (нужно после смены режима рассуждений).',
@@ -349,7 +373,7 @@ export const ruSettingsLlm: SettingsLlmTranslations = {
     moeLabel: 'Слои CPU MoE',
     moeTooltip: '0 = Отключено. Сколько слоев Mixture of Experts (MoE) оставить в оперативной памяти CPU. Критично для огромных MoE моделей. Большие значения (например, 100) переносят все MoE-слои на CPU: GPU-бэкенд перестаёт ускорять обработку промпта, и первый ответ на длинном контексте может занять минуты.',
     batchLabel: 'Размер промт-батча',
-    batchTooltip: 'Количество токенов, обрабатываемых за раз. Установите 2048-4096 для ускорения обработки промпта на мощных GPU.',
+    batchTooltip: 'Максимальный размер логического батча при обработке промпта. По умолчанию 512 токенов. Размер микробатча ограничивает число токенов за один физический проход.',
     threadsLabel: 'Потоки CPU',
     threadsTooltip: '0 = Авто. Установите равным числу физических ядер процессора для оптимальной скорости на CPU.',
     customLabel: 'Пользовательские аргументы',
@@ -505,6 +529,7 @@ export const enSettingsLlm: SettingsLlmTranslations = {
     maxTokensTooltip: 'Max Response Length. Raise this well above the default if you use reasoning/thinking models, since their internal reasoning tokens are also counted against this limit.',
     reasoningLabel: 'Reasoning Effort',
     reasoningTooltip: 'Controls how much internal reasoning models may do before answering. Applies to OpenAI o-series/GPT-5, Claude extended thinking, Gemini, Grok, DeepSeek, Qwen and GLM reasoning models. For local models via llama.cpp it sets the server reasoning budget (--reasoning-budget).',
+    endpointSamplers: 'Use server sampling defaults for Local LLM and Open AI API (including compatible servers)',
     reasoningOff: 'Off',
     reasoningLow: 'Low',
     reasoningMedium: 'Medium',
@@ -538,16 +563,27 @@ export const enSettingsLlm: SettingsLlmTranslations = {
     versionLabel: 'Engine version',
     versionTooltip: 'Currently installed version of the compiled llama.cpp engine for the selected backend.',
     versionUnknown: '{key}: version unknown',
-    kvLabel: 'KV Cache Type',
+    kvLabel: 'K Cache Type',
     kvTooltip: 'Quantize Context Cache to save massive amounts of VRAM on long contexts.',
     kvF16: 'f16 (Full Precision)',
     kvQ8: 'q8_0 (8-bit Quantized)',
     kvQ41: 'q4_1 (4-bit Balanced)',
     kvQ40: 'q4_0 (4-bit Maximum Saving)',
     mlockTooltip: 'Lock model in RAM, preventing paging/swapping to disk. On Windows VirtualLock is often unavailable: loading still succeeds, but a warning appears and locking is skipped.',
-    flashTooltip: 'Enable Flash Attention to drastically speed up processing and save VRAM. It is forced on for quantized KV caches; on Vulkan the V cache is kept f16 to avoid upstream artifacts.',
+    flashTooltip: 'Quantized V requires Flash Attention. Auto uses F16 on Vulkan or when Flash Attention is off, otherwise it follows K. Quantized V on Vulkan may cause artifacts.',
     thinkLabel: 'Enable Thinking/Reasoning Mode (<think>)',
-    reasoningTooltip: 'For local reasoning models (Qwen3, DeepSeek-R1-Distill, gpt-oss, etc.): the server starts with a reasoning budget and exposes thinking separately from the answer. Requires a server restart (button nearby).',
+    reasoningTooltip: 'For local reasoning models (Qwen3, DeepSeek-R1-Distill, gpt-oss, etc.): the server starts with a reasoning budget and exposes thinking separately from the answer. Restart the server in advanced settings.',
+    settingsChanged: "Settings changed. Restart the server to apply them.",
+    runningArgs: "Running llama-server arguments",
+    lastRequestLabel: "Last request",
+    tokenUnit: "tokens",
+    promptRate: "Prompt",
+    generationRate: "Generation",
+    firstTokenLabel: "First token",
+    msUnit: "ms",
+    valueCacheLabel: "V cache type",
+    autoValueCache: "Auto",
+    microBatchLabel: "Microbatch",
     restartTitle: 'Local Server',
     restartServerBtn: 'Restart server',
     restartServerTip: 'Stop and start the local server again with current settings (needed after changing the reasoning mode).',
@@ -576,7 +612,7 @@ export const enSettingsLlm: SettingsLlmTranslations = {
     moeLabel: 'CPU MoE Layers',
     moeTooltip: '0 = Disabled. How many Mixture of Experts (MoE) layers to keep in CPU RAM. Essential for huge MoE models. Large values (e.g. 100) move every MoE layer to the CPU: the GPU backend stops accelerating prompt processing and the first reply on a long context can take minutes.',
     batchLabel: 'Prompt Batch Size',
-    batchTooltip: 'Tokens processed at once. Set to 2048-4096 for massive MoE models to speed up prompt processing.',
+    batchTooltip: 'Maximum logical batch size for prompt processing. Defaults to 512 tokens. The microbatch size limits the tokens processed in one physical pass.',
     threadsLabel: 'CPU Threads',
     threadsTooltip: '0 = Auto. Set to your physical CPU core count for optimal inference speed on CPU.',
     customLabel: 'Custom Arguments',

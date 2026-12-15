@@ -12,11 +12,6 @@ export interface SettingsSectionsTranslations {
   };
   tools: {
     permissions: string;
-    companionTitle: string;
-    companionDesc: string;
-    companionToggle: string;
-    companionOn: string;
-    companionOff: string;
   };
   modules: {
     ambient: string;
@@ -44,13 +39,6 @@ export const ruSettingsSections: SettingsSectionsTranslations = {
   tools: {
     permissions:
       'Главный выключатель инструментов и уровни доступа к ним. Пока он выключен, модель не может вызывать функции, даже если отдельные инструменты включены ниже.',
-    companionTitle: 'Согласование действий компаньона',
-    companionDesc:
-      'Тот же переключатель, что и в панели Companion: спрашивать подтверждение перед действиями с инструментами. Без ответа в течение 27 секунд действие отклоняется.',
-    companionToggle: 'Спрашивать подтверждение у компаньона',
-    companionOn: 'ВКЛ: компаньон покажет карточку на 27 секунд; без ответа действие отклоняется.',
-    companionOff:
-      'ВЫКЛ: действия выполняются без вопроса. Пассивный просмотр экрана всё равно включается отдельно.',
   },
   modules: {
     ambient:
@@ -82,13 +70,6 @@ export const enSettingsSections: SettingsSectionsTranslations = {
   tools: {
     permissions:
       'Master switch for tool use and access levels. While it is off, the model cannot call any function, even if individual tools are enabled below.',
-    companionTitle: 'Companion action approval',
-    companionDesc:
-      'The same switch as in the Companion panel: ask for confirmation before tool actions. If no answer arrives within 27 seconds, the action is denied.',
-    companionToggle: 'Ask approval for companion actions',
-    companionOn: 'ON: the companion shows a 27-second card; silence counts as deny.',
-    companionOff:
-      'OFF: actions run without asking. Passive screen viewing is still opt-in separately.',
   },
   modules: {
     ambient:

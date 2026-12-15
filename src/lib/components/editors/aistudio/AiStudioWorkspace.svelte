@@ -5,7 +5,7 @@
   import { ruAiStudio, enAiStudio } from '../../../i18n/ai_studio';
   import { ruAiStudioFolio, enAiStudioFolio } from '../../../i18n/ai_studio_folio';
   import { ruAiStudioStageDraft, enAiStudioStageDraft } from '../../../i18n/ai_studio_stage';
-  import type { StudioDraft, StudioMarginTab, StudioPhase } from '../../../aistudio/types';
+  import type { StudioDraft, StudioPhase } from '../../../aistudio/types';
   import type { StudioSaveState } from '../../../aistudio/store.svelte';
   import { aiStudioStore } from '../../../aistudio/store.svelte';
   import { missingStudioSections, type StudioSectionKey } from '../../../aistudio/sections';
@@ -42,10 +42,8 @@
     draft,
     saveState,
     phase,
-    marginTab,
     onBack,
     onPhaseChange,
-    onMarginTab,
     onChange,
     onOpenCharacterEditor,
     onOpenLorebooksEditor,
@@ -53,10 +51,8 @@
     draft: StudioDraft;
     saveState: StudioSaveState;
     phase: StudioPhase;
-    marginTab: StudioMarginTab;
     onBack: () => void;
     onPhaseChange: (phase: StudioPhase) => void;
-    onMarginTab: (tab: StudioMarginTab) => void;
     onChange: () => void;
     onOpenCharacterEditor?: (name: string) => void;
     onOpenLorebooksEditor?: (name: string) => void;
@@ -71,6 +67,8 @@
   let commandOpen = $state(false);
   let contentsOpen = $state(false);
   let marginOpen = $state(false);
+  let marginPanel: { showReview(): void };
+  let marginDrawer: { showReview(): void } | undefined = $state();
   const missingSections = $derived(missingStudioSections(draft));
 
   const briefSections = $derived([
@@ -193,6 +191,7 @@
       snapshot,
       context: studioContextFor(draft),
       versionLabel: tf.workspace.generatedVersion,
+      preserveDraft: hasData(),
       maxTokens: draft.settings.maxTokens,
     });
   }
@@ -254,11 +253,13 @@
     else aiStudioStore.openActivity(aiStudioStore.activityTab);
   }
 
-  function review(): void {
-    onMarginTab('assist');
-    if (typeof window !== 'undefined' && window.matchMedia('(max-width: 1180px)').matches) {
+  async function review(): Promise<void> {
+    if (window.matchMedia('(max-width: 1180px)').matches) {
+      contentsOpen = false;
       marginOpen = true;
+      await tick();
     }
+    (marginDrawer ?? marginPanel)?.showReview();
   }
 
   async function applyManual(raw: string): Promise<boolean> {
@@ -510,8 +511,7 @@
     </div>
     <AiStudioMargin
       {draft}
-      tab={marginTab}
-      onTab={onMarginTab}
+      bind:this={marginPanel}
       {onChange}
       onJump={(section) => void revealSection(section)}
       onGenerateRemaining={() => void generateRemaining()}
@@ -521,6 +521,7 @@
   </div>
   {#if aiStudioStore.activityOpen}
     <AiStudioActivity
+      usage={aiStudioStore.streamUsage}
       tab={aiStudioStore.activityTab}
       text={aiStudioStore.streamText}
       thought={aiStudioStore.streamThought}
@@ -585,8 +586,7 @@
       <div class="rp-drawer-content">
         <AiStudioMargin
           {draft}
-          tab={marginTab}
-          onTab={onMarginTab}
+          bind:this={marginDrawer}
           {onChange}
           onJump={(section) => {
             marginOpen = false;

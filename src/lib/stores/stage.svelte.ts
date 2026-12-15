@@ -98,6 +98,7 @@ import { normalizeTrackerTokens } from '../stage/ui/tracker-tokens';
 import { stageStorage, slimSessionForStorage } from '../stage/io/storage';
 import { exportScenePackage, importScenePackage, exportSessionToMarkdown, saveSessionMarkdown } from '../stage/io/export';
 import { countTokensHeuristic } from '../stage/prompt/budget';
+import { tokenStore } from './tokens.svelte';
 import { resolveContextSize, computeResponseReserve } from '../core/context';
 import { CHAT_CONTEXT_FALLBACK_TOKENS } from '../chat-constants';
 import {
@@ -5096,6 +5097,7 @@ private pushDiagnostics(list: StageDiagnostic[]) {
       apiKeys: api?.apiKeys || {},
       baseUrls: api?.baseUrls || {},
       models: api?.models || {},
+      useEndpointSamplers: llm?.useEndpointSamplers === true,
       localEndpoint: resolveLocalEndpoint(llm?.serverEndpoint),
       temperature: llm?.temperature ?? STAGE_LLM_TEMPERATURE,
       topP: llm?.topP ?? STAGE_LLM_TOP_P,
@@ -5179,6 +5181,18 @@ private pushDiagnostics(list: StageDiagnostic[]) {
     return out;
   });
 
+
+  contextPreview = $derived.by(() => {
+    if (!this.activeScene || !this.session) return null;
+    try {
+      return assembleStagePrompt(this.activeScene, this.session, '', 'say', this.stageBudget);
+    } catch {
+      return null;
+    }
+  });
+
+  previewSystemTokens = $derived(tokenStore.count(this.contextPreview?.system));
+  previewUserTokens = $derived(tokenStore.count(this.contextPreview?.user));
 
   stageBudget = $derived.by(() => {
     const llm: any = (settingsStore.localLlm as any);

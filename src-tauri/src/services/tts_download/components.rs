@@ -8,7 +8,8 @@ use std::{
     path::{Path, PathBuf},
 };
 const CUDA: &str = "voice-cuda";
-const CUDA_DIR: &str = "app/utils/sherpa-onnx-win-x64-cuda";
+use crate::services::native_runtime::{VOICE_CUDA_DIR as CUDA_DIR, VOICE_CUDA_DLLS as DLLS};
+const CUDA_DOWNLOAD_MB: u64 = 2470;
 const WINDOWS: bool = cfg!(all(target_os = "windows", target_arch = "x86_64"));
 const RVC: [(&str, &str, &str, u64, &str, &str); 2] = [
     (
@@ -28,25 +29,15 @@ const RVC: [(&str, &str, &str, u64, &str, &str); 2] = [
         "84f0586308e36157f75b77c8591bf636d6719c0c4ba95f8faf3df479e7566219",
     ),
 ];
-const ARCHIVES:[(&str,&str,&str);3]=[("sherpa.tar.bz2","https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-cuda-12.x-cudnn-9.x-onnxruntime1.28.2-win-x64-cuda.tar.bz2","066c5b54dbafaa1388001a9c9837ac1374dbba6d6678f193ca06aa0d8e94d8c3"),
+const ARCHIVES: [(&str, &str, &str); 6] = [
+("sherpa.tar.bz2","https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-cuda-12.x-cudnn-9.x-onnxruntime1.28.2-win-x64-cuda.tar.bz2","066c5b54dbafaa1388001a9c9837ac1374dbba6d6678f193ca06aa0d8e94d8c3"),
 ("cudnn.zip","https://developer.download.nvidia.com/compute/cudnn/redist/cudnn/windows-x86_64/cudnn-windows-x86_64-9.10.2.21_cuda12-archive.zip","c1a4567d822ebda7373fa1f19255dff4942302de741f830160b6c7d1fb31af23"),
-("cuda_cudart.zip","https://developer.download.nvidia.com/compute/cuda/redist/cuda_cudart/windows-x86_64/cuda_cudart-windows-x86_64-12.9.79-archive.zip","179e9c43b0735ffe67207b3da556eb5a0c50f3047961882b7657d3b822d34ef8")];
-const DLLS: &[&str] = &[
-    "cudart64_12.dll",
-    "cudnn64_9.dll",
-    "cudnn_adv64_9.dll",
-    "cudnn_cnn64_9.dll",
-    "cudnn_engines_precompiled64_9.dll",
-    "cudnn_engines_runtime_compiled64_9.dll",
-    "cudnn_graph64_9.dll",
-    "cudnn_heuristic64_9.dll",
-    "cudnn_ops64_9.dll",
-    "onnxruntime.dll",
-    "onnxruntime_providers_cuda.dll",
-    "onnxruntime_providers_shared.dll",
-    "onnxruntime_providers_tensorrt.dll",
-    "sherpa-onnx-c-api.dll",
+("cuda_cudart.zip","https://developer.download.nvidia.com/compute/cuda/redist/cuda_cudart/windows-x86_64/cuda_cudart-windows-x86_64-12.9.79-archive.zip","179e9c43b0735ffe67207b3da556eb5a0c50f3047961882b7657d3b822d34ef8"),
+("libcublas.zip","https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-x86_64/libcublas-windows-x86_64-12.9.1.4-archive.zip","d534d98b0b453a98914dbf3adf47d7e84b55037abf02f87466439e1dcef581ed"),
+("libcufft.zip","https://developer.download.nvidia.com/compute/cuda/redist/libcufft/windows-x86_64/libcufft-windows-x86_64-11.4.1.4-archive.zip","f26f80bb9abff3269c548e1559e8c2b4ba58ccb8acc6095bbc6404fc962d4b80"),
+("nvrtc.zip","https://developer.download.nvidia.com/compute/cuda/redist/cuda_nvrtc/windows-x86_64/cuda_nvrtc-windows-x86_64-12.9.86-archive.zip","1aa0644fa53c8ca34cdc73db17bcc73530557bdd3f582c7bfdbd7916c8b48f65"),
 ];
+
 pub(super) fn known(id: &str) -> bool {
     (WINDOWS && id == CUDA) || RVC.iter().any(|r| r.0 == id)
 }
@@ -70,14 +61,16 @@ pub(super) fn list() -> Vec<TtsPackStatus> {
         })
     };
     if WINDOWS {
-        let ready = crate::services::native_runtime::voice_cuda_dir().is_some();
+        let installed = crate::services::native_runtime::voice_cuda_dir();
+        let size = installed.iter().flat_map(|dir| DLLS.iter().filter_map(move |file|
+            dir.join(file).metadata().ok().map(|m| m.len()))).sum::<u64>();
         add(
             CUDA,
             "CUDA · TTS / STT / RVC",
             "Windows x64",
-            1456,
-            ready,
-            if ready { 1456 * 1048576 } else { 0 },
+            CUDA_DOWNLOAD_MB,
+            installed.is_some(),
+            size,
             "NVIDIA CUDA / cuDNN · Sherpa-ONNX",
         );
     }
@@ -153,13 +146,6 @@ pub(super) async fn install(
     let cuda = id == CUDA;
     let mut sources = vec![];
     let dest = if cuda {
-        let bin =
-            PathBuf::from(std::env::var_os("CUDA_PATH").ok_or("CUDA 12: CUDA_PATH")?).join("bin");
-        for lib in ["cublas64_12.dll", "cufft64_11.dll"] {
-            if !bin.join(lib).is_file() {
-                return Err(format!("CUDA 12: {lib}"));
-            }
-        }
         for (name, url, hash) in ARCHIVES {
             sources.push((name, url.to_owned(), hash))
         }
@@ -207,7 +193,7 @@ pub(super) async fn install(
     }
     let source = if cuda {
         for name in DLLS {
-            if !stage.0.join(name).is_file() {
+            if !stage.0.join(name).metadata().is_ok_and(|m| m.is_file() && m.len() > 0) {
                 return Err(format!("CUDA: {name}"));
             }
         }

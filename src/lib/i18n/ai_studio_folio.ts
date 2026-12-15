@@ -5,6 +5,13 @@ export interface AiStudioFolioTranslations {
     makeHint: string;
     flowLibrary: string;
     continueTitle: string;
+    clearDrafts: string;
+    removeDraft: string;
+    deleteOne: string;
+    deleteAll: string;
+    deleteFailed: string;
+    importMany: string;
+    dropHere: string;
     continueHint: string;
     emptyDrafts: string;
     progress: string;
@@ -16,6 +23,7 @@ export interface AiStudioFolioTranslations {
     importTitle: string;
     importHint: string;
     importDrop: string;
+    libraryCopy: string;
     importAction: string;
     importError: string;
     imported: string;
@@ -156,6 +164,13 @@ export const ruAiStudioFolio: AiStudioFolioTranslations = {
     makeHint: 'Выбери тип, заполни бриф и переходи к черновику. Всё сохраняется автоматически.',
     flowLibrary: 'Библиотека',
     continueTitle: 'Продолжить',
+    clearDrafts: 'Очистить список',
+    removeDraft: 'Удалить черновик',
+    deleteOne: 'Удалить черновик «{name}» и все его версии? Материалы в библиотеке сохранятся.',
+    deleteAll: 'Удалить все черновики ({count}) и их версии? Материалы в библиотеке сохранятся.',
+    deleteFailed: 'Не удалось удалить черновики',
+    importMany: 'Импортировано черновиков — {count}. Откройте их в разделе «Продолжить».',
+    dropHere: 'Отпустите файлы для импорта',
     continueHint: 'Черновики сохраняются автоматически.',
     emptyDrafts: 'Пока нет черновиков. Начни с одного из трёх типов выше.',
     progress: '{percent}% готово',
@@ -167,6 +182,7 @@ export const ruAiStudioFolio: AiStudioFolioTranslations = {
     importTitle: 'Импорт',
     importHint: 'Загрузи карточку персонажа в JSON или PNG, лорбук или сцену Soul Stage.',
     importDrop: 'Или перетащи JSON, PNG-карточку или .soul_stage сюда',
+    libraryCopy: 'Открыть копию из библиотеки',
     importAction: 'Импортировать файл',
     importError: 'Не удалось распознать файл: {error}',
     imported: 'Импортировано: {name}',
@@ -307,6 +323,13 @@ export const enAiStudioFolio: AiStudioFolioTranslations = {
     makeHint: 'Pick a type, fill in the brief, and move to the draft. Everything saves automatically.',
     flowLibrary: 'Library',
     continueTitle: 'Continue',
+    clearDrafts: 'Clear list',
+    removeDraft: 'Delete draft',
+    deleteOne: 'Delete “{name}” and its draft versions? Library items will be kept.',
+    deleteAll: 'Delete all drafts ({count}) and their versions? Library items will be kept.',
+    deleteFailed: 'Could not delete drafts',
+    importMany: 'Imported {count} drafts. Open them under Continue.',
+    dropHere: 'Drop files to import',
     continueHint: 'Drafts are saved automatically.',
     emptyDrafts: 'No drafts yet. Start with one of the three types above.',
     progress: '{percent}% complete',
@@ -318,6 +341,7 @@ export const enAiStudioFolio: AiStudioFolioTranslations = {
     importTitle: 'Import',
     importHint: 'Load a character card (JSON or PNG), a lorebook, or a Soul Stage scene.',
     importDrop: 'Or drop a JSON, PNG card, or .soul_stage file here',
+    libraryCopy: 'Open a copy from library',
     importAction: 'Import file',
     importError: 'Could not recognise the file: {error}',
     imported: 'Imported: {name}',

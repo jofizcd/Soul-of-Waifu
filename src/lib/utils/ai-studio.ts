@@ -1,3 +1,4 @@
+import { stripReasoningBlocks as separateReasoning } from './reasoning-tags';
 import type { ProviderSettingsSnapshot } from '../api/chat-client';
 import { resolveAgentMaxTokens } from '../api/chat-client';
 import type {
@@ -518,12 +519,7 @@ ${userInstruction || 'Improve literary quality, enhance depth and emotional impa
 
 export function stripReasoningBlocks(raw: string): string {
   if (!raw) return '';
-  return raw
-    .replace(/<think[\s\S]*?<\/think>/gi, '')
-    .replace(/<thought[\s\S]*?<\/thought>/gi, '')
-    .replace(/<reasoning[\s\S]*?<\/reasoning>/gi, '')
-    .replace(/\[THINKING\][\s\S]*?\[\/THINKING\]/gi, '')
-    .trim();
+  return separateReasoning(raw).clean;
 }
 
 export function escapeRawNewlinesInStrings(jsonStr: string): string {
@@ -785,6 +781,7 @@ export function extractJsonFromText(raw: string): string {
 }
 
 export function sanitizeAndParseJson<T>(raw: string, fallback: T): T {
+  try { return JSON.parse(raw) as T; } catch {}
   const jsonStr = extractJsonFromText(raw);
   if (!jsonStr) return fallback;
 

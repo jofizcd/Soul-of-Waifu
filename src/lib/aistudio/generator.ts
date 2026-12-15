@@ -35,6 +35,7 @@ export interface StudioGenerationOptions {
 }
 
 export interface StudioGenerationCallbacks {
+  onUsage?: (usage: { output: number; speed: number; server: boolean }) => void;
   onText?: (full: string) => void;
   onThought?: (full: string) => void;
 }
@@ -208,6 +209,7 @@ export async function runStudioGeneration(args: {
       messages,
       snapshot,
       {
+        onUsage: callbacks?.onUsage,
         onText: (_delta, full) => {
           text = full;
           callbacks?.onText?.(full);
@@ -224,7 +226,9 @@ export async function runStudioGeneration(args: {
         disableTools: true,
       },
     );
-    const raw = String(result.text || text || '').trim();
+    const raw = result.text.trim();
+    callbacks?.onText?.(raw);
+    if (result.thought) callbacks?.onThought?.(result.thought);
     if (!raw) {
       return { ok: false, raw, error: 'Empty response from LLM' };
     }

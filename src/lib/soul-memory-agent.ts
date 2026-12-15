@@ -1982,6 +1982,7 @@ export function buildAgentSnapshot(provider: string | null | undefined = charact
     apiKeys: api?.apiKeys || {},
     baseUrls: api?.baseUrls || {},
     models: api?.models || {},
+    useEndpointSamplers: llm?.useEndpointSamplers === true,
     localEndpoint: resolveLocalEndpoint(llm?.serverEndpoint),
     temperature: 0.5,
     topP: 0.9,

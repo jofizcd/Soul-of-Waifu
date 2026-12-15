@@ -178,6 +178,7 @@ const ru = {
     "repeated_tool_failure": "По одной задаче получены повторные сообщения об ошибке.",
     "unfinished_topic": "Вы сообщили о результате по теме, которая продолжает прежний разговор и интересна персонажу.",
     "goal_followup": "Появилось событие, связанное с названной вами целью.",
+    "visual_transition": "На экране замечено изменение, связанное с вашей задачей или интересами персонажа.",
     "shared_completion": "Вы сообщили о результате по общей теме, которая интересна персонажу."
   },
   "reason": {
@@ -189,6 +190,12 @@ const ru = {
     "topic-rejected": "Вы попросили пока не возвращаться к этой теме.",
     "offer-rejected": "Вы уже отклонили это предложение.",
     "expectation-cancelled": "Персонаж перестал отслеживать событие, на котором держался повод.",
+    "screen-busy": "Персонаж ждёт более спокойного момента на экране.",
+    "memory-unavailable": "Ожидается загрузка социальных предпочтений из Soul Memory.",
+    "recent-speech": "Персонаж только что говорил.",
+    "user-speaking": "Вы говорите или обрабатывается голосовое сообщение.",
+    "character-aversion": "Эта тема противоречит предпочтениям персонажа.",
+    "initiative-deferred": "Персонаж отложил реакцию до вашего возвращения.",
     "below-threshold": "При выбранной разговорчивости и текущих обстоятельствах повода недостаточно, чтобы прерывать вас.",
     "user-away": "Долго не было ввода, поэтому персонаж ждёт вашего возвращения.",
     "user-active": "Недавно был ввод с клавиатуры или мыши. Персонаж ждёт паузы.",
@@ -401,6 +408,7 @@ const en: typeof ru = {
     "repeated_tool_failure": "More than one failure was reported for the same task.",
     "unfinished_topic": "You reported a result that follows up on a previous conversation and matches a character interest.",
     "goal_followup": "An event related to your stated goal occurred.",
+    "visual_transition": "A screen change appears related to your activity or the character’s interests.",
     "shared_completion": "You reported a result on a shared topic the character cares about."
   },
   "reason": {
@@ -412,6 +420,12 @@ const en: typeof ru = {
     "topic-rejected": "You asked the companion to leave this topic alone for now.",
     "offer-rejected": "You already declined this offer.",
     "expectation-cancelled": "The companion stopped tracking the event that would have justified a response.",
+    "screen-busy": "Waiting for a quieter moment on screen.",
+    "memory-unavailable": "Waiting for social preferences from Soul Memory.",
+    "recent-speech": "The character has just spoken.",
+    "user-speaking": "You are speaking or a voice message is being processed.",
+    "character-aversion": "This topic conflicts with the character’s preferences.",
+    "initiative-deferred": "The character chose to reconsider when you return.",
     "below-threshold": "With the current talkativeness and circumstances, the reason is not strong enough to interrupt you.",
     "user-away": "There has been no input for a while, so the companion is waiting for you to return.",
     "user-active": "There was recent keyboard or mouse input. The companion is waiting for a pause.",

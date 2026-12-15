@@ -2,7 +2,7 @@
   import SowModal from '../common/SowModal.svelte';
   import SowSearch from '../ui/SowSearch.svelte';
   import { dialogStore } from '../../stores/dialog.svelte';
-  import { stageStore, assembleStagePrompt, buildStagePromptSections } from '../../stores/stage.svelte';
+  import { stageStore, buildStagePromptSections } from '../../stores/stage.svelte';
   import { countTokensHeuristic } from '../../utils/tokens';
   import { tooltip } from '../../utils/tooltip';
   import { i18n } from '../../i18n/translations.svelte';
@@ -16,14 +16,7 @@
   let expandedSections = $state<Record<string, boolean>>({});
   const session = $derived(stageStore.session);
   const scene = $derived(stageStore.activeScene);
-  const assembly = $derived.by(() => {
-    if (!scene || !session) return null;
-    try {
-      return assembleStagePrompt(scene, session, '', 'say', stageStore.stageBudget);
-    } catch {
-      return null;
-    }
-  });
+  const assembly = $derived(stageStore.contextPreview);
   const systemText = $derived(assembly?.system || '');
   const userText = $derived(assembly?.user || '');
   const sections = $derived.by(() => {
@@ -34,8 +27,8 @@
       return [];
     }
   });
-  const sysTok = $derived(countTokensHeuristic(systemText));
-  const userTok = $derived(countTokensHeuristic(userText));
+  const sysTok = $derived(stageStore.previewSystemTokens);
+  const userTok = $derived(stageStore.previewUserTokens);
   const totalTok = $derived(sysTok + userTok);
   const maxContext = $derived(stageStore.contextResolution.tokens);
   const isUnlimited = $derived(stageStore.contextResolution.unlimited);
@@ -195,6 +188,7 @@
                   <div class="relative h-2 rounded-full bg-white/10 overflow-hidden flex">
                     <div class="h-full bg-[var(--accent)] transition-all" style="width: {isUnlimited ? 0 : (sysTok / maxContext) * 100}%; box-shadow: 0 0 8px var(--accent-glow);"></div>
                     <div class="h-full bg-amber-400/80 transition-all" style="width: {isUnlimited ? 0 : (userTok / maxContext) * 100}%"></div>
+                    {#if !isUnlimited}<div class="absolute inset-y-0 right-0 bg-gray-400" style:width={reserveTok * 100 / maxContext + '%'}></div>{/if}
                   </div>
                   <div class="relative flex items-center gap-x-4 gap-y-1 flex-wrap text-[11px] font-mono {muted}">
                     <span>{i18n.t.stage.sysTokBreakdown.replace('{count}', String(sysTok))}</span>

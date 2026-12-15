@@ -82,28 +82,33 @@ export async function getStudioDraft(id: string): Promise<StudioDraft | null> {
   }
 }
 
-export async function putStudioDraft(draft: StudioDraft): Promise<void> {
+export async function putStudioDrafts(drafts: readonly StudioDraft[]): Promise<void> {
   if (!hasIndexedDb()) throw new Error('IndexedDB is unavailable');
   const db = await openDb();
   try {
     const tx = db.transaction(DRAFTS, 'readwrite');
-    tx.objectStore(DRAFTS).put(toPlain(draft));
+    for (const draft of drafts) tx.objectStore(DRAFTS).put(toPlain(draft));
     await transactionDone(tx);
   } finally {
     db.close();
   }
 }
 
-export async function deleteStudioDraft(id: string): Promise<void> {
-  if (!hasIndexedDb() || !id) return;
+export async function deleteStudioDrafts(ids: readonly string[]): Promise<void> {
+  if (!ids.length) return;
+  if (!hasIndexedDb()) throw new Error('IndexedDB is unavailable');
   const db = await openDb();
   try {
     const tx = db.transaction([DRAFTS, VERSIONS], 'readwrite');
-    tx.objectStore(DRAFTS).delete(id);
-    const index = tx.objectStore(VERSIONS).index('draftId');
-    const keysReq = index.getAllKeys(id);
-    const keys = await requestResult(keysReq);
-    for (const key of keys) tx.objectStore(VERSIONS).delete(key);
+    const versions = tx.objectStore(VERSIONS);
+    const index = versions.index('draftId');
+    for (const id of ids) {
+      tx.objectStore(DRAFTS).delete(id);
+      const request = index.getAllKeys(id);
+      request.onsuccess = () => {
+        for (const key of request.result) versions.delete(key);
+      };
+    }
     await transactionDone(tx);
   } finally {
     db.close();

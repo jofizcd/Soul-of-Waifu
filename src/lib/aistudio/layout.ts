@@ -17,7 +17,6 @@ export function normalizeStudioLayout(raw: Partial<StudioLayout> | null | undefi
     contentsCollapsed: raw?.contentsCollapsed === true,
     marginCollapsed: raw?.marginCollapsed === true,
     phase: raw?.phase === 'draft' ? 'draft' : 'brief',
-    marginTab: raw?.marginTab === 'assist' || raw?.marginTab === 'settings' ? raw.marginTab : 'context',
   };
 }
 
