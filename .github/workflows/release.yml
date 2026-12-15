@@ -39,12 +39,6 @@ jobs:
             platform: darwin-aarch64
             installer_glob: 'src-tauri/target/release/bundle/dmg/*.dmg'
             updater_glob: 'src-tauri/target/release/bundle/macos/*.app.tar.gz'
-          - os: macos-15-intel
-            bundles: app,dmg
-            config_flag: '--config src-tauri/tauri.macos.conf.json'
-            platform: darwin-x86_64
-            installer_glob: 'src-tauri/target/release/bundle/dmg/*.dmg'
-            updater_glob: 'src-tauri/target/release/bundle/macos/*.app.tar.gz'
     defaults:
       run:
         shell: bash
@@ -152,11 +146,7 @@ jobs:
           test "${#apps[@]}" -eq 1
           app="${apps[0]}"
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
-          if [[ "$RUNNER_ARCH" == ARM64 ]]; then
-            runtime=sherpa-onnx-osx-arm64-shared
-          else
-            runtime=sherpa-onnx-osx-x64-shared
-          fi
+          runtime=sherpa-onnx-osx-arm64-shared
           resource="_up_/app/utils/$runtime"
           test -s "$app/Contents/Resources/$resource/libsherpa-onnx-c-api.dylib"
           otool -l "$app/Contents/MacOS/$executable" \
