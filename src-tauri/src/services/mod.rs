@@ -5,6 +5,7 @@ pub mod search;
 pub mod browse;
 pub mod cards;
 pub mod memory;
+mod diary_search;
 pub mod ambient;
 pub mod vrm_server;
 pub mod voice;

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { promptText } from "../../i18n/prompt-system";
+  import { memoryTasks, memoryLimit, normalizeLimits } from '../../utils/memory-limits';
   import { onMount } from 'svelte';
   import SowSelect from '../ui/SowSelect.svelte';
   import SowSlider from '../ui/SowSlider.svelte';
@@ -750,6 +752,28 @@
             />
           {/snippet}
         </SettingsRow>
+        <details class="p-3 rounded-xl bg-black/10 text-xs">
+          <summary class="cursor-pointer font-semibold">{promptText[i18n.localeCode].limits}</summary>
+          <p class="my-3 opacity-70">{promptText[i18n.localeCode].hint}</p>
+          {#each memoryTasks as task, index}
+            {@const limits = settingsStore.modules.soulMemoryOutputTokens}
+            <label class="flex items-center gap-2 my-2">
+              <span class="flex-1">{promptText[i18n.localeCode].tasks[index]}</span>
+              <input class="w-24 rounded-md bg-black/25 px-2 py-1.5 invalid:text-red-400" type="number" min="1" step="1"
+                placeholder={promptText[i18n.localeCode].auto} value={limits[task] ?? ''}
+                onchange={(e) => {
+                  const input = e.currentTarget;
+                  if (!input.reportValidity()) return;
+                  settingsStore.modules.soulMemoryOutputTokens = normalizeLimits({...limits, [task]:input.valueAsNumber});
+                  settingsStore.saveModules();
+                }} />
+              <span class="w-16 text-right tabular-nums">≤ {memoryLimit(task, limits, Number(settingsStore.localLlm.maxTokens), Number(settingsStore.localLlm.contextSize))}</span>
+            </label>
+          {/each}
+          <button type="button" class="underline cursor-pointer" onclick={() => { settingsStore.modules.soulMemoryOutputTokens = normalizeLimits(); settingsStore.saveModules(); }}>
+            {promptText[i18n.localeCode].reset}
+          </button>
+        </details>
       </div>
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl bg-white/[0.02] border border-white/[0.06] mt-1 min-w-0">
         <label 

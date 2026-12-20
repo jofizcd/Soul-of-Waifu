@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { promptText } from "../../i18n/prompt-system";
   import { onMount, tick } from 'svelte';
   import { settingsStore } from '../../stores/settings.svelte';
-  import { charactersStore } from '../../stores/characters.svelte';
+  import { charactersStore, getMirrorShard } from '../../stores/characters.svelte';
   import { chatStore } from '../../stores/chat.svelte';
   import { dialogStore } from '../../stores/dialog.svelte';
   import { sow_toast } from '../../stores/toast.svelte';
@@ -174,7 +175,7 @@
 
 
   let selectedPersona = $state('default');
-  let selectedSystemPrompt = $state(settingsStore.resolveDefaultSystemPreset());
+  let selectedSystemPrompt = $state('By default');
   let selectedLorebooks = $state<string[]>([]);
   let currentTts = $state('Nothing');
   let currentVisualMode = $state('Nothing');
@@ -262,10 +263,7 @@
 
 
   $effect(() => {
-    const presets = settingsStore.userData?.presets || {};
-    if (!selectedSystemPrompt || (!presets[selectedSystemPrompt] && selectedSystemPrompt !== 'Standard RP' && selectedSystemPrompt !== 'Standart RP' && selectedSystemPrompt !== 'Standard RP RU' && selectedSystemPrompt !== 'Standart RP RU')) {
-      selectedSystemPrompt = settingsStore.resolveDefaultSystemPreset();
-    }
+    if (!selectedSystemPrompt) selectedSystemPrompt = 'By default';
     const personas = settingsStore.userData?.personas || {};
     const defKey = settingsStore.userData?.default_persona || '';
     if (!selectedPersona || !personas[selectedPersona]) {
@@ -335,6 +333,7 @@
   }
 
   function resetFormToDefaults() {
+    ++loadEpoch;
     selectedCharToLoad = '';
     loadedCharName = '';
     charName = '';
@@ -362,7 +361,7 @@
     const personas = settingsStore.userData?.personas || {};
     const defKey = settingsStore.userData?.default_persona || '';
     selectedPersona = (defKey && personas[defKey] ? defKey : Object.keys(personas)[0] || 'default');
-    selectedSystemPrompt = settingsStore.resolveDefaultSystemPreset();
+    selectedSystemPrompt = 'By default';
     expandedVarId = null;
     charSaveError = '';
   }
@@ -372,7 +371,7 @@
       await handleNewCharacter();
       return;
     }
-    if (name === loadedCharName && !isDirty()) return;
+    if (name === loadedCharName && isDirty()) return;
     if (isDirty()) {
       const confirmed = await dialogStore.confirm(
         tChar.dialogs.unsavedTitle,
@@ -1041,6 +1040,7 @@
   }
 
   function loadFromCardPackage(pkg: any, fallbackAvatar: string = '') {
+    ++loadEpoch;
     loadedCharName = '';
     selectedCharToLoad = '';
     const data = pkg.data || pkg;
@@ -1059,7 +1059,7 @@
     charCreator = data.creator || '';
     charVersion = data.character_version || '1.0.0';
     if (data.system_prompt) selectedSystemPrompt = data.system_prompt;
-    else selectedSystemPrompt = settingsStore.resolveDefaultSystemPreset();
+    else selectedSystemPrompt = 'By default';
 
 
 
@@ -1107,11 +1107,21 @@
   }
 
 
+  let loadEpoch = 0;
   async function loadExistingCharacter(name: string) {
     if (!name) return;
+    const epoch = ++loadEpoch;
     try {
-      const shard = await getCharacterShard(name);
-      if (!shard) return;
+      await charactersStore.flushWrites();
+      const shard = isTauri() ? await getCharacterShard(name) : getMirrorShard(name);
+      if (!shard || epoch !== loadEpoch) return;
+      const installRoot = await getInstallRootDir();
+      const [livePath, vrmPath, emotionPath] = await Promise.all([
+        resolveStoredPathAsync((shard as any).sowlive_model || '', installRoot),
+        resolveStoredPathAsync((shard as any).vrm_model_file || '', installRoot),
+        resolveStoredPathAsync((shard as any).expression_images_folder || (shard as any).emotion_images_folder || '', installRoot),
+      ]);
+      if (!shard || epoch !== loadEpoch) return;
 
       charName = shard.character_name || name;
       charTitle = shard.character_title || '';
@@ -1137,12 +1147,8 @@
           : defPersona && personas[defPersona]
             ? defPersona
             : Object.keys(personas)[0] || 'default');
-      const presets = settingsStore.userData?.presets || {};
-      const shardPreset = shard.selected_system_prompt_preset || '';
-      selectedSystemPrompt =
-        (shardPreset && (presets[shardPreset] || shardPreset === 'Standard RP' || shardPreset === 'Standart RP' || shardPreset === 'Standard RP RU' || shardPreset === 'Standart RP RU')
-          ? (shardPreset === 'Standart RP' && presets['Standard RP'] && !presets['Standart RP'] ? 'Standard RP' : shardPreset)
-          : settingsStore.resolveDefaultSystemPreset());
+      const shardPreset = shard.selected_system_prompt_preset;
+      selectedSystemPrompt = !shardPreset || shardPreset === 'Default' ? 'By default' : shardPreset;
       selectedLorebooks = Array.isArray(shard.selected_lorebooks)
         ? [...shard.selected_lorebooks]
         : shard.selected_lorebook
@@ -1151,13 +1157,9 @@
       currentTts = shard.current_text_to_speech || 'Nothing';
       currentVisualMode = shard.current_sow_system_mode || 'Nothing';
       conversationMethod = shard.conversation_method || 'Local LLM';
-      const installRoot = await getInstallRootDir();
-      selectedSowlivePath = await resolveStoredPathAsync((shard as any).sowlive_model || '', installRoot);
-      selectedVrmPath = await resolveStoredPathAsync((shard as any).vrm_model_file || '', installRoot);
-      selectedEmotionFolder = await resolveStoredPathAsync(
-        (shard as any).expression_images_folder || (shard as any).emotion_images_folder || '',
-        installRoot,
-      );
+      selectedSowlivePath = livePath;
+      selectedVrmPath = vrmPath;
+      selectedEmotionFolder = emotionPath;
 
       if (Array.isArray(shard.sow_variables)) {
         const taken = new Set<string>();
@@ -1193,6 +1195,7 @@
       resizeAllTextareas();
       sow_toast(tChar.toasts.charLoaded.replace('{name}', name), tChar.toasts.charLoadedTitle, 'info', 2500);
     } catch (err: any) {
+      if (epoch !== loadEpoch) return;
       sow_toast(tChar.toasts.charLoadError.replace('{error}', err?.message || err), tChar.toasts.errorTitle, 'error');
     }
   }
@@ -1238,8 +1241,10 @@
       const lookupName = isRename ? originalName : name;
       let existing: any = null;
       try {
-        existing = await getCharacterShard(lookupName);
-      } catch {
+        await charactersStore.flushWrites();
+        existing = isTauri() ? await getCharacterShard(lookupName) : getMirrorShard(lookupName);
+      } catch (error) {
+        if (originalName) throw error;
         existing = null;
       }
 
@@ -1469,6 +1474,11 @@
           originalName: originalName || name,
           allowOverwrite,
         });
+      }
+      const saved = charactersStore.characters.find(item => item.id === name);
+      if (saved) {
+        chatStore.updateCharacter(isRename ? originalName : name, saved);
+        if (isRename && chatStore.activeCharacterId === originalName) chatStore.activeCharacterId = name;
       }
       charSaveSuccess = true;
       selectedCharToLoad = name;
@@ -1763,7 +1773,9 @@
     const macro = (t: string) =>
       applyMacros(t || '', cName, uName, uDesc, { persona: uName, scenario: charScenario, charDescription: charDescription, variablesState: previewState, sowVariables: previewSchemas as any });
     const sysPrompt =
-      settingsStore.userData?.presets?.[selectedSystemPrompt]?.prompt ||
+      settingsStore.userData?.presets?.[settingsStore.resolveSystemPromptPreset(selectedSystemPrompt)]?.prompt ||
+      settingsStore.userData?.presets?.[settingsStore.resolveSystemPromptPreset(selectedSystemPrompt)]?.content ||
+      (selectedSystemPrompt !== 'By default' ? selectedSystemPrompt : '') ||
       tChar.preview.defaultSystemPromptFallback;
     let text = `=== SYSTEM INSTRUCTION ===\n${macro(sysPrompt)}\n\n`;
     if (uDesc) {
@@ -2435,6 +2447,9 @@
               <SowSelect
                 bind:value={selectedSystemPrompt}
                 options={[
+                  { value:'By default', label: promptText[i18n.localeCode].inherit + ' · ' + settingsStore.resolveDefaultSystemPreset() },
+                  ...(!settingsStore.userData?.presets?.[selectedSystemPrompt] && !['By default','Standard RP','Standard RP RU'].includes(selectedSystemPrompt)
+                    ? [{value:selectedSystemPrompt, label:promptText[i18n.localeCode].card}] : []),
                   { value: 'Standard RP', label: 'Standard RP' },
                   { value: 'Standard RP RU', label: 'Standard RP RU' },
                   ...Object.keys(settingsStore.userData?.presets || {})

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { invoke } from '@tauri-apps/api/core';
+  import { promptText } from '../../i18n/prompt-system';
   import { withoutRefs } from "../../utils/memory-reference";
   import { onDestroy } from 'svelte';
   import SowSearch from '../ui/SowSearch.svelte';
@@ -47,7 +49,7 @@
       return '';
     }
   });
-  type Section = 'state' | 'bonds' | 'history' | 'files';
+  type Section = 'state' | 'bonds' | 'history' | 'files' | 'snapshots';
   const stageCharNames = $derived<string[]>(
     Array.isArray(dialogStore.activeModal.data?.characters)
       ? dialogStore.activeModal.data.characters.filter(
@@ -105,6 +107,41 @@
   });
 
   let activeSection = $state<Section>('state');
+
+  const labels = $derived(promptText[i18n.localeCode]);
+  let snapshots = $state<string[]>([]);
+  let pendingRestore = $state('');
+  let restoring = $state(false);
+  let snapshotError = $state('');
+  let snapshotVersion = $state(0);
+  const memoryBusy = $derived(memoryStore.isAnalyzing || memoryStore.isGeneratingDiary || !!memoryStore.currentTask);
+  $effect(() => {
+    void snapshotVersion;
+    snapshots = [];
+    pendingRestore = '';
+    snapshotError = '';
+    if (activeSection !== 'snapshots' || !activeCharName || dialogStore.activeModal.type !== 'soul_memory' || memoryBusy) return;
+    let cancelled = false;
+    invoke<string[]>('soul_memory_snapshots', {character:activeCharName,chat:activeChatId || null})
+      .then(items => { if (!cancelled) snapshots = items; })
+      .catch(error => { if (!cancelled) snapshotError = String(error); });
+    return () => { cancelled = true; };
+  });
+  async function restoreSnapshot(id: string) {
+    if (memoryBusy || restoring) return;
+    if (pendingRestore !== id) { pendingRestore = id; return; }
+    const character = activeCharName, chat = activeChatId;
+    restoring = true;
+    try {
+      await invoke('soul_memory_snapshots', {character,chat:chat || null,restore:id});
+      if (character !== activeCharName || chat !== activeChatId) return;
+      resetTransientState();
+      await handleReloadFiles();
+      snapshotVersion++;
+      sow_toast(labels.restored, labels.snapshots, 'success');
+    } catch (error) { snapshotError = String(error); }
+    finally { restoring = false; pendingRestore = ''; }
+  }
 
   type FactCategory = 'identity' | 'preference' | 'milestone' | 'promise' | 'debt';
   let addingFor = $state<FactCategory | null>(null);
@@ -669,6 +706,10 @@
               <span class="ml-auto w-1.5 h-1.5 rounded-full bg-[var(--accent)]"></span>
             {/if}
           </button>
+          <button type="button" onclick={() => activeSection = 'snapshots'}
+            class="{navBase} {activeSection === 'snapshots' ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]' : 'text-[var(--text-muted)] hover:bg-white/[0.04]'}">
+            <History class="w-4 h-4 shrink-0" /><span>{labels.snapshots}</span>
+          </button>
         </nav>
 
         <div class="overflow-y-auto pr-1 flex flex-col sow-scroll min-h-0 h-full">
@@ -1162,6 +1203,21 @@
                   {/if}
                 </div>
               </div>
+            </div>
+          {:else if activeSection === 'snapshots'}
+            <div class="space-y-3">
+              <h3 class={sectionTitle}>{labels.snapshots}</h3>
+              <p class="text-xs leading-relaxed {muted}">{labels.snapshotHint}</p>
+              {#if snapshotError}<p class="text-rose-300 text-xs">{snapshotError}</p>{/if}
+              {#each snapshots as id (id)}
+                <div class="flex flex-wrap items-center justify-between gap-3 p-3 border border-[var(--glass-border)] rounded-xl">
+                  <span class="text-sm tabular-nums">{new Date(Number(id)).toLocaleString(i18n.localeCode)}</span>
+                  <button type="button" disabled={memoryBusy || restoring || fileTouched.memory || fileTouched.user}
+                    class={ghostBtn} onclick={() => restoreSnapshot(id)}>{pendingRestore === id ? labels.confirmRestore : labels.restore}</button>
+                </div>
+              {:else}
+                <p class="text-sm {muted}">{memoryBusy ? '…' : labels.noSnapshots}</p>
+              {/each}
             </div>
           {:else if activeSection === 'files'}
             <div class="flex flex-col gap-3">

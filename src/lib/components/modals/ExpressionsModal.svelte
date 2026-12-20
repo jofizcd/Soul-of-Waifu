@@ -14,7 +14,27 @@
   } from '../../ipc';
   import type { VisualModelEntry } from '../../types/contracts';
   import { resolveAvatarUrl, getAvatarUrlAsync } from '../../utils/avatar';
-  import SowSelect from '../ui/SowSelect.svelte';
+  import { avatarPreview } from '../../sowlive/preview';
+  let revision = $state(0);
+  function thumbnail(node: HTMLImageElement, options: {path:string; kind:'images' | 'sowlive' | 'vrm'}) {
+    const controller = new AbortController();
+    let url = '';
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      void avatarPreview(options.path, options.kind, controller.signal).then(blob => {
+        if (!blob || controller.signal.aborted) return;
+        url = URL.createObjectURL(blob);
+        node.src = url;
+      }).catch(() => {});
+    });
+    observer.observe(node);
+    return { destroy() {
+      observer.disconnect();
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    }};
+  }
   import { tooltip } from '../../utils/tooltip';
   import { fade, scale } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
@@ -72,6 +92,7 @@
       sowliveOptions = sowlive;
       vrmOptions = vrm;
       spriteOptions = sprites;
+      revision++;
     } catch {} finally {
       visualListsLoading = false;
     }
@@ -159,6 +180,26 @@
     if (e.key === 'Escape') close();
   }
 </script>
+{#snippet cards(kind: 'images' | 'sowlive' | 'vrm', options: VisualModelEntry[], selected: string, choose: (path: string) => void)}
+  <div class="grid min-w-0 flex-1 grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-3">
+    {#each options as option (revision + kind + option.path)}
+      {@const active = selected === option.path}
+      <button type="button" aria-pressed={active} title={option.path} onclick={() => choose(option.path)}
+        class="group relative min-w-0 rounded-[var(--ui-radius)] overflow-hidden border text-left cursor-pointer transition-colors {active ? 'border-[var(--accent)] bg-[var(--accent-soft)]' : 'border-[var(--glass-border)] bg-[var(--surface-glass-card)] hover:border-[var(--accent)]'}">
+        <span class="relative grid place-items-center aspect-[4/5] overflow-hidden bg-gradient-to-b from-white/5 to-black/35">
+          <Image class="size-7 text-white/20" />
+          <img alt="" use:thumbnail={{path:option.path,kind}} onload={e => e.currentTarget.previousElementSibling?.classList.add('invisible')}
+            class="absolute inset-0 w-full h-full object-contain p-2 transition-transform duration-300 group-hover:scale-105" />
+          {#if active}<span class="absolute top-2 right-2 rounded-full p-1 bg-[var(--accent)] text-black"><Check class="size-3.5" /></span>{/if}
+        </span>
+        <span class="block px-3 py-2 truncate font-semibold text-xs">{option.name}</span>
+      </button>
+    {:else}
+      <span class="col-span-full text-xs text-[var(--text-muted)]">{visualListsLoading ? t.scanning : t.noBundled}</span>
+    {/each}
+  </div>
+{/snippet}
+
 <svelte:window onkeydown={handleKeydown} />
 {#if isOpen}
   <div 
@@ -242,23 +283,8 @@
                 <span class="block font-bold text-white/60 uppercase tracking-wider text-[10px]">
                   {t.quickPickBundled} (ASSETS/EMOTIONS/IMAGES)
                 </span>
-                <div class="flex items-center gap-2">
-                  <SowSelect
-                    value={spriteOptions.some((o) => o.path === expressionImagesFolder) ? expressionImagesFolder : ''}
-                    options={spriteOptions.map((opt) => ({
-                      value: opt.path,
-                      label: `${opt.name}${opt.hasModel ? '' : t.modes.expressions.noImagesHint}`,
-                    }))}
-                    placeholder={visualListsLoading
-                      ? t.scanning
-                      : spriteOptions.length === 0
-                        ? t.noBundled
-                        : t.pickBundled}
-                    onchange={(v) => {
-                      if (v) expressionImagesFolder = v;
-                    }}
-                    class="flex-1 min-w-0"
-                  />
+                <div class="flex items-start gap-2">
+                  {@render cards('images', spriteOptions, expressionImagesFolder, path => expressionImagesFolder = path)}
                   <button
                     type="button"
                     onclick={() => loadBundledModelLists()}
@@ -329,23 +355,8 @@
                 <span class="block font-bold text-white/60 uppercase tracking-wider text-[10px]">
                   {t.quickPickBundled} (ASSETS/EMOTIONS/SOWLIVE)
                 </span>
-                <div class="flex items-center gap-2">
-                  <SowSelect
-                    value={sowliveOptions.some((o) => o.path === sowliveModel) ? sowliveModel : ''}
-                    options={sowliveOptions.map((opt) => ({
-                      value: opt.path,
-                      label: opt.name,
-                    }))}
-                    placeholder={visualListsLoading
-                      ? t.scanning
-                      : sowliveOptions.length === 0
-                        ? t.noBundled
-                        : t.pickBundled}
-                    onchange={(v) => {
-                      if (v) sowliveModel = v;
-                    }}
-                    class="flex-1 min-w-0"
-                  />
+                <div class="flex items-start gap-2">
+                  {@render cards('sowlive', sowliveOptions, sowliveModel, path => sowliveModel = path)}
                   <button
                     type="button"
                     onclick={() => loadBundledModelLists()}
@@ -382,23 +393,8 @@
                 <span class="block font-bold text-white/60 uppercase tracking-wider text-[10px]">
                   {t.quickPickBundled} (ASSETS/EMOTIONS/VRM)
                 </span>
-                <div class="flex items-center gap-2">
-                  <SowSelect
-                    value={vrmOptions.some((o) => o.path === vrmModelFile) ? vrmModelFile : ''}
-                    options={vrmOptions.map((opt) => ({
-                      value: opt.path,
-                      label: opt.name,
-                    }))}
-                    placeholder={visualListsLoading
-                      ? t.scanning
-                      : vrmOptions.length === 0
-                        ? t.noBundled
-                        : t.pickBundled}
-                    onchange={(v) => {
-                      if (v) vrmModelFile = v;
-                    }}
-                    class="flex-1 min-w-0"
-                  />
+                <div class="flex items-start gap-2">
+                  {@render cards('vrm', vrmOptions, vrmModelFile, path => vrmModelFile = path)}
                   <button
                     type="button"
                     onclick={() => loadBundledModelLists()}

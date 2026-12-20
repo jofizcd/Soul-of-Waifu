@@ -1,3 +1,4 @@
+import { migrateVariablesState } from '../utils/variable-utils';
 import {
   getCharactersIndex,
   getCharacterShard,
@@ -223,15 +224,17 @@ class CharactersStore {
     }
     try {
       if (isTauri()) {
-        const shard = await getCharacterShard(clean);
-        if (shard) {
-          (shard as any).last_opened = now;
-          await saveCharacterShard(clean, shard);
-          this.refreshMeta(clean, shard);
-          if (this.activeShard && ((this.activeShard as any).character_name === clean)) {
-            (this.activeShard as any).last_opened = now;
+        await this.enqueueWrite(async () => {
+          const shard = await getCharacterShard(clean);
+          if (shard) {
+            (shard as any).last_opened = now;
+            await saveCharacterShard(clean, shard);
+            this.refreshMeta(clean, shard);
+            if (this.activeShard && ((this.activeShard as any).character_name === clean)) {
+              (this.activeShard as any).last_opened = now;
+            }
           }
-        }
+        });
       } else {
         const mirror = readMirror();
         const shard = mirror.shards[clean];
@@ -286,13 +289,19 @@ class CharactersStore {
     }
   }
 
+  private selectionEpoch = 0;
   async selectCharacter(idOrName: string): Promise<void> {
+    const epoch = ++this.selectionEpoch;
     this.activeCharacterId = idOrName;
     if (isTauri()) {
       try {
-        this.activeShard = await getCharacterShard(idOrName);
+        await this.flushWrites();
+        const selected = await getCharacterShard(idOrName);
+        if (epoch !== this.selectionEpoch || this.activeCharacterId !== idOrName) return;
+        this.activeShard = selected;
         this.refreshMeta(idOrName, this.activeShard);
       } catch (err) {
+        if (epoch !== this.selectionEpoch || this.activeCharacterId !== idOrName) return;
         console.warn(`[CharactersStore] Could not load shard for ${idOrName}:`, err);
         this.activeShard = null;
       }
@@ -351,11 +360,26 @@ class CharactersStore {
       }
     }
     if (isTauri()) {
-      await saveCharacterShard(name, shard);
+      await this.enqueueWrite(async () => {
+        const active = this.activeCharacterId === name && this.activeShard?.character_name === name
+          ? this.activeShard : null;
+        const migrate = (chat: any) => migrateVariablesState(shard.sow_variables || [], chat.variables_state || {}).state;
+        if (active) {
+          shard.current_chat = active.current_chat;
+          shard.chats = Object.fromEntries(Object.entries(active.chats || {}).map(([id, chat]) =>
+            [id, { ...chat, variables_state: migrate(chat) }]));
+        }
+        await saveCharacterShard(name, shard);
+        if (active) {
+          for (const chat of Object.values(active.chats || {})) chat.variables_state = migrate(chat);
+          Object.assign(active, shard, { chats: active.chats, current_chat: active.current_chat });
+        }
+      });
     } else {
       const mirror = readMirror();
       const withName = { ...shard, character_name: name };
       mirror.shards[name] = withName;
+      if (this.activeCharacterId === name) this.activeShard = withName;
       mirror.index.character_list[name] = {
         __shard__: `mirror:${name}`,
         character_avatar: (withName as any).character_avatar,
@@ -404,16 +428,23 @@ class CharactersStore {
     if (!opts?.allowOverwrite && (await this.characterExists(newClean))) {
       throw new CharacterNameTakenError(newClean, await this.findFreeName(newClean));
     }
+    await this.saveCharacter({ ...shard, character_name: oldClean }, oldClean, { originalName: oldClean });
     const withName = { ...shard, character_name: newClean };
     const wasActive =
       this.activeCharacterId === oldClean ||
       ((this.activeShard as any)?.character_name === oldClean);
 
     if (isTauri()) {
-      await ipcRenameCharacter(oldClean, newClean);
+      await this.enqueueWrite(async () => {
+        await ipcRenameCharacter(oldClean, newClean);
+        if (this.activeShard?.character_name === oldClean) {
+          this.activeShard.character_name = newClean;
+          this.activeCharacterId = newClean;
+        }
+      });
       const reloaded = await getCharacterShard(newClean);
       if (reloaded) {
-        withName.character_avatar = reloaded.character_avatar;
+        Object.assign(withName, reloaded);
       }
     } else {
       const mirror = readMirror();
@@ -751,7 +782,7 @@ class CharactersStore {
     const charName = await this.findFreeName(explicitName || data.name || 'Imported Character');
     const shard = convertCardV2ToShard(parsedPkg, avatar);
     if (!String(data.system_prompt || '').trim()) {
-      shard.selected_system_prompt_preset = settingsStore.resolveDefaultSystemPreset();
+      shard.selected_system_prompt_preset = 'By default';
     }
     (shard as any).character_name = charName;
     const books = extractCharacterBooks(parsedPkg, charName);
@@ -785,26 +816,28 @@ class CharactersStore {
     return await exportPngCard(charName, targetPath);
   }
 
-  async saveActiveShard(): Promise<void> {
-    if (!this.activeShard) return;
+  async saveActiveShard(options?: { throwOnError?: boolean }): Promise<void> {
+    const active = this.activeShard;
+    if (!active) return;
+    const targetCharName = this.resolveShardName();
     return this.enqueueWrite(async () => {
-      if (!this.activeShard) return;
-      const targetCharName = this.resolveShardName();
       if (isTauri() && targetCharName) {
         try {
-          await saveCharacterShard(targetCharName, this.activeShard);
-          this.refreshMeta(targetCharName, this.activeShard);
+          if (active.character_name && active.character_name !== targetCharName) return;
+          await saveCharacterShard(targetCharName, active);
+          this.refreshMeta(targetCharName, active);
         } catch (err) {
+          if (options?.throwOnError) throw err;
           console.warn(`[CharactersStore] Failed to save active shard:`, err);
         }
-      } else if (targetCharName && this.activeShard) {
+      } else if (targetCharName && active) {
         const mirror = readMirror();
-        mirror.shards[targetCharName] = this.activeShard;
+        mirror.shards[targetCharName] = active;
         if (!mirror.index.character_list[targetCharName]) {
           mirror.index.character_list[targetCharName] = { __shard__: `mirror:${targetCharName}` };
         }
         writeMirror(mirror);
-        this.refreshMeta(targetCharName, this.activeShard);
+        this.refreshMeta(targetCharName, active);
       }
     });
   }
@@ -868,13 +901,18 @@ class CharactersStore {
       return result;
     }
 
-    const summary = await ipcSummarizeChat(targetCharName, activeChatId, overwrite, coveredUntil);
-    if (this.activeShard?.chats?.[activeChatId]) {
-      applyLocally();
-      this.activeShard.chats[activeChatId].summary_text = summary;
-      this.refreshMeta(targetCharName, this.activeShard);
-    }
-    return summary;
+    const target = this.activeShard?.chats?.[activeChatId];
+    return this.enqueueWrite(async () => {
+      if (!target || this.activeShard?.chats?.[activeChatId] !== target) throw new Error('Chat changed');
+      const summary = await ipcSummarizeChat(targetCharName, activeChatId, overwrite, coveredUntil);
+      if (!summary?.trim() && overwrite?.trim() !== '') throw new Error('Empty summary');
+      if (this.activeShard?.chats?.[activeChatId] === target) {
+        applyLocally();
+        target.summary_text = summary;
+        this.refreshMeta(targetCharName, this.activeShard);
+      }
+      return summary;
+    });
   }
 
   async switchVariantInActiveShard(messageId: string, direction: -1 | 1): Promise<string | null> {

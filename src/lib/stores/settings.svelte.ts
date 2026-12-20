@@ -1,3 +1,6 @@
+import { normalizeLimits, type MemoryLimits } from '../utils/memory-limits';
+import { upgradePresets } from '../utils/preset-upgrade';
+export { upgradePresets };
 import { i18n, type Language } from '../i18n/translations.svelte';
 import { getSettings, saveSettings, getApiKeys, saveApiKeys, isTauri, invokeSafe, toggleWebServerIpc, getWebServerStatusIpc, regenerateWebServerTokenIpc, detectSystemGpuInfo, getSystemHardwareInfo, broadcastWebBridgeEvent, ambientSetOutput, normalizeCudaVariant, type CudaVariant } from '../ipc';
 import type { WebServerStatus } from '../types/contracts';
@@ -174,6 +177,7 @@ export interface SowModulesSettings {
   soulMemoryMode: string;
   soulMemoryParts: SoulMemoryParts;
   soulMemoryBatchSize: number;
+  soulMemoryOutputTokens: MemoryLimits;
   soulMemoryDiaryMode: string;
   enableSummary: boolean;
   summaryInterval: number;
@@ -211,6 +215,7 @@ export const DEFAULT_MODULES_SETTINGS: SowModulesSettings = {
   soulMemoryMode: 'Full synchronization (Mode 0: memory + topics + diary)',
   soulMemoryParts: { character: true, user: true, topics: true, reflection: true, diary: true },
   soulMemoryBatchSize: 5,
+  soulMemoryOutputTokens: normalizeLimits(),
   soulMemoryDiaryMode: 'always',
   enableSummary: true,
   summaryInterval: 20,
@@ -601,39 +606,6 @@ export function normalizePersona(key: string, raw: any): UserPersona {
     user_avatar: avatar,
   };
 }
-export function upgradePresets(presets: Record<string, SystemPromptPreset>): Record<string, SystemPromptPreset> {
-  const isLegacy = (p?: SystemPromptPreset) => {
-    if (!p) return true;
-    const txt = p.prompt || p.content || '';
-    return !txt || txt.length < 150 || txt.includes('neverending story');
-  };
-  const res = { ...presets };
-  const standardEn = res['Standard RP'] || res['Standart RP'];
-  if (isLegacy(standardEn)) {
-    const updated: SystemPromptPreset = {
-      id: 'Standard RP',
-      name: 'Standard RP',
-      content: STANDARD_RP_EN_TEMPLATE,
-      prompt: STANDARD_RP_EN_TEMPLATE,
-      order: ['System prompt', "Character's information", 'Persona information', 'Lorebook', 'Story Summary', "Author's notes"],
-    };
-    res['Standard RP'] = updated;
-    res['Standart RP'] = { ...updated, id: 'Standart RP', name: 'Standart RP' };
-  }
-  const standardRu = res['Standard RP RU'] || res['Standart RP RU'];
-  if (isLegacy(standardRu)) {
-    const updatedRu: SystemPromptPreset = {
-      id: 'Standard RP RU',
-      name: 'Standard RP RU',
-      content: STANDARD_RP_RU_TEMPLATE,
-      prompt: STANDARD_RP_RU_TEMPLATE,
-      order: ['System prompt', "Character's information", 'Persona information', 'Lorebook', 'Story Summary', "Author's notes"],
-    };
-    res['Standard RP RU'] = updatedRu;
-    res['Standart RP RU'] = { ...updatedRu, id: 'Standart RP RU', name: 'Standart RP RU' };
-  }
-  return res;
-}
 class SettingsStore {
   system = $state<SystemSettings>({ ...DEFAULT_SYSTEM_SETTINGS });
   apiProviders = $state<ApiProviderSettings>({ ...DEFAULT_API_SETTINGS });
@@ -920,6 +892,7 @@ actionPermissions: {
           ...parsed,
           isWebServerRunning: false
         };
+        this.modules.soulMemoryOutputTokens = normalizeLimits(parsed.soulMemoryOutputTokens);
         this.modules.emotionBodyEnabled = parsed.emotionBodyEnabled !== false;
         {
           const strength = Number(parsed.emotionBodyStrength ?? 1);

@@ -1,3 +1,5 @@
+import { promptText } from '../i18n/prompt-system';
+import { formatMemoryHit } from '../utils/memory-hit';
 import type { ChatMessage, MessageSender, InputMode, DiceRollResult } from '../types/chat';
 import { charactersStore, compareShardMessages } from './characters.svelte';
 import { dialogStore } from './dialog.svelte';
@@ -16,7 +18,7 @@ import {
   evaluateDiceRoll,
 } from '../utils/chat-parsers';
 import { stripReasoningForPrompt, mergeFinalThought } from '../utils/reasoning-tags';
-import { buildAssembledPrompt, type ChatTurnInput, type AssembledPrompt, buildSummaryPromptBlocks, validateSummaryText, trimSummaryToBudget, applyMacros, resolveMacrosForDisplay, getLastMacroResolution, type LoreRuntimeState, selectLoreEntries, DEFAULT_SUMMARY_SYSTEM_PROMPT } from '../utils/prompt-engine';
+import { buildAssembledPrompt, type PromptEngineInput, type ChatTurnInput, type AssembledPrompt, buildSummaryPromptBlocks, validateSummaryText, trimSummaryToBudget, applyMacros, resolveMacrosForDisplay, getLastMacroResolution, type LoreRuntimeState, DEFAULT_SUMMARY_SYSTEM_PROMPT } from '../utils/prompt-engine';
 import { contextFromChatMessages } from '../utils/time-context';
 import {
   computeResponseReserve,
@@ -28,7 +30,7 @@ import { evaluateVariableTurn, type VariableDiffItem } from '../agents/variable-
 import { addItemToList, removeItemFromList, parseItemNameAndQty, hydrateCustomItemMetadata, clearCustomItemMetadata } from '../utils/item-analyzer';
 import { playPickupSound } from '../utils/rpg-audio';
 import { seedVariablesState, migrateVariablesState } from '../utils/variable-utils';
-import { looksLikeVisionRejection, chatSendWithTools, sendViaActiveProvider, resolveLocalEndpoint, sendSummary, sendSummaryDetailed, looksLikeContextOverflow, REASONING_EFFORT_TO_BUDGET, resolveChatProvider as resolveChatProviderFromNames } from '../api/chat-client';
+import { estimateToolSchemaTokens, looksLikeVisionRejection, chatSendWithTools, sendViaActiveProvider, resolveLocalEndpoint, sendSummary, sendSummaryDetailed, looksLikeContextOverflow, REASONING_EFFORT_TO_BUDGET, resolveChatProvider as resolveChatProviderFromNames } from '../api/chat-client';
 import {
   resolveTranslateEngine,
   normalizeTranslateTarget,
@@ -89,7 +91,7 @@ import {
   CHAT_SUMMARY_MIN_OUTPUT_TOKENS,
   CHAT_SUMMARY_MIN_CHUNK_TOKENS,
   CHAT_SUMMARY_TURNS,
-  CHAT_TOPIC_TRUNC_CHARS,
+
   CHAT_USER_TRUNC_CHARS,
   CHAT_VARIABLE_HISTORY_TOTAL_CHARS,
   CHAT_VARIABLE_HISTORY_TURNS,
@@ -122,7 +124,7 @@ export function shrinkMessagesForContext(
     system.map((m) => {
       let text = typeof m.content === 'string' ? m.content : '';
       if (dropLore) text = stripSystemSection(text, '[WORLD LORE & KNOWLEDGE]');
-      if (dropSummary) text = stripSystemSection(text, '[Story Summary:');
+      if (dropSummary) text = stripSystemSection(stripSystemSection(text, '[Story Summary:'), '[STORY SUMMARY]');
       return { ...m, content: text };
     });
   if (level <= 1) {
@@ -535,34 +537,23 @@ class ChatStore {
     }
   }
 
-  async mutateActiveVariable(varId: string, value: any, operation: 'set' | 'add' = 'set'): Promise<void> {
-    const shard: any = charactersStore.activeShard;
-    if (!shard) return;
-    const charName = shard.character_name || this.activeCharacter?.name || '';
-    const chatId = shard.current_chat || 'default';
-    const session = shard.chats?.[chatId];
-    if (!session) return;
-
-    const before = { ...(session.variables_state || {}) };
-    try {
-      const updates = { [varId]: value };
-      const applied = await mutateVariables(charName, chatId, updates, operation);
-      if (applied && typeof applied === 'object' && !Array.isArray(applied)) {
-        const isFull = (shard.sow_variables || []).every((v: any) => v.id in (applied as any));
-        session.variables_state = isFull
-          ? { ...(applied as Record<string, any>) }
-          : { ...before, ...(applied as Record<string, any>) };
-      } else {
-        session.variables_state = { ...before, [varId]: value };
-      }
-      this.pushVariableHistory(session, { msg_id: `manual-${Date.now()}`, before, after: { ...session.variables_state }, source: 'manual' });
-      await charactersStore.saveActiveShard();
-    } catch (err) {
-      appLogger.warn('chat', `mutateActiveVariable failed: ${shortErr(err)}`);
-    }
+  async setManualState(updates: Record<string, unknown>, operation: 'set'|'add' = 'set') {
+    const shard = charactersStore.activeShard;
+    const chatId = shard?.current_chat || 'default';
+    const session = shard?.chats?.[chatId];
+    if (!session || !shard || this.isStreaming) throw new Error('Chat is unavailable');
+    const before = {...session.variables_state};
+    const applied = await mutateVariables(shard.character_name || this.activeCharacter?.name || '',chatId,updates,operation);
+    if (charactersStore.activeShard !== shard || this.activeChatId !== chatId) return;
+    session.variables_state = {...before,...applied};
+    this.pushVariableHistory(session, {msg_id:'manual-'+Date.now(),before,after:{...session.variables_state},source:'manual'});
+    await charactersStore.saveActiveShard();
   }
 
-
+  async mutateActiveVariable(varId:string, value:any, operation:'set'|'add'='set'): Promise<void> {
+    try { await this.setManualState({[varId]:value}, operation); }
+    catch (err) { appLogger.warn('chat', `mutateActiveVariable failed: ${shortErr(err)}`); }
+  }
 
   async addInventoryItem(name: string, quantity = 1, customVarId?: string): Promise<void> {
     const vars = this.activeVariables;
@@ -844,6 +835,8 @@ class ChatStore {
     ),
   );
   private lastAssembly = $state<{key:string; prompt:AssembledPrompt} | null>(null);
+  private sent = $state.raw<{key:string; id:string; attempts:import('../utils/request-inspector').RequestView[]} | null>(null);
+  get lastRequests() { return this.sent?.key === this.assemblyKey ? this.sent.attempts : []; }
   private get assemblyKey(){ return JSON.stringify([this.activeCharacterId,this.activeChatId,this.contextMaxTokens,this.chatMaxOutputTokens]); }
   get lastAssembledPrompt(){return this.lastAssembly?.key===this.assemblyKey ? this.lastAssembly.prompt : null}
   set lastAssembledPrompt(prompt:AssembledPrompt|null){this.lastAssembly=prompt?{key:this.assemblyKey,prompt}:null}
@@ -884,94 +877,13 @@ class ChatStore {
     excludeUserId?: string,
   ): AssembledPrompt | null {
     try {
-      const shard: any = charactersStore.activeShard;
-      const chatId: string = shard?.current_chat || 'default';
-      const session = shard?.chats?.[chatId];
-      const llm: any = (settingsStore as any).localLlm;
-      const userData: any = (settingsStore as any).userData;
-      const char: any = this.activeCharacter;
+      const char = this.activeCharacter;
       if (!char?.name) return null;
-      const modules: any = (settingsStore as any).modules;
-      const enableMemory = Boolean(modules?.enableSoulMemory);
-      const enginePersonas = this.resolveEnginePersonas(shard, userData);
-
-      const memoryBlocks: string[] = [];
-      if (enableMemory) {
-        const parts: string[] = [];
-        const scoped = memoryStore.hasLoadedMemory(char.name, chatId);
-        const memMd = scoped ? memoryStore.memoryMd : '';
-        const usrMd = scoped ? memoryStore.userMd : '';
-        const memCapped = memMd.trim().length > CHAT_MEMORY_TRUNC_CHARS ? clipTextSafe(memMd.trim(), CHAT_MEMORY_TRUNC_CHARS) + '\n…[MEMORY TRUNCATED]' : memMd.trim();
-        const usrCapped = usrMd.trim().length > CHAT_USER_TRUNC_CHARS ? clipTextSafe(usrMd.trim(), CHAT_USER_TRUNC_CHARS) + '\n…[USER TRUNCATED]' : usrMd.trim();
-        if (memCapped) parts.push(`[CHARACTER PSYCHOLOGY & COGNITIVE CACHE]\n${memCapped}`);
-        if (usrCapped) parts.push(`[USER PROFILE & RELATIONSHIP HISTORIC METADATA]\n${usrCapped}`);
-
-
-        if (scoped && memoryStore.lastSentTopicsText.trim()) {
-          parts.push(...memoryStore.lastSentTopicsText.split(/\n\n(?=--- \[(?:DEEP MEMORY|DIARY ENTRY):)/));
-        }
-        memoryBlocks.push(...parts);
-      }
-
-      const note = directorNoteOverride !== undefined ? directorNoteOverride : (this.directorNote || '');
-
-      const previewMethod = this.resolveChatProvider();
-      const previewAtt = this.resolveStagedAttachments(this.pendingAttachments, previewMethod);
-      const previewUserText = [pendingPrompt, ...previewAtt.fileBlocks].filter((s) => s && s.trim()).join('\n\n');
-      const previewBase = contextFromChatMessages(this.messages);
-      const previewNow = Date.now();
-      const previewTimeContext = {
-        ...previewBase,
-        nowMs: previewNow,
-        betweenUserPair: previewBase.lastUserTs
-          ? ([previewBase.lastUserTs, previewNow] as [number, number])
-          : null,
-      };
-
-      const out = buildAssembledPrompt({
-        characterName: char.name,
-        userName: this.activePersona?.name || 'User',
-        userDescription: this.activePersona?.description || '',
-        characterInformation: shard?.character_information || `${char.personality || ''}\n${char.scenario || ''}`,
-        characterTitle: shard?.character_title || '',
-        systemPrompt: String((shard as any)?.system_prompt || shard?.selected_system_prompt_preset || ''),
-        exampleMessages: shard?.example_messages || (shard as any)?.mes_example || (char as any)?.example_messages || (char as any)?.mes_example || '',
-        scenario: char.scenario || '',
-        selectedPresetId: settingsStore.resolveSystemPromptPreset(shard?.selected_system_prompt_preset),
-        selectedPersonaId: enginePersonas.selectedPersonaId,
-        selectedLorebooks: (shard?.selected_lorebooks?.length
-          ? shard.selected_lorebooks
-          : (shard?.selected_lorebook ? [shard.selected_lorebook] : [])),
-        legacySelectedLorebook: shard?.selected_lorebook,
-        personas: enginePersonas.personasMap,
-        presets: userData?.presets || {},
-        globalAuthorNotes: userData?.author_notes || '',
-        chatAuthorNote: session?.author_notes && typeof session.author_notes === 'object'
-          ? { content: session.author_notes.content || '', depth: session.author_notes.depth ?? 3 }
-          : null,
-        sowVariables: shard?.sow_variables || [],
-        variablesState: session?.variables_state || {},
-        summaryText: session?.summary_text || '',
-      history: this.buildPromptHistory(undefined, excludeUserId),
-      historyCounter: text => tokenStore.count(text),
-      pendingUserText: previewUserText,
-      imageAttachments: previewAtt.images.length > 0 ? previewAtt.images : undefined,
-      lorebooks: userData?.lorebooks || {},
-      directorNote: note,
-      extraSystemBlocks: [...memoryBlocks],
-      toolSystemBlock: (() => {
-        if (!settingsStore.tools?.enableToolCalling) return '';
-        const toolBlock = buildToolCapabilitiesPrompt(resolveEnabledTools());
-        return toolBlock || '';
-      })(),
-        contextSize: this.contextMaxTokens,
-        responseReserve: this.chatResponseReserve,
-        maxOutputTokens: this.chatMaxOutputTokens,
-        summaryCoverageSeq: Number(session?.last_summarized_sequence) || 0,
-        timeContext: previewTimeContext,
-        providerStyle: previewAtt.style,
-        loreState: {},
-      });
+      const blocks = memoryStore.hasLoadedMemory(char.name, this.activeChatId)
+        ? memoryStore.lastSentTopicsText?.split(/\n\n(?=--- \[(?:DEEP MEMORY|DIARY ENTRY):)/) ?? [] : [];
+      const preview = this.resolveStagedAttachments(this.pendingAttachments, this.resolveChatProvider());
+      const out = this.assembleTurn(pendingPrompt, directorNoteOverride ?? this.directorNote ?? '', '',
+        blocks, excludeUserId, preview, false, true).assembled;
       lastAssemblyFailure = '';
       return out;
     } catch (err) {
@@ -1312,7 +1224,7 @@ class ChatStore {
           text,
           thought: activeThought || undefined,
           directorNote: readDirectorNote(m.extra?.director_note ?? m.director_note),
-          emotion: m.emotion && String(m.emotion).toLowerCase() !== 'neutral' ? m.emotion : undefined,
+          emotion: m.emotion || undefined,
           timestamp: tsOf(i),
           sequence_number: Number(m.sequence_number) || 0,
           translation: (m.extra?.translation ?? m.translation ?? undefined) as ChatMessage['translation'],
@@ -1345,11 +1257,11 @@ class ChatStore {
 
       const lastCharMsg = this.messages.slice().reverse().find((m) => m.sender !== 'user');
       if (lastCharMsg) {
-        if (!lastCharMsg.emotion) {
+        if (!lastCharMsg.emotion && !session.current_emotion && !this.messages.some(m => m.sender !== 'user' && !m.error && m.emotion)) {
           void (async () => {
             try {
               const detected = await detectEmotion(lastCharMsg.text);
-              if (detected) {
+              if (detected && detected !== 'neutral' && charactersStore.activeShard === shard && this.messages.includes(lastCharMsg)) {
                 lastCharMsg.emotion = detected;
                 if (session?.chat_content?.[lastCharMsg.id]) {
                   session.chat_content[lastCharMsg.id].emotion = detected;
@@ -1364,7 +1276,7 @@ class ChatStore {
             }
           })();
         } else if (session) {
-          session.current_emotion = lastCharMsg.emotion;
+          if (lastCharMsg.emotion) session.current_emotion = lastCharMsg.emotion;
         }
       }
 
@@ -1640,6 +1552,7 @@ class ChatStore {
     this.activeCharacterId = '';
     this.messages = [];
     this.lastAssembledPrompt = null;
+    this.sent = null;
   }
 
   deleteCharacter(id: string) {
@@ -2538,8 +2451,8 @@ class ChatStore {
     excludeUserId?: string,
     sendAtt?: ResolvedSendAttachments,
 
-    isolatedLore?: boolean,
     excludeDerivedMemory = false,
+    preview = false,
   ) {
     const activeProvider = this.resolveChatProvider();
     const shard: any = charactersStore.activeShard;
@@ -2576,13 +2489,17 @@ class ChatStore {
 
     const timeContext = contextFromChatMessages(this.messages, { excludeId, excludeUserId });
 
-    const assembled = buildAssembledPrompt({
+    if (preview && timeContext.lastUserTs) timeContext.betweenUserPair = [timeContext.lastUserTs, Date.now()];
+    const input: PromptEngineInput = {
       characterName: char.name,
       userName: this.activePersona?.name || 'User',
       userDescription: this.activePersona?.description || '',
       characterInformation: shard?.character_information || `${char.personality || ''}\n${char.scenario || ''}`,
       characterTitle: shard?.character_title || '',
-      systemPrompt: String((shard as any)?.system_prompt || shard?.selected_system_prompt_preset || ''),
+      systemPrompt: String(shard?.system_prompt ||
+        (/[.!?{}\n]|.{80}/.test(shard?.selected_system_prompt_preset || '') ? shard?.selected_system_prompt_preset : '') || ''),
+      greeting: this.messages[0]?.sender !== 'user' && this.messages[0]?.id !== excludeId && !this.messages[0]?.isStreaming
+        ? this.messages[0]?.text : '',
       exampleMessages: shard?.example_messages || (shard as any)?.mes_example || (char as any)?.example_messages || (char as any)?.mes_example || '',
       scenario: char.scenario || '',
       selectedPresetId: settingsStore.resolveSystemPromptPreset(shard?.selected_system_prompt_preset),
@@ -2608,6 +2525,7 @@ class ChatStore {
       lorebooks: userData?.lorebooks || {},
       directorNote: directorNote || '',
       extraSystemBlocks: [...memoryBlocks],
+      toolSchemaTokens: settingsStore.tools?.enableToolCalling ? estimateToolSchemaTokens(activeProvider === 'Anthropic') : 0,
       toolSystemBlock: (() => {
         if (!settingsStore.tools?.enableToolCalling) return '';
         const toolBlock = buildToolCapabilitiesPrompt(resolveEnabledTools());
@@ -2621,12 +2539,13 @@ class ChatStore {
       maxOutputTokens: this.chatMaxOutputTokens,
       summaryCoverageSeq: Number(session?.last_summarized_sequence) || 0,
       providerStyle: sendAtt?.style || providerStyleFor(activeProvider),
-      loreState: isolatedLore ? JSON.parse(JSON.stringify(this.loreRuntimeState)) : this.loreRuntimeState,
+      loreState: JSON.parse(JSON.stringify(this.loreRuntimeState)),
       timeContext,
-    });
-    if (this.activeChatId===chatId && this.activeCharacter?.name===char?.name) this.lastAssembledPrompt = assembled;
-
+    };
+    const assembled = buildAssembledPrompt(input);
+    input.rankedLore = assembled.activated.candidates;
     return {
+      input,
       activeProvider,
       assembled,
       snapshot: this.buildChatSnapshot(activeProvider),
@@ -2639,7 +2558,7 @@ class ChatStore {
   }
 
 
-  async rerankActivatedLore(assembled: any, prompt: string): Promise<void> {
+  async rerankActivatedLore(assembled: AssembledPrompt, prompt: string) {
     const q = (prompt || '').trim();
     if (!q || !assembled?.activated) return;
     const activated = assembled.activated;
@@ -2666,96 +2585,15 @@ class ChatStore {
     await Promise.all([rerankBucket('classic'), rerankBucket('scenario')]);
     if (scoreMap.size === 0) return;
 
-    const prevScenario: string[] = Array.isArray(activated.scenario) ? [...activated.scenario] : [];
+
     const ordered = [...candidates].sort((a: any, b: any) => {
       const sa = scoreMap.has(a?.text) ? scoreMap.get(a.text)! : -1;
       const sb = scoreMap.has(b?.text) ? scoreMap.get(b.text)! : -1;
       return sb - sa;
     });
-    const reselected = selectLoreEntries(ordered, {
-      budgetTokens: Number(assembled?.breakdown?.lore_budget) || CHAT_LORE_MAX_TOKENS,
-      counter: estimateTokenCount,
-    });
-    for (const d of reselected.details || []) {
-      const score = scoreMap.get(d.text);
-      if (score !== undefined) {
-        d.reranked = true;
-        d.rerankScore = score;
-      }
-    }
-    const keptClassic = reselected.classic;
-    const keptScenario = reselected.scenario;
-    activated.classic = keptClassic;
-    activated.scenario = keptScenario;
-    activated.dropped = reselected.dropped || [];
-    if (Array.isArray(activated.details)) {
-      const keepSet = new Set([...keptClassic, ...keptScenario]);
-      const rankOf = (text: string, bucket: string, idx: number): number => {
-        const arr = bucket === 'scenario' ? keptScenario : keptClassic;
-        const i = arr.indexOf(text);
-        return i < 0 ? 1e9 : i * 10 + idx;
-      };
-      activated.details = (reselected.details || [])
-        .filter((d: any) => keepSet.has(d?.text))
-        .sort((a: any, b: any) => rankOf(a?.text, a?.bucket, 0) - rankOf(b?.text, b?.bucket, 0));
-    }
-    try {
-      const loreBlock = keptClassic.length
-        ? `[WORLD LORE & KNOWLEDGE]\n${keptClassic.map((e: string) => `- ${e}`).join('\n')}`
-        : '';
-      if (Array.isArray(assembled.systemBlocks)) {
-        const lore = assembled.systemBlocks.find((b: any) => b?.key === 'lore');
-        if (lore) {
-          lore.content = loreBlock;
-          try {
-            const { estimateTokenCount } = await import('../utils/chat-parsers');
-            lore.tokens = estimateTokenCount(loreBlock);
-          } catch {}
-        } else if (loreBlock) {
-          assembled.systemBlocks.push({ key: 'lore', title: 'Lorebook', content: loreBlock, tokens: loreBlock.length >> 2 });
-        }
-        const parts: string[] = [];
-        for (const b of assembled.systemBlocks) {
-          if (b?.content?.trim()) parts.push(b.content);
-        }
-        const nonLoreMerged = parts.filter((p) => p !== undefined);
-        assembled.mergedSystem = nonLoreMerged.join('\n\n');
-      }
-      if (Array.isArray(assembled.messages) && assembled.messages.length > 0 && assembled.messages[0]?.role === 'system') {
-        assembled.messages[0].content = assembled.mergedSystem;
-      }
-      if (assembled.breakdown) {
-        assembled.breakdown.lore_active_entries = keptClassic.length + keptScenario.length;
-        assembled.breakdown.lore_dropped = Math.max(
-          0,
-          candidates.length - (reselected.details?.length || 0),
-        );
-        try {
-          const { estimateTokenCount } = await import('../utils/chat-parsers');
-          assembled.breakdown.lore_active = estimateTokenCount(loreBlock);
-        } catch {}
-      }
-      const scenarioChanged =
-        typeof assembled.finalUserText === 'string' &&
-        (prevScenario.join('\n') !== keptScenario.join('\n'));
-      if (scenarioChanged) {
-        const evtRe = /\n\n\[SYSTEM DIRECTIVE \/ NARRATION\]\nThe following event occurs immediately right now:\n([\s\S]*?)\n\(You must react to this event in your response\)/;
-        if (keptScenario.length === 0) {
-          assembled.finalUserText = assembled.finalUserText.replace(evtRe, '').trim();
-        } else {
-          const replacement = `[SYSTEM DIRECTIVE / NARRATION]\nThe following event occurs immediately right now:\n${keptScenario.map((e: string) => `EVENT: ${e}`).join('\n')}\n(You must react to this event in your response)`;
-          if (evtRe.test(assembled.finalUserText)) {
-            assembled.finalUserText = assembled.finalUserText.replace(evtRe, `\n\n${replacement}`);
-          }
-        }
-        const lastMsg = Array.isArray(assembled.messages) ? assembled.messages[assembled.messages.length - 1] : null;
-        if (lastMsg && lastMsg.role === 'user' && typeof lastMsg.content === 'string') {
-          lastMsg.content = assembled.finalUserText;
-        }
-      }
-    } catch {}
+    return ordered.map(d => scoreMap.has(d.text)
+      ? {...d, reranked: true, rerankScore: scoreMap.get(d.text)} : d);
   }
-
 
   private promptTokenCount(assembled: AssembledPrompt | null | undefined): number {
     const bd = assembled?.breakdown;
@@ -2849,14 +2687,7 @@ class ChatStore {
             limit: 3,
           }, []);
           if (hits && hits.length > 0) {
-            const topicBlocks = hits.map((h) => {
-              const degradedTag = h.degraded ? ' [lexical-fallback]' : '';
-              if (h.id.toLowerCase().startsWith('diary_')) {
-                return `--- [DIARY ENTRY: ${h.title}]${degradedTag} ---\n${h.content.trim()}`;
-              }
-              const body = h.content.length > CHAT_TOPIC_TRUNC_CHARS ? h.content.slice(0, CHAT_TOPIC_TRUNC_CHARS) + '\n…[TOPIC TRUNCATED]' : h.content;
-              return `--- [DEEP MEMORY: ${h.title}]${degradedTag} ---\n${body.trim()}`;
-            });
+            const topicBlocks = hits.map(formatMemoryHit);
             extraMemoryBlocks.push(...topicBlocks);
           }
         } catch (err) {
@@ -2868,17 +2699,17 @@ class ChatStore {
         const history = this.buildPromptHistory(opts.excludeId ?? charMessage.id, opts.excludeUserId);
         await tokenStore.exactBatch(history.slice(-1500).map(m => m.content));
       }
+      const attachments = await this.resolveTurnAttachments(opts, activeProvider, activeChar?.name || '');
       const built = this.assembleTurn(
         opts.prompt,
         directorNote || '',
         opts.excludeId ?? charMessage.id,
         extraMemoryBlocks,
         opts.excludeUserId,
-        await this.resolveTurnAttachments(opts, activeProvider, activeChar?.name || ''),
-        undefined,
+        attachments,
         regenerate,
       );
-      let { assembled, snapshot, sessionId, shard, chatId, session, char } = built;
+      let { input, assembled, snapshot, sessionId, shard, chatId, session, char } = built;
 
 
 
@@ -2890,8 +2721,9 @@ class ChatStore {
           opts.excludeId ?? charMessage.id,
           extraMemoryBlocks,
           opts.excludeUserId,
-          await this.resolveTurnAttachments(opts, activeProvider, activeChar?.name || ''),
+          attachments,
         );
+        input = rebuilt.input;
         assembled = rebuilt.assembled;
         snapshot = rebuilt.snapshot;
         sessionId = rebuilt.sessionId;
@@ -2901,14 +2733,21 @@ class ChatStore {
         char = rebuilt.char;
       }
       try {
-        await Promise.race([
+        const ranked = await Promise.race([
           this.rerankActivatedLore(assembled, opts.prompt || ''),
-          new Promise((_, reject) => setTimeout(() => reject(new Error('rerank-timeout')), 15000)),
+          new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 15000)),
         ]);
+        if (ranked) { input.rankedLore = ranked; assembled = buildAssembledPrompt(input); }
       } catch (err) {
         appLogger.debug('chat', `lore rerank skipped: ${shortErr(err)}`);
       }
-      if (this.activeChatId===chatId && this.activeCharacter?.name===char?.name) this.lastAssembledPrompt = assembled;
+      if (!sameOrigin()) return false;
+      if (input.contextSize > 0 && assembled.breakdown.total_fitted > input.contextSize) {
+        throw new Error((promptText[i18n.localeCode].shortfall) +
+          (assembled.breakdown.total_fitted - input.contextSize));
+      }
+      if (!regenerate && input.loreState) this.loreRuntimeState = input.loreState;
+      this.lastAssembledPrompt = assembled;
       if (char?.name && memoryStore.hasLoadedMemory(char.name, chatId)) {
         memoryStore.lastSentTopicsText = assembled.systemBlocks
           .filter((block) => /^--- \[(?:DEEP MEMORY|DIARY ENTRY):/.test(block.content))
@@ -2923,30 +2762,6 @@ class ChatStore {
             `last char=${macros.lastCharDate || '—'} (${macros.hoursSinceChar}h ago)`,
         );
       } catch {}
-
-      if (char?.name && settingsStore.modules.enableSoulMemory && assembled.mergedSystem) {
-        let macroHeader = '';
-        try {
-          const macros = getLastMacroResolution();
-          macroHeader =
-            '=== MACROS (resolved at generation) ===\n' +
-            `now = ${macros.currentDate} ${macros.currentTime} ${macros.timezone} (${macros.weekday})\n` +
-            `{{last_user_message_date}} = ${macros.lastUserDate || '—'}\n` +
-            `{{last_char_message_date}} = ${macros.lastCharDate || '—'}\n` +
-            `{{hours_since_user_message}} = ${macros.hoursSinceUser}\n` +
-            `{{hours_since_char_message}} = ${macros.hoursSinceChar}\n` +
-            `{{hours_between_user_messages}} = ${macros.hoursBetweenUsers}\n` +
-            `{{hours_between_char_messages}} = ${macros.hoursBetweenChars}\n` +
-            `{{days_since_user_message}} = ${macros.daysSinceUser}\n\n`;
-        } catch {
-          macroHeader = '';
-        }
-        void memoryStore.saveLastPrompt(
-          `${macroHeader}=== MERGED SYSTEM PROMPT ===\n${assembled.mergedSystem}\n\n=== FINAL USER TEXT ===\n${assembled.finalUserText}`,
-          char.name,
-          chatId,
-        );
-      }
 
       if (activeProvider === 'Local LLM') {
 
@@ -2989,11 +2804,11 @@ class ChatStore {
       };
 
 
-      const promptWaitText = i18n.t.chat.promptProcessing;
       let promptWaitTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
-        if (!(live().text || '').trim()) live().text = promptWaitText;
+        if (!live().text && !live().thought) live().processingPrompt = true;
       }, 5000);
       const clearPromptWait = () => {
+        live().processingPrompt = false;
         if (promptWaitTimer) {
           clearTimeout(promptWaitTimer);
           promptWaitTimer = null;
@@ -3001,12 +2816,29 @@ class ChatStore {
       };
       let result;
       try {
+        const key = this.assemblyKey;
+        const id = charMessage.id;
+        let attempts: import('../utils/request-inspector').RequestView[] = [];
         result = await chatSendWithTools(
           assembled.messages as any,
           snapshot,
           {
             sessionId,
             signal: this.streamAbortController?.signal,
+            onRequest: view => {
+              if (!sameOrigin()) return;
+              const previous = attempts.at(-1);
+              attempts = [...attempts.slice(-11), {...view,
+                preset: assembled.diagnostics?.preset,
+                phase: !previous ? 'initial' : previous.finish === 'tool_calls' || previous.finish === 'tool_use' ? 'tools' : 'retry',
+              }];
+              this.sent = { key, id, attempts };
+            },
+            onFinish: finish => {
+              if (!sameOrigin() || !attempts.length) return;
+              attempts = attempts.map((v,i) => i === attempts.length - 1 ? {...v, finish} : v);
+              this.sent = { key, id, attempts };
+            },
             onText: (delta, full) => {
               clearPromptWait();
               writeText(full);
@@ -3018,6 +2850,7 @@ class ChatStore {
               });
             },
             onThought: (_delta, full) => {
+              clearPromptWait();
               const target = live();
               target.thought = full;
               if (opts.variantId !== undefined && Array.isArray(target.variants)) {
@@ -3061,12 +2894,15 @@ class ChatStore {
 
               return ok && epoch === this.turnEpoch && this.isStreaming;
             },
-
-
             overflowRecovery: {
               maxAttempts: 3,
-              rebuild: (level: number) =>
-                shrinkMessagesForContext(assembled.messages as any, level) as any,
+              rebuild: (level: number) => {
+                const contextSize = Math.floor((input.contextSize || assembled.breakdown.total_fitted) * (1 - 0.18 * level));
+                const retry = buildAssembledPrompt({...input, contextSize});
+                if (retry.breakdown.total_fitted > contextSize) return null;
+                if (sameOrigin()) this.lastAssembledPrompt = retry;
+                return retry.messages as any;
+              },
             },
 
 
@@ -3075,7 +2911,6 @@ class ChatStore {
         );
       } catch (err) {
         clearPromptWait();
-        if ((live().text || '') === promptWaitText) live().text = '';
         throw err;
       }
       clearPromptWait();
@@ -3354,7 +3189,7 @@ class ChatStore {
     }
   }
 
-  private summarizeInFlight = false;
+  summarizeInFlight = $state(false);
   private lastAutoSummaryFailToast = 0;
 
 
@@ -3883,13 +3718,15 @@ class ChatStore {
               budgetTruncated))));
     if (!should) return;
 
+    const previousSummary = session?.summary_text;
     this.summarizeInFlight = true;
     try {
       sow_toast(i18n.t.chat.autoSummaryStartText, i18n.t.chat.autoSummaryStartTitle, 'info', 3000);
     } catch {}
     try {
       const result = await this.summarizeDeltaViaLlm('delta');
-      if (result) {
+      if (result?.text.trim() && charactersStore.activeShard === shard &&
+          shard.chats?.[chatId] === session && session.summary_text === previousSummary) {
         await charactersStore.summarizeActiveChat(result.text, chatId, result.coveredUntil);
         if (session) session.summary_text = result.text;
         try {
@@ -3937,10 +3774,11 @@ class ChatStore {
     const shard: any = charactersStore.activeShard;
     const chatId: string = shard?.current_chat || 'default';
     const session = shard?.chats?.[chatId];
+    const previousSummary = session?.summary_text;
     this.summarizeInFlight = true;
     try {
       const result = await this.summarizeDeltaViaLlm(mode);
-      if (!result || charactersStore.activeShard !== shard || this.activeChatId !== chatId) return '';
+      if (!result?.text.trim() || charactersStore.activeShard !== shard || this.activeChatId !== chatId || session?.summary_text !== previousSummary) return '';
       await charactersStore.summarizeActiveChat(result.text, chatId, result.coveredUntil);
       if (session) session.summary_text = result.text;
       return result.text;
@@ -4167,7 +4005,6 @@ class ChatStore {
     }
     msg.text = '';
     msg.thought = '';
-    msg.emotion = undefined;
     delete this.translationView[msgId];
     msg.translation = undefined;
     msg.error = null;
@@ -4275,7 +4112,6 @@ class ChatStore {
     msg.error = null;
     msg.text = '';
     msg.thought = '';
-    msg.emotion = undefined;
     delete this.translationView[msgId];
     msg.translation = undefined;
     msg.isStreaming = true;
@@ -4322,9 +4158,6 @@ class ChatStore {
       '',
       '',
       [],
-      undefined,
-      undefined,
-      true,
     );
     try {
       if (activeProvider === 'Local LLM') {
@@ -4362,8 +4195,11 @@ class ChatStore {
         {
           overflowRecovery: {
             maxAttempts: 3,
-            rebuild: (level: number) =>
-              shrinkMessagesForContext(built.assembled.messages as any, level) as any,
+            rebuild: (level: number) => {
+              const contextSize = Math.floor((built.input.contextSize || built.assembled.breakdown.total_fitted) * (1 - 0.18 * level));
+              const retry = buildAssembledPrompt({...built.input, contextSize});
+              return retry.breakdown.total_fitted > contextSize ? null : retry.messages;
+            },
           },
           promptTokens: this.promptTokenCount(built.assembled),
         },

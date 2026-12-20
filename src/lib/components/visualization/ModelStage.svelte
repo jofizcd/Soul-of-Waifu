@@ -69,9 +69,15 @@
     (async () => {
       try {
         const resolved = await resolveVrmModelPath(file);
-        if (!cancelled) vrmPath = resolved;
+        if (!cancelled) {
+          vrmPath = resolved;
+          if (!resolved) stageStatus = 'error';
+        }
       } catch {
-        if (!cancelled) vrmPath = null;
+        if (!cancelled) {
+          vrmPath = null;
+          stageStatus = 'error';
+        }
       }
     })();
     return () => {

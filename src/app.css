@@ -755,3 +755,32 @@ html[data-platform="linux"] .sow-grid-card {
 html[data-platform="linux"] .sow-grid-card {
   contain-intrinsic-block-size: auto 210px;
 }
+
+.noel-fairy-lights {
+  position: absolute;
+  inset: auto 0 0;
+  height: 54px;
+  pointer-events: none;
+  z-index: -10;
+  background: url('./lib/components/common/noel-strand.svg') repeat-x center bottom,
+    linear-gradient(transparent, #efb6650a);
+  opacity: .84;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .noel-fairy-lights {
+    mask-image: linear-gradient(to right, #000b, #000e 28%, #000 50%, #000e 72%, #000b);
+    mask-size: 360px 100%;
+    animation: noel-light-wave 12s linear infinite;
+  }
+}
+@keyframes noel-light-wave {
+  to { mask-position: 360px 0; }
+}
+html[data-window-theme="noel"] .glass-button-primary {
+  background-image: linear-gradient(115deg, #fff8c24d, transparent 48%, #b350101f);
+  box-shadow: inset 0 1px 0 #fff6d582, 0 3px 16px #f4ad4014;
+}
+html[data-window-theme="noel"] .sow-dialog-card {
+  background-image: radial-gradient(ellipse at top left, #31976f21, transparent 64%);
+  border-color: #efcc833d;
+}

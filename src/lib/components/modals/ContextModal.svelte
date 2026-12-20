@@ -1,4 +1,6 @@
 ﻿<script lang="ts">
+  import { promptText } from "../../i18n/prompt-system";
+  import { toChatMlPreview, type LlmContent } from '../../utils/prompt-engine';
   import SowModal from '../common/SowModal.svelte';
   import SowSearch from '../ui/SowSearch.svelte';
   import { dialogStore } from '../../stores/dialog.svelte';
@@ -34,16 +36,10 @@
     Wrench,
   } from 'lucide-svelte';
   const t = $derived(i18n.pick(ruModalContext, enModalContext));
-  type TabType = 'prompt' | 'messages' | 'modules';
-  type RawFilter = 'all' | 'system' | 'history';
+  type TabType = 'prompt' | 'messages' | 'modules' | 'request';
   let activeTab = $state<TabType>('prompt');
-  let rawFilter = $state<RawFilter>('all');
-  let isCopied = $state(false);
-  let copiedId = $state<string | null>(null);
-  let rawSearchQuery = $state('');
   let messagesQuery = $state('');
   let perMessageExact = $state<Record<string, number>>({});
-  let expandedMap = $state<Record<string, boolean>>({});
   const char = $derived(chatStore.activeCharacter);
   const persona = $derived(chatStore.activePersona);
   const assemblyState = $derived.by(() => {
@@ -59,7 +55,6 @@
   const hasActiveChar = $derived(Boolean(char?.name));
   const bd = $derived(assembled?.breakdown);
   const activated = $derived(assembled?.activated);
-  const llmMessages = $derived(assembled?.messages || []);
   const totalFitted = $derived(bd?.total_fitted ?? chatStore.totalTokens);
   const maxContext = $derived(bd?.max_context ?? chatStore.contextMaxTokens ?? 8192);
   const isUnlimited = $derived(maxContext <= 0 || maxContext >= 999999);
@@ -92,165 +87,54 @@
   const pctAuthor = $derived(authorTok > 0 ? Math.max(0.5, (authorTok / budgetBase) * 100) : 0);
   const pctState = $derived(stateTok > 0 ? Math.max(0.5, (stateTok / budgetBase) * 100) : 0);
   const pctHist = $derived(historyTok > 0 ? Math.max(0.5, (historyTok / budgetBase) * 100) : 0);
-  const sysBlocks = $derived(assembled?.systemBlocks || []);
-  const maxBlockTok = $derived(
-    sysBlocks.reduce((m: number, b: any) => Math.max(m, Number(b?.tokens) || 0), 1)
-  );
-  const mergedSystemText = $derived(assembled?.mergedSystem || '');
-  const hasMergedSystem = $derived(mergedSystemText.trim().length > 0);
-  const systemTokensCount = $derived(hasMergedSystem ? countTokensHeuristic(mergedSystemText) : 0);
-  function turnText(content: unknown): string {
-    if (typeof content === 'string') return content;
-    if (Array.isArray(content)) {
-      return content
-        .map((p: any) => (p && p.type === 'text' ? p.text : '[image]'))
-        .join('\n');
-    }
-    return String(content ?? '');
+  let blockQuery = $state('');
+  let blockList = $state<HTMLDivElement>();
+  const query = $derived(blockQuery.trim().toLowerCase());
+  function plainContent(content: LlmContent) {
+    return typeof content === 'string' ? content : content.map(part => part.type === 'text' ? part.text : '[image]').join('\n');
   }
-  const historyTurns = $derived.by(() => {
-    const turns = hasMergedSystem ? llmMessages.slice(1) : llmMessages;
-    return turns.map((m, i) => {
-      const text = turnText(m.content);
+  const promptSections = $derived.by(() => {
+    const blocks = (assembled?.systemBlocks ?? []).map((block, index) => ({
+      id: 'block-' + index,
+      title: t.promptTab.blockTitles[block.key] || block.title,
+      description: t.promptTab.blockDescriptions[block.key] || '',
+      content: block.content,
+      tokens: block.tokens
+    }));
+    const turns = (assembled?.messages ?? []).slice(assembled?.mergedSystem ? 1 : 0).map((message, index) => {
+      const content = plainContent(message.content);
       return {
-        id: `turn-hist-${i}`,
-        n: i + 1,
-        role: m.role,
-        text,
-        tokens: countTokensHeuristic(text),
-        hasAuthorNote: text.includes("[AUTHOR'S NOTE:"),
+        id: 'turn-' + index,
+        title: t.promptTab.turnLabel.replace('{n}', String(index + 1)) + ' · ' + message.role,
+        description: '',
+        content,
+        tokens: countTokensHeuristic(content)
       };
     });
+    return [
+      { title: t.promptTab.blocksTitle, items: blocks },
+      { title: t.promptTab.turnsTitle, items: turns }
+    ].map(section => ({
+      ...section,
+      items: section.items.filter(item => !query || (item.title + '\n' + item.content).toLowerCase().includes(query))
+    })).filter(section => section.items.length);
   });
-  const query = $derived(rawSearchQuery.trim().toLowerCase());
-  const filteredSysBlocks = $derived.by(() => {
-    if (!query) return sysBlocks;
-    return sysBlocks.filter(
-      (b) =>
-        b.key.toLowerCase().includes(query) ||
-        b.title.toLowerCase().includes(query) ||
-        ((t.promptTab.blockTitles as any)[b.key] || '').toLowerCase().includes(query) ||
-        b.content.toLowerCase().includes(query),
-    );
-  });
-  const filteredHistoryTurns = $derived.by(() => {
-    if (!query) return historyTurns;
-    return historyTurns.filter(
-      (x) =>
-        x.role.toLowerCase().includes(query) || x.text.toLowerCase().includes(query),
-    );
-  });
-  const totalMatchesCount = $derived.by(() => {
-    if (!query) return 0;
-    return filteredSysBlocks.length + filteredHistoryTurns.length;
-  });
-  const rawMergedText = $derived.by(() => {
-    const parts: string[] = [];
-    if (mergedSystemText.trim()) {
-      parts.push(`=== SYSTEM PROMPT ===\n${mergedSystemText.trim()}`);
-    }
-    if (historyTurns.length > 0) {
-      parts.push(`=== DIALOGUE HISTORY IN CONTEXT (${historyTurns.length} TURNS) ===`);
-      for (const turn of historyTurns) {
-        parts.push(`[${turn.role.toUpperCase()} #${turn.n}]:\n${turn.text}`);
+  function toggleSections(open: boolean) {
+    blockList?.querySelectorAll('details').forEach(detail => detail.open = open);
+  }
+  const actionClass = 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--ui-radius-sm)] border border-[var(--glass-border)] text-[var(--text-secondary)] hover:bg-[var(--accent-soft)] hover:text-[var(--text-primary)] transition-colors cursor-pointer';
+  async function copyPrompt(text: string) {
+    const title = activeTab === 'request' ? t.tabs.lastRequest : t.tabs.raw;
+    try {
+      if ('__TAURI_INTERNALS__' in window) {
+        const { writeText } = await import('@tauri-apps/plugin-clipboard-manager');
+        await writeText(text);
+      } else {
+        await navigator.clipboard.writeText(text);
       }
-    }
-    return parts.join('\n\n');
-  });
-  const collapseStorageKey = $derived.by(() => {
-    const name = chatStore.activeCharacter?.name || '';
-    const cid = charactersStore.activeShard?.current_chat || 'default';
-    return name ? `sow_ctx_expanded::${name}::${cid}` : '';
-  });
-
-  let loadedCollapseKey = '';
-  $effect(() => {
-    if (dialogStore.activeModal.type !== 'context') {
-      loadedCollapseKey = '';
-      return;
-    }
-    const key = collapseStorageKey;
-    if (!key || loadedCollapseKey === key) return;
-    loadedCollapseKey = key;
-    try {
-      const raw = localStorage.getItem(key);
-      const parsed = raw ? JSON.parse(raw) : {};
-      expandedMap = parsed && typeof parsed === 'object' ? parsed : {};
-    } catch {
-      expandedMap = {};
-    }
-  });
-
-  $effect(() => {
-    if (dialogStore.activeModal.type !== 'context') return;
-    const key = collapseStorageKey;
-    if (!key) return;
-    try {
-      localStorage.setItem(key, JSON.stringify(expandedMap));
-    } catch {}
-  });
-
-  function toggleBlockCollapse(id: string) {
-    expandedMap = { ...expandedMap, [id]: !expandedMap[id] };
-  }
-  const allExpandableIds = $derived([
-    ...sysBlocks.map((b: any) => `sys-${b.key}`),
-    ...historyTurns.map((_: any, i: number) => `hist-${i}`),
-  ]);
-  const allExpanded = $derived(
-    allExpandableIds.length > 0 && allExpandableIds.every((id) => Boolean(expandedMap[id])),
-  );
-  function expandAllBlocks() {
-    const next: Record<string, boolean> = {};
-    for (const id of allExpandableIds) next[id] = true;
-    expandedMap = next;
-  }
-  function collapseAllBlocks() {
-    expandedMap = {};
-  }
-  function toggleAllBlocks() {
-    if (allExpanded) collapseAllBlocks();
-    else expandAllBlocks();
-  }
-  function copyTextWithFeedback(content: string, label: string, id?: string) {
-    navigator.clipboard.writeText(content);
-    if (id) {
-      copiedId = id;
-      setTimeout(() => {
-        if (copiedId === id) copiedId = null;
-      }, 2000);
-    } else {
-      isCopied = true;
-      setTimeout(() => {
-        isCopied = false;
-      }, 2000);
-    }
-    sow_toast(t.footer.toastCopied, label, 'success', 2000);
-  }
-  function getBlockTheme(key: string): { icon: any; border: string; bg: string; text: string; badgeBg: string } {
-    switch (key) {
-      case 'system':
-        return { icon: ShieldCheck, border: 'border-white/10', bg: 'bg-white/[0.02]', text: 'text-sky-300/85', badgeBg: 'bg-white/[0.05] text-white/70 border-white/10' };
-      case 'character':
-        return { icon: User, border: 'border-white/10', bg: 'bg-white/[0.02]', text: 'text-purple-300/85', badgeBg: 'bg-white/[0.05] text-white/70 border-white/10' };
-      case 'scenario':
-        return { icon: FileText, border: 'border-white/10', bg: 'bg-white/[0.02]', text: 'text-indigo-300/85', badgeBg: 'bg-white/[0.05] text-white/70 border-white/10' };
-      case 'lore':
-        return { icon: BookOpen, border: 'border-white/10', bg: 'bg-white/[0.02]', text: 'text-emerald-300/85', badgeBg: 'bg-white/[0.05] text-white/70 border-white/10' };
-      case 'summary':
-        return { icon: FileCode, border: 'border-white/10', bg: 'bg-white/[0.02]', text: 'text-amber-300/85', badgeBg: 'bg-white/[0.05] text-white/70 border-white/10' };
-      case 'persona':
-        return { icon: UserCheck, border: 'border-white/10', bg: 'bg-white/[0.02]', text: 'text-teal-300/85', badgeBg: 'bg-white/[0.05] text-white/70 border-white/10' };
-      case 'author':
-        return { icon: Bookmark, border: 'border-white/10', bg: 'bg-white/[0.02]', text: 'text-rose-300/85', badgeBg: 'bg-white/[0.05] text-white/70 border-white/10' };
-      case 'state':
-        return { icon: Sliders, border: 'border-white/10', bg: 'bg-white/[0.02]', text: 'text-orange-300/85', badgeBg: 'bg-white/[0.05] text-white/70 border-white/10' };
-      case 'memory':
-        return { icon: Brain, border: 'border-white/10', bg: 'bg-white/[0.02]', text: 'text-pink-300/85', badgeBg: 'bg-white/[0.05] text-white/70 border-white/10' };
-      case 'tools':
-        return { icon: Wrench, border: 'border-white/10', bg: 'bg-white/[0.02]', text: 'text-violet-300/85', badgeBg: 'bg-white/[0.05] text-white/70 border-white/10' };
-    default:
-      return { icon: Layers, border: 'border-white/10', bg: 'bg-white/[0.02]', text: 'text-white/70', badgeBg: 'bg-white/[0.05] text-white/70 border-white/10' };
+      sow_toast(t.footer.toastCopied, title, 'success', 2000);
+    } catch (error) {
+      sow_toast(String(error),title,'error');
     }
   }
   const chatMessagesAnalyzed = $derived.by(() => {
@@ -299,6 +183,7 @@
     { id: 'prompt', label: t.tabs.raw, icon: FileCode },
     { id: 'messages', label: t.tabs.messages, icon: MessageSquare, count: Math.min(chatMessagesAnalyzed.length, bd?.history_kept ?? chatMessagesAnalyzed.length) },
     { id: 'modules', label: t.tabs.modules, icon: Brain },
+    { id: 'request', label: t.tabs.lastRequest, icon: FileText },
   ]);
   const loreDetails = $derived.by(() => {
     const list = activated?.details || [];
@@ -496,14 +381,15 @@
           </span>
         </div>
       </div>
-      <div class="grid grid-cols-1 md:grid-cols-[224px_1fr] gap-4 flex-1 min-h-0">
-        <nav class="rounded-[var(--ui-radius)] border border-[var(--glass-border)] bg-[var(--surface-glass-card)] p-2 flex md:flex-col flex-row gap-1 self-start w-full" aria-label={t.title}>
+      <div class="grid grid-cols-1 grid-rows-[auto_minmax(0,1fr)] md:grid-rows-1 md:grid-cols-[224px_minmax(0,1fr)] gap-4 flex-1 min-h-0">
+        <nav class="rounded-[var(--ui-radius)] border border-[var(--glass-border)] bg-[var(--surface-glass-card)] p-2 flex md:flex-col flex-row overflow-x-auto gap-1 self-start w-full" aria-label={t.title}>
           {#each sectionMeta as s}
             <button
                 type="button"
                 onclick={() => activeTab = s.id}
                 title={s.label}
-                class="relative whitespace-nowrap px-3 py-2.5 text-xs font-medium transition-colors cursor-pointer text-left w-full flex items-center gap-2.5 rounded-[var(--ui-radius-sm)] {activeTab === s.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]' : 'text-[var(--text-muted)] hover:bg-white/[0.04] hover:text-[var(--text-secondary)]'}"
+                aria-pressed={activeTab === s.id}
+                class="relative shrink-0 whitespace-nowrap px-3 py-2.5 text-xs font-medium transition-colors cursor-pointer text-left md:w-full flex items-center gap-2.5 rounded-[var(--ui-radius-sm)] {activeTab === s.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]' : 'text-[var(--text-muted)] hover:bg-white/[0.04] hover:text-[var(--text-secondary)]'}"
             >
               <s.icon class="w-4 h-4 shrink-0" />
               <span class="truncate">{s.label}</span>
@@ -750,7 +636,7 @@
                       <div class="p-2.5 rounded-xl bg-white/[0.03] border border-white/10 flex items-start justify-between gap-2">
                         <div class="flex flex-col gap-0.5 min-w-0">
                           <span class="text-xs font-bold text-white/90 truncate">{diary.name.replace(/^diary_/i, '')}</span>
-                          <p class="text-[11px] text-white/50 leading-snug line-clamp-2 italic">«{diary.content.trim().slice(0, 140)}…»</p>
+                          <details class="text-[11px] text-white/60"><summary class="cursor-pointer">{promptText[i18n.localeCode].fullDay}</summary><p class="select-text whitespace-pre-wrap break-words">{diary.content}</p></details>
                         </div>
                         <span class="font-mono text-[10px] text-white/40 shrink-0">~{countTokensHeuristic(diary.content)} tok</span>
                       </div>
@@ -772,266 +658,61 @@
         </div>
       {/if}
       {#if activeTab === 'prompt'}
-        <div class="flex flex-col gap-3">
-          <div class="flex flex-wrap items-center gap-2 p-2.5 rounded-2xl bg-white/[0.04] border border-white/10 shadow-lg">
-            <SowSearch
-              bind:value={rawSearchQuery}
-              placeholder={t.rawTab.searchPlaceholder}
-              class="flex-1 min-w-[200px]"
-            />
-            <div class="flex items-center gap-1 bg-black/40 p-0.5 rounded-xl border border-white/10 text-[10.5px]">
-              <button
-                type="button"
-                onclick={() => rawFilter = 'all'}
-                class="px-2.5 py-1 rounded-lg font-medium transition-colors cursor-pointer {rawFilter === 'all' ? 'bg-white/15 text-white font-bold' : 'text-white/50 hover:text-white/80'}"
-              >
-                {t.rawTab.filterAll}
-              </button>
-              <button
-                type="button"
-                onclick={() => rawFilter = 'system'}
-                class="px-2.5 py-1 rounded-lg font-medium transition-colors cursor-pointer {rawFilter === 'system' ? 'bg-white/15 text-white font-bold' : 'text-white/50 hover:text-white/80'}"
-              >
-                {t.rawTab.filterSystem} ({filteredSysBlocks.length})
-              </button>
-              <button
-                type="button"
-                onclick={() => rawFilter = 'history'}
-                class="px-2.5 py-1 rounded-lg font-medium transition-colors cursor-pointer {rawFilter === 'history' ? 'bg-white/15 text-white font-bold' : 'text-white/50 hover:text-white/80'}"
-              >
-                {t.rawTab.filterHistory} ({filteredHistoryTurns.length})
-              </button>
+        <div class="flex flex-col flex-1 min-h-0 gap-2 text-xs">
+          {#if assembled}
+            <SowSearch bind:value={blockQuery} placeholder={t.rawTab.searchPlaceholder} class="w-full" />
+            <div class="flex flex-wrap gap-1.5 items-center text-[11px]">
+              <button type="button" class={actionClass} onclick={() => toggleSections(true)}><ChevronDown class="size-3.5" />{t.rawTab.expandAll}</button>
+              <button type="button" class={actionClass} onclick={() => toggleSections(false)}><ChevronRight class="size-3.5" />{t.rawTab.collapseAll}</button>
+              <button type="button" class={actionClass + ' ml-auto'} onclick={() => copyPrompt(assembled.messages.map(m => '[' + m.role + ']\n' + plainContent(m.content)).join('\n\n'))}><Copy class="size-3.5" />{t.rawTab.copyAll}</button>
+              <button type="button" class={actionClass} onclick={() => copyPrompt(toChatMlPreview(assembled.messages))}><FileCode class="size-3.5" />{t.rawTab.copyChatMl}</button>
             </div>
-            <button
-              type="button"
-              onclick={toggleAllBlocks}
-              use:tooltip={{ text: allExpanded ? t.rawTab.collapseAll : t.rawTab.expandAll, position: 'top' }}
-              class="px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-[10.5px] text-white/60 hover:text-white cursor-pointer transition-colors"
-            >
-              {allExpanded ? t.rawTab.collapseAll : t.rawTab.expandAll}
-            </button>
-            <button
-              type="button"
-              onclick={() => copyTextWithFeedback(rawMergedText, 'Prompt')}
-              use:tooltip={{ text: t.rawTab.copyRaw, position: 'top' }}
-              class="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-[var(--accent-soft)] border border-white/10 hover:border-[var(--accent-soft)] text-xs text-white/70 hover:text-white flex items-center gap-1.5 cursor-pointer transition-all"
-            >
-              {#if isCopied}
-                <Check class="w-3.5 h-3.5 text-emerald-400" />
-                <span class="text-emerald-400">{t.rawTab.copied}</span>
-              {:else}
-                <Copy class="w-3.5 h-3.5" />
-                <span>{t.rawTab.copyRaw}</span>
-              {/if}
-            </button>
-          </div>
-            <div class="flex flex-col gap-4 p-1 pr-2">
-              {#if !hasActiveChar || (!assembled && assemblyError)}
-                <div class="p-6 rounded-2xl bg-white/[0.02] border border-white/10 text-white/40 text-center text-xs flex flex-col gap-2">
-                  <span class="text-sm font-semibold text-white/70">{t.rawTab.promptNotReady}</span>
-                  {#if !hasActiveChar}
-                    <span class="text-amber-300/80">{t.promptTab.noCharacter}</span>
-                  {:else if assemblyError}
-                    <div class="text-left mt-2 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20">
-                      <span class="block text-[10.5px] font-bold uppercase tracking-wider text-rose-300 mb-1">{t.promptTab.assemblyFailed}</span>
-                      <pre class="font-mono text-[10.5px] text-rose-200/80 whitespace-pre-wrap select-all">{assemblyError}</pre>
-                    </div>
-                  {/if}
-                </div>
-              {:else if query && totalMatchesCount === 0}
-                <div class="p-8 rounded-2xl bg-white/[0.02] border border-white/5 text-center text-xs text-white/40 flex flex-col items-center gap-2">
-                  <Search class="w-6 h-6 text-white/20" />
-                  <span>{t.rawTab.noMatches}</span>
-                  <button
-                    type="button"
-                    onclick={() => rawSearchQuery = ''}
-                    class="px-3 py-1 rounded-xl bg-white/10 hover:bg-white/15 text-white/80 text-[11px] cursor-pointer"
-                  >
-                    {t.rawTab.clearSearch}
-                  </button>
-                </div>
-              {:else}
-                {#if (rawFilter === 'all' || rawFilter === 'system') && filteredSysBlocks.length > 0}
-                  <div class="flex flex-col gap-2.5">
-                    <div class="flex items-center justify-between gap-2 px-1">
-                      <div class="flex items-center gap-2">
-                        <span class="font-bold text-white/90 text-xs uppercase tracking-wider flex items-center gap-1.5">
-                          <ShieldCheck class="w-4 h-4 text-white/60" />
-                          {t.rawTab.systemMessageTitle}
-                        </span>
-                        <span class="px-2 py-0.5 rounded-md bg-white/[0.06] border border-white/10 text-[10px] font-mono text-white/60 font-medium">
-                          {sysTok.toLocaleString()} tok • {filteredSysBlocks.length} {t.promptTab.blocksTitle.toLowerCase()}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onclick={() => copyTextWithFeedback(mergedSystemText, t.rawTab.systemMessageTitle, 'sys-merged')}
-                        use:tooltip={{ text: t.rawTab.copyBlock, position: 'top' }}
-                        class="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-white/60 hover:text-white text-[10.5px] font-mono flex items-center gap-1 cursor-pointer transition-colors border border-white/10"
-                      >
-                        {#if copiedId === 'sys-merged'}
-                          <Check class="w-3 h-3 text-emerald-400" />
-                          <span class="text-emerald-400">{t.rawTab.copied}</span>
-                        {:else}
-                          <Copy class="w-3 h-3" />
-                          <span>{t.rawTab.copyBlock}</span>
-                        {/if}
+            <div bind:this={blockList} class="flex-1 min-h-0 overflow-y-auto sow-scroll pr-1 space-y-4">
+              {#each promptSections as section (section.title)}
+                <section class="space-y-1.5">
+                  <h4 class="flex items-center gap-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                    {section.title} · {section.items.length}
+                  </h4>
+                  {#each section.items as item (item.id)}
+                    <div class="relative rounded-[var(--ui-radius-sm)] border border-[var(--glass-border)] bg-[var(--surface-glass-card)]">
+                      <details class="group" open={!!query}>
+                        <summary class="flex items-center gap-2 cursor-pointer list-none rounded-[var(--ui-radius-sm)] py-2.5 pl-3 pr-12 hover:bg-white/[0.04]" title={item.description}>
+                          <ChevronRight class="size-3.5 shrink-0 transition-transform group-open:rotate-90 text-[var(--accent)]" />
+                          <span class="font-semibold">{item.title}</span>
+                          <span class="ml-auto shrink-0 font-mono text-[10px] text-[var(--text-muted)]">{t.promptTab.blockTokens.replace('{count}', String(item.tokens))}</span>
+                        </summary>
+                        <pre class="whitespace-pre-wrap [overflow-wrap:anywhere] select-text p-3 leading-relaxed border-t border-[var(--glass-border)] text-[var(--text-primary)]">{item.content}</pre>
+                      </details>
+                      <button type="button" title={t.rawTab.copyBlock} aria-label={t.rawTab.copyBlock + ' · ' + item.title} class="absolute top-1 right-2 p-1.5 cursor-pointer rounded-lg text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--accent-soft)]" onclick={() => copyPrompt(item.content)}>
+                        <Copy class="size-3.5" />
                       </button>
                     </div>
-                    <div class="flex flex-col gap-2">
-                      {#each filteredSysBlocks as block, i}
-                        {@const theme = getBlockTheme(block.key)}
-                        {@const blockId = `sys-${block.key}`}
-                        {@const isCollapsed = !expandedMap[blockId]}
-                        {@const IconComp = theme.icon}
-                        <div id="ctx-block-{block.key}" class="rounded-2xl border {theme.border} {theme.bg} overflow-hidden shadow-sm transition-all">
-                          <div class="flex items-center justify-between gap-2 px-3.5 py-2.5 bg-black/40 border-b border-white/5">
-                            <div
-                              class="flex items-center gap-2.5 flex-1 min-w-0 cursor-pointer select-none"
-                              onclick={() => toggleBlockCollapse(blockId)}
-                              role="button"
-                              tabindex="0"
-                              onkeydown={(e) => { if (e.key === 'Enter') toggleBlockCollapse(blockId); }}
-                            >
-                              <span class="text-white/40 hover:text-white transition-colors">
-                                {#if isCollapsed}
-                                  <ChevronRight class="w-3.5 h-3.5" />
-                                {:else}
-                                  <ChevronDown class="w-3.5 h-3.5" />
-                                {/if}
-                              </span>
-                              <span class="font-mono text-[10px] font-bold text-white/40">{i + 1}</span>
-                              <div class="p-1 rounded-lg bg-white/5 {theme.text}">
-                                <IconComp class="w-3.5 h-3.5" />
-                              </div>
-                              <div class="flex flex-col min-w-0 flex-1">
-                                <div class="flex items-center gap-2">
-                                  <span class="text-xs font-bold text-white/90 truncate">
-                                    {(t.promptTab.blockTitles as any)[block.key] || block.title || block.key}
-                                  </span>
-                                  <span class="px-1.5 py-0.5 rounded-md text-[9.5px] font-mono font-medium {theme.badgeBg} border">
-                                    {block.key}
-                                  </span>
-                                </div>
-                                <span class="mt-1 block h-1 rounded-full bg-white/10 overflow-hidden">
-                                  <span class="block h-full {block.key === 'memory' ? 'bg-[var(--accent)]' : block.key === 'tools' ? 'bg-[var(--accent)]/60' : 'bg-white/25'}" style="width: {Math.max(1.5, (Number(block.tokens) || 0) / maxBlockTok * 100)}%"></span>
-                                </span>
-                                <span class="text-[10px] text-white/40 truncate">
-                                  {(t.promptTab.blockDescriptions as any)[block.key] || block.title}
-                                </span>
-                              </div>
-                            </div>
-                            <div class="flex items-center gap-2 shrink-0">
-                              <span class="font-mono text-[10.5px] text-white/50 px-2 py-0.5 rounded bg-black/30 border border-white/5">
-                                ~{block.tokens.toLocaleString()} tok
-                              </span>
-                              <button
-                                type="button"
-                                onclick={(e) => {
-                                  e.stopPropagation();
-                                  copyTextWithFeedback(block.content, (t.promptTab.blockTitles as any)[block.key] || block.title, blockId);
-                                }}
-                                use:tooltip={{ text: t.rawTab.copyBlock, position: 'top' }}
-                                class="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white/60 hover:text-white cursor-pointer transition-colors border border-white/5"
-                              >
-                                {#if copiedId === blockId}
-                                  <Check class="w-3.5 h-3.5 text-emerald-400" />
-                                {:else}
-                                  <Copy class="w-3.5 h-3.5" />
-                                {/if}
-                              </button>
-                            </div>
-                          </div>
-                          {#if !isCollapsed}
-                            <pre class="p-3.5 font-mono text-[11px] text-white/85 leading-relaxed whitespace-pre-wrap select-text bg-black/30 border-t border-white/5">{block.content}</pre>
-                          {/if}
-                        </div>
-                      {/each}
-                    </div>
-                  </div>
-                {/if}
-                {#if (rawFilter === 'all' || rawFilter === 'history')}
-                  <div class="flex flex-col gap-2.5 pt-2 border-t border-white/10">
-                    <div class="flex items-center justify-between gap-2 px-1">
-                      <div class="flex items-center gap-2">
-                        <span class="font-bold text-white/90 text-xs uppercase tracking-wider flex items-center gap-1.5">
-                          <MessageSquare class="w-4 h-4 text-white/60" />
-                          {t.rawTab.historyTurnsTitle}
-                        </span>
-                        <span class="px-2 py-0.5 rounded-md bg-white/[0.06] border border-white/10 text-[10px] font-mono text-white/60 font-medium">
-                          {historyTok.toLocaleString()} tok • {filteredHistoryTurns.length} {t.rawTab.inContextTurns.toLowerCase()}
-                        </span>
-                      </div>
-                    </div>
-                    {#if filteredHistoryTurns.length > 0}
-                      <div class="flex flex-col gap-2">
-                        {#each filteredHistoryTurns as turn, i}
-                          {@const turnId = `hist-${i}`}
-                          {@const isCollapsed = !expandedMap[turnId]}
-                          <div class="rounded-2xl border border-white/10 bg-black/30 overflow-hidden shadow-sm">
-                            <div class="flex items-center justify-between gap-2 px-3.5 py-2 bg-white/[0.04] border-b border-white/10">
-                              <div
-                                class="flex items-center gap-2 flex-1 min-w-0 cursor-pointer select-none"
-                                onclick={() => toggleBlockCollapse(turnId)}
-                                role="button"
-                                tabindex="0"
-                                onkeydown={(e) => { if (e.key === 'Enter') toggleBlockCollapse(turnId); }}
-                              >
-                                <span class="text-white/40 hover:text-white transition-colors">
-                                  {#if isCollapsed}
-                                    <ChevronRight class="w-3.5 h-3.5" />
-                                  {:else}
-                                    <ChevronDown class="w-3.5 h-3.5" />
-                                  {/if}
-                                </span>
-                                <span class="px-2 py-0.5 rounded-md text-[9.5px] font-mono font-semibold border {turn.role === 'user' ? 'bg-[var(--accent-soft)] text-[var(--accent-bright)] border-[var(--accent-glow)]' : 'bg-white/5 text-white/75 border-white/10'}">
-                                  {turn.role === 'user' ? t.promptTab.roleUser : t.promptTab.roleAssistant}
-                                </span>
-                                <span class="text-xs font-bold text-white/90">
-                                  {t.promptTab.turnLabel.replace('{n}', String(turn.n))}
-                                </span>
-                                {#if turn.hasAuthorNote}
-                                  <span class="px-1.5 py-0.5 rounded-md bg-rose-500/10 text-rose-300/80 border border-rose-500/20 text-[9px] font-mono font-medium">
-                                    Author's Note
-                                  </span>
-                                {/if}
-                              </div>
-                              <div class="flex items-center gap-2 shrink-0">
-                                <span class="font-mono text-[10.5px] text-white/50 px-2 py-0.5 rounded bg-black/30 border border-white/5">
-                                  ~{turn.tokens.toLocaleString()} tok
-                                </span>
-                                <button
-                                  type="button"
-                                  onclick={(e) => {
-                                    e.stopPropagation();
-                                    copyTextWithFeedback(turn.text, `${t.promptTab.turnLabel.replace('{n}', String(turn.n))}`, turnId);
-                                  }}
-                                  use:tooltip={{ text: t.rawTab.copyBlock, position: 'top' }}
-                                  class="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white/60 hover:text-white cursor-pointer transition-colors border border-white/5"
-                                >
-                                  {#if copiedId === turnId}
-                                    <Check class="w-3.5 h-3.5 text-emerald-400" />
-                                  {:else}
-                                    <Copy class="w-3.5 h-3.5" />
-                                  {/if}
-                                </button>
-                              </div>
-                            </div>
-                            {#if !isCollapsed}
-                              <pre class="p-3.5 font-mono text-[11px] text-white/85 leading-relaxed whitespace-pre-wrap select-text bg-black/20">{turn.text || '…'}</pre>
-                            {/if}
-                          </div>
-                        {/each}
-                      </div>
-                    {:else}
-                      <div class="p-4 rounded-xl bg-white/[0.02] border border-white/5 text-white/40 text-center text-xs">
-                        {t.messagesTab.emptyMessages}
-                      </div>
-                    {/if}
-                  </div>
-                {/if}
-              {/if}
+                  {/each}
+                </section>
+              {:else}
+                <p class="text-[var(--text-muted)]">{query ? t.rawTab.noMatches : t.promptTab.emptyBlocks}</p>
+              {/each}
             </div>
+          {:else}
+            <span>{assemblyError || (hasActiveChar ? t.promptTab.emptyBlocks : t.promptTab.noCharacter)}</span>
+          {/if}
+        </div>
+      {:else if activeTab === 'request'}
+        {@const attempt = chatStore.lastRequests.at(-1)}
+        <div class="flex flex-col flex-1 min-h-0 gap-2 text-xs">
+          <strong>{promptText[i18n.localeCode].sent}</strong>
+          {#if attempt}
+            {@const fullText = [attempt.system, ...attempt.messages.map((m: {role:string;content:string}) => '[' + m.role + ']\n' + m.content)].filter(Boolean).join('\n\n')}
+            <div class="flex items-center justify-between gap-2 text-[var(--text-secondary)]">
+              <span>{attempt.preset || attempt.phase} · {attempt.model} · {attempt.max_tokens} · {attempt.finish}</span>
+              <button type="button" class="inline-flex shrink-0 items-center gap-2 p-2 rounded-lg hover:bg-white/10 cursor-pointer" onclick={() => copyPrompt(fullText)}>
+                <Copy class="size-4" />{t.rawTab.copyRaw}
+              </button>
+            </div>
+            <pre class="flex-1 min-h-0 overflow-auto sow-scroll whitespace-pre-wrap [overflow-wrap:anywhere] select-text rounded-[var(--ui-radius)] border border-[var(--glass-border)] bg-[var(--surface-glass-card)] text-[var(--text-primary)] p-4 leading-relaxed">{fullText}</pre>
+          {:else}
+            <span>{t.rawTab.promptNotReady}</span>
+          {/if}
         </div>
         {/if}
         </div>

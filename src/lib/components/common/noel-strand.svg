@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="54" viewBox="0 0 480 54">
+  <defs>
+    <radialGradient id="halo">
+      <stop stop-color="#ffefbd" stop-opacity=".85"/>
+      <stop offset=".18" stop-color="#ffc16b" stop-opacity=".52"/>
+      <stop offset=".5" stop-color="#ffae4f" stop-opacity=".15"/>
+      <stop offset="1" stop-color="#ffae4f" stop-opacity="0"/>
+    </radialGradient>
+    <g id="lamp">
+      <circle r="15" fill="url(#halo)"/>
+      <circle r="2.2" fill="#fff1bc"/>
+      <circle r="1" fill="#fff"/>
+    </g>
+    <g id="star">
+      <use href="#lamp"/>
+      <path d="M0-8 1.3-1.6 6 0 1.3 1.4 0 8-1.3 1.4-6 0-1.3-1.6Z" fill="#fff1c8"/>
+    </g>
+    <g id="pin">
+      <circle r="5" fill="#9deddb" opacity=".09"/>
+      <circle r="1.25" fill="#b9f1e7"/>
+    </g>
+  </defs>
+  <g fill="none" stroke-width=".85">
+    <path d="M0 34Q60 57 120 34T240 34T360 34T480 34" stroke="#e9b46b" opacity=".5"/>
+    <path d="M0 41Q80 13 160 41T320 41T480 41" stroke="#9eccc1" opacity=".32"/>
+  </g>
+  <use href="#pin" x="30" y="32.5"/>
+  <use href="#pin" x="80" y="27"/>
+  <use href="#pin" x="130" y="32.5"/>
+  <use href="#pin" x="174" y="45"/>
+  <use href="#pin" x="306" y="45"/>
+  <use href="#pin" x="350" y="32.5"/>
+  <use href="#pin" x="400" y="27"/>
+  <use href="#pin" x="450" y="32.5"/>
+  <use href="#lamp" x="18" y="40"/>
+  <use href="#lamp" x="60" y="45.5"/>
+  <use href="#lamp" x="102" y="40"/>
+  <use href="#lamp" x="142" y="27"/>
+  <use href="#star" x="180" y="22.5"/>
+  <use href="#lamp" x="218" y="27"/>
+  <use href="#lamp" x="258" y="40"/>
+  <use href="#lamp" x="300" y="45.5"/>
+  <use href="#lamp" x="342" y="40"/>
+  <use href="#lamp" x="382" y="27"/>
+  <use href="#lamp" x="420" y="22.5"/>
+  <use href="#lamp" x="458" y="27"/>
+</svg>

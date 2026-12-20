@@ -1,3 +1,4 @@
+import { normalizeLimits, type MemoryLimits } from './memory-limits';
 export interface ModulesDiskShape {
   enableSowSystem: boolean;
   targetFps: string;
@@ -13,6 +14,7 @@ export interface ModulesDiskShape {
   soulMemoryMode: string;
   soulMemoryParts: SoulMemoryParts;
   soulMemoryBatchSize: number;
+  soulMemoryOutputTokens?: MemoryLimits;
   soulMemoryDiaryMode: string;
   enableSummary: boolean;
   summaryInterval: number;
@@ -106,6 +108,7 @@ export function serializeModulesForDisk(m: ModulesDiskShape): Record<string, unk
       enableSoulMemory: !!m.enableSoulMemory,
       soulMemoryParts: { ...normalizeSoulMemoryParts((m as unknown as Record<string, unknown>).soulMemoryParts, m.soulMemoryMode) },
       soulMemoryBatchSize: num(m.soulMemoryBatchSize, 5),
+      soulMemoryOutputTokens: normalizeLimits(m.soulMemoryOutputTokens),
       soulMemoryDiaryMode: m.soulMemoryDiaryMode === 'meaningful' ? 'meaningful' : 'always',
       enableSummary: !!m.enableSummary,
       summaryInterval: num(m.summaryInterval, 20),
@@ -154,6 +157,10 @@ export function applyModulesFromDisk<T extends ModulesDiskShape>(
       applied++;
     }
     if (f.soulMemoryBatchSize !== undefined) { m.soulMemoryBatchSize = num(f.soulMemoryBatchSize, m.soulMemoryBatchSize); applied++; }
+    if (f.soulMemoryOutputTokens !== undefined) {
+      m.soulMemoryOutputTokens = normalizeLimits(f.soulMemoryOutputTokens);
+      applied++;
+    }
     if (typeof f.soulMemoryDiaryMode === 'string') {
       (m as Record<string, unknown>).soulMemoryDiaryMode = f.soulMemoryDiaryMode === 'meaningful' ? 'meaningful' : 'always';
       applied++;

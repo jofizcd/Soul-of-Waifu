@@ -312,6 +312,8 @@ export class SoWLiveRenderer {
   private microSaccadeTargetY = 0;
   private microSaccadeVX = 0;
   private microSaccadeVY = 0;
+  private headGazeX = 0;
+  private headGazeY = 0;
   private livingGazeX = 0;
   private livingGazeY = 0;
   private irisPupilScale = 1;
@@ -351,6 +353,7 @@ export class SoWLiveRenderer {
   private modelRig: import('./types').SowRig | null = null;
   private modelEmotionMap: Record<string, { expression?: string; motion?: string; intensity?: number; params?: Record<string, number> }> = {};
   private emotionIntensity = 1;
+  private activeCalibration = new Map<string, { weight: number; value: number }>();
   private emotionCalibration = new Map<string, number>();
   private modelPortrait = false;
   private faceLockToHead = false;
@@ -504,8 +507,9 @@ export class SoWLiveRenderer {
         id = byGroup[pick].id;
       }
     }
+    const generation = this.loadToken;
     const file = await this.fetchMotion(id);
-    if (!file) return false;
+    if (!file || generation !== this.loadToken || this.disposed) return false;
     const priority = Number(file.priority) || 1;
     this.mixer.play(id, file, 0, { priority, loop: !!file.loop && /^(?:idle|sleep)(?:$|[_-])/i.test(id) });
     return true;
@@ -551,6 +555,14 @@ export class SoWLiveRenderer {
       this.exprCache.clear();
       this.motionCache.clear();
       this.scrubState = null;
+      this.exprToken++;
+      this.activeCalibration.clear();
+      this.emotionCalibration.clear();
+      this.headGazeX = this.headGazeY = 0;
+      this.saccadeTX = this.saccadeTY = 0;
+      this.microSaccadeX = this.microSaccadeY = 0;
+      this.microSaccadeTargetX = this.microSaccadeTargetY = 0;
+      this.fpsAccum = this.lastWallT = 0;
       this.gazeX = 0;
       this.gazeY = 0;
       this.gazeVX = 0;
@@ -1270,7 +1282,7 @@ export class SoWLiveRenderer {
     return this.emotionBody.debugState();
   }
 
-  snapshotDataUrl(maxSide = 256): string | null {
+  snapshotDataUrl(maxSide = 256, mime = 'image/png'): string | null {
     if (!this.gl || !this.canvas || typeof document === 'undefined') return null;
     this.update(1 / 60);
     this.draw();
@@ -1298,7 +1310,7 @@ export class SoWLiveRenderer {
     const octx = out.getContext('2d');
     if (!octx) return null;
     octx.drawImage(full, 0, 0, out.width, out.height);
-    return out.toDataURL('image/png');
+    return out.toDataURL(mime, 0.92);
   }
 
   setBonePose(pose: Record<string, number>): void {
@@ -1411,8 +1423,12 @@ export class SoWLiveRenderer {
     for (const [id, value] of Object.entries(binding.params || {})) {
       if (typeof value === 'number' && Number.isFinite(value)) this.emotionCalibration.set(id, value);
     }
-    await this.setExpression(binding.expression || key, this.emotionIntensity, true).catch(() => false);
     this.lastEmotionApplied = key;
+    const pending = this.setExpression(binding.expression || key, this.emotionIntensity, true);
+    const token = this.exprToken;
+    if (!(await pending.catch(() => false)) && token === this.exprToken && !this.disposed) {
+      for (const expression of this.expressions) expression.target = 0;
+    }
   }
 
   use(driver: SowDriver): () => void {
@@ -1722,11 +1738,12 @@ export class SoWLiveRenderer {
       }
       this.raf = requestAnimationFrame(frame);
       const dt = Math.min(0.05, Math.max(0.001, (now - this.lastT) / 1000));
-      this.fpsAccum += dt;
-      if (this.fpsAccum < 1 / this.targetFps) return;
-      const step = this.fpsAccum;
-      this.fpsAccum = 0;
       this.lastT = now;
+      this.fpsAccum += dt;
+      const interval = 1 / this.targetFps;
+      if (this.fpsAccum + 0.0005 < interval) return;
+      const step = Math.max(1, Math.floor((this.fpsAccum + 0.0005) / interval)) * interval;
+      this.fpsAccum = Math.max(0, this.fpsAccum - step);
       this.update(step);
       this.draw();
     };
@@ -1754,9 +1771,9 @@ export class SoWLiveRenderer {
     const nowWall = performance.now();
     const wallDt = this.lastWallT > 0 ? Math.min(0.25, Math.max(0.001, (nowWall - this.lastWallT) / 1000)) : Math.min(0.25, dt);
     this.lastWallT = nowWall;
-    this.smoothMouth += (this.mouth - this.smoothMouth) * 0.65;
+    this.smoothMouth += (this.mouth - this.smoothMouth) * (1 - Math.exp(-32 * dt));
     if (Math.abs(this.smoothMouth) < 0.005 && this.mouth <= 0.005) this.smoothMouth = 0;
-    this.smoothVowel += (this.vowel - this.smoothVowel) * 0.5;
+    this.smoothVowel += (this.vowel - this.smoothVowel) * (1 - Math.exp(-26 * dt));
     if (Math.abs(this.smoothVowel) < 0.01 && Math.abs(this.vowel) <= 0.01) this.smoothVowel = 0;
     
     if (this.manualGazeTimer > 0) {
@@ -1802,6 +1819,9 @@ export class SoWLiveRenderer {
     const microTremorX = Math.sin(this.breathT * 19.0) * 0.0035 + Math.cos(this.breathT * 7.5) * 0.002;
     const microTremorY = Math.cos(this.breathT * 15.0) * 0.0025;
 
+    const follow = 1 - Math.exp(-5 * dt);
+    this.headGazeX += (this.gazeX - this.headGazeX) * follow;
+    this.headGazeY += (this.gazeY - this.headGazeY) * follow;
     this.livingGazeX = this.gazeX + this.microSaccadeX + microTremorX;
     this.livingGazeY = this.gazeY + this.microSaccadeY + microTremorY;
 
@@ -1818,6 +1838,17 @@ export class SoWLiveRenderer {
     }
     this.expressions = this.expressions.filter((e) => e.weight > 0.001 || e.target > 0);
 
+    const blend = 1 - Math.exp(-12 * dt);
+    for (const [id, value] of this.emotionCalibration) {
+      if (!this.activeCalibration.has(id)) this.activeCalibration.set(id, { value, weight: 0 });
+    }
+    for (const [id, state] of this.activeCalibration) {
+      const target = this.emotionCalibration.get(id);
+      const weight = target === undefined ? 0 : this.emotionIntensity;
+      state.weight += (weight - state.weight) * blend;
+      if (target !== undefined) state.value += (target - state.value) * blend;
+      else if (state.weight < 0.001) this.activeCalibration.delete(id);
+    }
     const baseParams = this.composeParams(1.0);
     const eyeLBase = baseParams.SowEyeLOpen ?? 1.0;
     const eyeRBase = baseParams.SowEyeROpen ?? 1.0;
@@ -1875,7 +1906,7 @@ export class SoWLiveRenderer {
     let idleAngleZ = 0;
     if (this.idleActionT < 4.0) {
       this.idleActionT += dt;
-      const env = Math.sin((this.idleActionT / 4.0) * Math.PI);
+      const env = Math.sin(Math.min(1, this.idleActionT / 4) * Math.PI) ** 2;
       if (this.idleActionType === 0) idleBreathBonus = env * 0.45;
       else if (this.idleActionType === 1) { idleAngleX = env * 3.0; idleAngleZ = env * 3.5; }
       else { idleAngleX = -env * 2.2; idleAngleZ = -env * 2.8; }
@@ -2042,13 +2073,13 @@ export class SoWLiveRenderer {
     const headBreathY = (lagWave - 0.5) * (1.35 + deepBreathCycle * 0.55) * sizeRef;
     const idleScale = 1 - 0.7 * emotionWeight;
     const driftX = (Math.sin(this.breathT * 0.24) * 0.85 + Math.sin(this.breathT * 0.12 + 1.2) * 0.45) * rigSway * (1 - 0.5 * emotionWeight);
-    const driftZ = (Math.sin(this.breathT * 0.18 + 0.8) * 1.15 + this.livingGazeX * 1.55) * rigSway * (1 - 0.5 * emotionWeight);
+    const driftZ = (Math.sin(this.breathT * 0.18 + 0.8) * 1.15 + this.headGazeX * 1.55) * rigSway * (1 - 0.5 * emotionWeight);
 
     const yawLimit = Math.max(1, Number(this.turnLimit ?? this.modelRig?.yaw) || 14);
     const pitchLimit = Math.max(1, Number(this.modelRig?.pitch) || 20);
     const rollLimit = Math.max(1, Number(this.modelRig?.roll) || 15);
-    const angleX = Math.max(-yawLimit, Math.min(yawLimit, (params.SowAngleX || 0) + driftX + idleAngleX * idleScale + this.livingGazeX * 4.0 * sizeRef * (1 - 0.4 * emotionWeight)));
-    const angleY = Math.max(-pitchLimit, Math.min(pitchLimit, (params.SowAngleY || 0) - headBreathY - this.livingGazeY * 3.0 * sizeRef * (1 - 0.4 * emotionWeight)));
+    const angleX = Math.max(-yawLimit, Math.min(yawLimit, (params.SowAngleX || 0) + driftX + idleAngleX * idleScale + this.headGazeX * 4.0 * sizeRef * (1 - 0.4 * emotionWeight)));
+    const angleY = Math.max(-pitchLimit, Math.min(pitchLimit, (params.SowAngleY || 0) - headBreathY - this.headGazeY * 3.0 * sizeRef * (1 - 0.4 * emotionWeight)));
     const angleZ = Math.max(-rollLimit, Math.min(rollLimit, (params.SowAngleZ || 0) + driftZ + idleAngleZ * idleScale));
     this.appliedParams = params;
 
@@ -2109,14 +2140,10 @@ export class SoWLiveRenderer {
         else params[id] = current * (1 - w) + p.Value * w;
       }
     }
-    if (this.emotionCalibration.size > 0) {
-      const w = Math.max(0, Math.min(1, this.emotionIntensity));
-      for (const [id, value] of this.emotionCalibration) {
-        const current = params[id] ?? paramDefault(id);
-        params[id] = current * (1 - w) + value * w;
-      }
+    for (const [id, state] of this.activeCalibration) {
+      const current = params[id] ?? paramDefault(id);
+      params[id] = current + (state.value - current) * state.weight;
     }
-    
     params.SowEyeLOpen = (params.SowEyeLOpen ?? EYE_OPEN_DEFAULT) * blinkOpen;
     params.SowEyeROpen = (params.SowEyeROpen ?? EYE_OPEN_DEFAULT) * blinkOpen;
     for (const id of Object.keys(params)) params[id] = clampSowParam(id, params[id]);

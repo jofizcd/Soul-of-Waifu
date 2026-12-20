@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { lastChatEmotion } from '../../utils/chat-emotion';
   import { chatStore } from '../../stores/chat.svelte';
   import { charactersStore } from '../../stores/characters.svelte';
   import { i18n } from '../../i18n/translations.svelte';
@@ -10,15 +11,8 @@
   const folder = $derived((chatStore.activeCharacter as any)?.expression_images_folder || '');
   const active = $derived(visual.kind === 'sprite');
   const emotion = $derived.by(() => {
-    const msgs = chatStore.messages;
-    for (let i = msgs.length - 1; i >= 0; i--) {
-      const m = msgs[i];
-      if (m.sender !== 'user') return m.emotion || 'neutral';
-    }
-    const shard: any = charactersStore.activeShard;
-    const activeChat = shard?.chats?.[shard?.current_chat || 'default'];
-    if (activeChat?.current_emotion) return activeChat.current_emotion;
-    return 'neutral';
+    const shard = charactersStore.activeShard;
+    return lastChatEmotion(chatStore.messages, shard?.chats?.[shard.current_chat || 'default']?.current_emotion);
   });
   const emotionImage = new EmotionImageSource();
   const src = $derived(emotionImage.src);

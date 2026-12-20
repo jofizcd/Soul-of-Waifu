@@ -417,8 +417,8 @@ export function inferLayerSlot(
   if (layer.group === 'hair_front') return 'hair_front';
   if (layer.group === 'hair_side') return 'hair_side';
   if (layer.group === 'hair_back') return 'hair_back';
-  if (layer.group === 'body') return 'torso';
   if (idLow === 'portrait' || idLow === 'base' || layer.group === 'head') return 'head_base';
+  if (layer.group === 'body') return 'torso';
 
   return 'custom';
 }

@@ -416,7 +416,7 @@ impl BackupService {
             for entry in entries.flatten() {
                 let p = entry.path();
                 let fname = p.file_name().unwrap_or_default().to_string_lossy().to_string();
-                if fname.starts_with('.') {
+                if fname.starts_with('.') || (base_rel.starts_with("app/data/soul_memory/") && fname == "backups") {
                     continue;
                 }
                 let next_rel = format!("{}/{}", base_rel.trim_end_matches('/'), fname);

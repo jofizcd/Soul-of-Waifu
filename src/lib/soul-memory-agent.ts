@@ -1,3 +1,4 @@
+import { memoryLimit, memoryFloors, type MemoryTask } from './utils/memory-limits';
 import { withoutRefs, evidenceId } from './utils/memory-reference';
 import { charactersStore, getMirrorShard } from './stores/characters.svelte';
 import { settingsStore } from './stores/settings.svelte';
@@ -5,7 +6,7 @@ import { memoryStore, type SoulMemoryResponse } from './stores/memory.svelte';
 import { sow_toast } from './stores/toast.svelte';
 import { i18n } from './i18n/translations.svelte';
 import { invoke } from '@tauri-apps/api/core';
-import { sendSummary, resolveLocalEndpoint, resolveChatProvider, resolveAgentMaxTokens } from './api/chat-client';
+import { sendSummaryDetailed, resolveLocalEndpoint, resolveChatProvider, resolveAgentMaxTokens } from './api/chat-client';
 import { getCharacterShard, isTauri, updateSoulMemory } from './ipc';
 import { appLogger } from './utils/logger';
 import { resolveContextSize } from './core/context';
@@ -1995,31 +1996,35 @@ export function buildAgentSnapshot(provider: string | null | undefined = charact
   };
 }
 
-export const ROUTER_MAX_TOKENS = 2048;
-export const ARCHIVIST_MAX_TOKENS = 1024;
-export const DIARY_MAX_TOKENS = 800;
-
-
-
-
+export const ROUTER_MAX_TOKENS = memoryFloors.router;
+export const ARCHIVIST_MAX_TOKENS = memoryFloors.archivist;
+export const DIARY_MAX_TOKENS = memoryFloors.diary;
 export const SOUL_MEMORY_MAX_BATCHES_PER_RUN = 6;
 
-
-export function routerMaxTokens(): number {
-  const llm: any = (settingsStore as any)?.localLlm;
-  return resolveAgentMaxTokens(llm?.maxTokens, ROUTER_MAX_TOKENS);
+function taskLimit(task: MemoryTask, manual = false) {
+  return memoryLimit(task, settingsStore.modules.soulMemoryOutputTokens,
+    Number(settingsStore.localLlm.maxTokens), agentContextLimit(), manual);
 }
+export function routerMaxTokens() { return taskLimit('router', true); }
+export function archivistMaxTokens() { return taskLimit('archivist', true); }
+export function diaryMaxTokens() { return taskLimit('diary', true); }
 
+class MemoryGenerationError extends Error {}
 
-export function archivistMaxTokens(): number {
-  const llm: any = (settingsStore as any)?.localLlm;
-  return resolveAgentMaxTokens(llm?.maxTokens, ARCHIVIST_MAX_TOKENS);
-}
-
-
-export function diaryMaxTokens(): number {
-  const llm: any = (settingsStore as any)?.localLlm;
-  return resolveAgentMaxTokens(llm?.maxTokens, DIARY_MAX_TOKENS);
+async function sendMemorySummary(
+  messages: {role:'system'|'user'; content:string}[],
+  snapshot: Parameters<typeof sendSummaryDetailed>[1],
+  signal: AbortSignal | undefined,
+  opts: NonNullable<Parameters<typeof sendSummaryDetailed>[3]>,
+): Promise<string> {
+  const options = {...opts, strictMaxTokens:true};
+  let result = await sendSummaryDetailed(messages, snapshot, signal, options);
+  if (result.reason === 'length') {
+    const compact = { role:'user' as const, content:'Rewrite more concisely within the available output budget. Preserve the requested language, format and required fields.' };
+    result = await sendSummaryDetailed([...messages, compact], snapshot, signal, options);
+  }
+  if (!result.ok) throw new MemoryGenerationError('Memory generation failed: ' + result.reason);
+  return result.text;
 }
 
 
@@ -2194,9 +2199,13 @@ export async function updateAfterResponse(
     const profilerPrompt = parts.user ? userProfilerSystem(charName, userName) : '';
     const contextLimit = agentContextLimit();
     const systemTokens = Math.ceil(Math.max(routerPrompt.length, profilerPrompt.length) / 3);
-    const responseBudget = Math.max(256, Math.min(routerMaxTokens(), Math.floor(contextLimit / 4)));
+    const responseBudget = Math.min(Math.floor(contextLimit / 2),
+      Math.max(parts.character || parts.topics ? taskLimit('router') : 0,
+        parts.user ? taskLimit('profiler') : 0, parts.diary ? taskLimit('diary') : 0,
+        parts.reflection ? taskLimit('reflection') : 0, parts.topics ? taskLimit('archivist') : 0));
     const inputBudget = Math.max(0, contextLimit - systemTokens - responseBudget - 96);
-    const maxDeltaChars = Math.max(2200, Math.floor(inputBudget * 2));
+    if (!inputBudget) return autoNote('error', 'Insufficient context for Soul Memory input');
+    const maxDeltaChars = Math.max(1, Math.floor(inputBudget * 2));
 
     let prep: PreparePayload | null;
     try {
@@ -2229,10 +2238,10 @@ export async function updateAfterResponse(
     const allChanges: string[] = [];
     let payload: PreparePayload = prep;
     const jsonRetry = '\nReturn a single valid JSON object, no reasoning or markdown. Use double quotes and escape embedded quotes. Omit unchanged optional fields. Keep each addition short. End the object with "complete": true. Never put references inside text.';
-  const ask = (system: string, context: string, maxTokens = responseBudget) => sendSummary(
+    const ask = (system: string, context: string, task: MemoryTask = 'router') => memoryStore.trackTask(task, () => sendMemorySummary(
       [{ role: 'system', content: system }, { role: 'user', content: context }],
-      snapshot, undefined, { maxTokens: Math.min(maxTokens, responseBudget), stop: [], temperature:0.1 },
-    );
+      snapshot, undefined, { maxTokens: taskLimit(task), stop: [], temperature:0.1 },
+    ));
 
     for (let batchNumber = 0; batchNumber < SOUL_MEMORY_MAX_BATCHES_PER_RUN; batchNumber++) {
       if (!payload.batch_stamp || !payload.delta_messages.length) break;
@@ -2288,11 +2297,12 @@ export async function updateAfterResponse(
             { text: `=== CURRENT USER PROFILE & RELATIONSHIP STATE (USER.md) ===\n${payload.user_profile || '(empty)'}`, weight: 1 },
             { text: `=== RECENT MESSAGES (delta) ===\n${dialogue}`, weight: 100 },
           ], inputBudget);
-        let profile = parseUserProfilerResponse(await ask(profilerPrompt, profileInput) || '');
-        if(profile.parseFailed || (!profile.complete && !profile.noChange)) profile = parseUserProfilerResponse(await ask(profilerPrompt + jsonRetry,profileInput) || '');
+          let profile = parseUserProfilerResponse(await ask(profilerPrompt, profileInput, 'profiler') || '');
+          if(profile.parseFailed || (!profile.complete && !profile.noChange)) profile = parseUserProfilerResponse(await ask(profilerPrompt + jsonRetry,profileInput, 'profiler') || '');
           if (profile.parseFailed || (!profile.complete && !profile.noChange)) throw new Error('incomplete or invalid user profile');
           patch = profile.noChange ? {} : profile.patch;
         } catch (error) {
+          if (error instanceof MemoryGenerationError) throw error;
           patch = relationshipOnlyPatch(router?.userPatch);
           if (!Object.keys(patch).length) throw error;
         }
@@ -2314,17 +2324,25 @@ export async function updateAfterResponse(
         if (!filename || handled.has(filename.toLowerCase())) continue;
         handled.add(filename.toLowerCase());
         if (actionType === 'DELETE') {
-          if (!resolved) continue;
-          operations.push({ kind: 'delete', fileName: resolved });
+          continue;
         } else {
           const existing = current.topics.find((topic) => topic.file_name === resolved)?.content || '';
-          const system = archivistSystem(charName, filename, String(action.summary || ''), actionType);
+          if (/^diary_|^reflections(?:\.md)?$/i.test(filename)) continue;
+          const system = archivistSystem(charName, filename, String(action.summary || ''), actionType)
+            + (existing ? '\nReturn only new facts, one per line. Existing facts are retained automatically. Record corrections as dated changes.' : '');
           const input = `=== MEMORY INDEX ===\n${charMd.slice(0, 2500)}\n\n=== EXISTING TOPIC ===\n${existing || '(new topic)'}\n\n=== RECENT MESSAGES (delta) ===\n${dialogue}`;
-          let content = extractTopicContent(await ask(system, input, archivistMaxTokens()) || '');
+          let content = extractTopicContent(await ask(system, input, 'archivist') || '');
           if (!content || diaryLanguageIssue(content, dialogue)) {
-            content = extractTopicContent(await ask(system, input + '\n\n' + memoryLanguageRetryNote(dialogue), archivistMaxTokens()) || '');
+            content = extractTopicContent(await ask(system, input + '\n\n' + memoryLanguageRetryNote(dialogue), 'archivist') || '');
           }
           if (!content || diaryLanguageIssue(content, dialogue)) throw new Error(`Archivist could not write ${filename}; batch retained for retry`);
+          if (existing.trim()) {
+            const known = new Set(existing.split('\n').map(line => line.trim()));
+            const additions = content.split('\n').map(line => line.trim())
+              .filter(line => line && !line.startsWith('#') && !known.has(line));
+            if (!additions.length) continue;
+            content = existing.trimEnd() + '\n\n## ' + date + '\n' + additions.join('\n');
+          }
           operations.push({ kind: 'save', fileType: `topic:${filename.replace(/\.md$/i, '')}`, content: topicImportanceMarker(action.importance) + content });
         }
         changes.push(`topic:${filename}`);
@@ -2335,21 +2353,17 @@ export async function updateAfterResponse(
         reflectionMeter += plans.reduce((sum, action) => sum + (Number(action.importance) || 5), 0)
           + changes.filter((change) => /^(index|user):/.test(change)).length;
         if (reflectionMeter >= SOUL_MEMORY_REFLECTION_THRESHOLD) {
-          try {
-            const raw = await ask(reflectionSystem(charName, userName),
-              `=== CHARACTER MEMORY ===\n${charMd.slice(0, 3000)}\n\n=== USER PROFILE ===\n${userMd.slice(0, 2000)}\n\n=== RECENT MESSAGES ===\n${dialogue}`);
-            const lines = (raw || '').split('\n').map((line) => line.trim())
-              .filter((line) => /\[source:\s*[^\]]+\]/i.test(line) && !diaryLanguageIssue(line, dialogue));
-            if (lines.length) {
-              const previous = current.topics.find((topic) => topic.name.toLowerCase() === REFLECTIONS_TOPIC)?.content || '';
-              const content = `${previous.trimEnd()}\n\n## ${date}\n${lines.join('\n')}`.trim().slice(-6000);
-              operations.push({ kind: 'save', fileType: `topic:${REFLECTIONS_TOPIC}`, content: topicImportanceMarker(9) + content });
-              changes.push('reflection');
-            }
-            reflectionMeter = 0;
-          } catch (error) {
-            appLogger.warn('soulmem', `Reflection failed: ${String(error)}`);
+          const raw = await ask(reflectionSystem(charName, userName),
+            `=== CHARACTER MEMORY ===\n${charMd.slice(0, 3000)}\n\n=== USER PROFILE ===\n${userMd.slice(0, 2000)}\n\n=== RECENT MESSAGES ===\n${dialogue}`, 'reflection');
+          const lines = (raw || '').split('\n').map((line) => line.trim())
+            .filter((line) => /\[source:\s*[^\]]+\]/i.test(line) && !diaryLanguageIssue(line, dialogue));
+          if (lines.length) {
+            const previous = current.topics.find((topic) => topic.name.toLowerCase() === REFLECTIONS_TOPIC)?.content || '';
+            const content = `${previous.trimEnd()}\n\n## ${date}\n${lines.join('\n')}`.trim();
+            operations.push({ kind: 'save', fileType: `topic:${REFLECTIONS_TOPIC}`, content: topicImportanceMarker(9) + content });
+            changes.push('reflection');
           }
+          reflectionMeter = 0;
         }
       }
 
@@ -2360,25 +2374,21 @@ export async function updateAfterResponse(
         if (modules.soulMemoryDiaryMode === 'meaningful' && !force && !meaningful && diarySkips < DIARY_MAX_SKIPS) {
           diarySkips++;
         } else {
-          try {
-            const system = diarySystem(charName, userName);
-            const diaryDialogue = newMessages.filter((message) => message.content.trim()).map((message) =>
-              `${message.role === 'user' ? userName : charName}: ${message.content}`).join('\n').slice(-6000);
-            const input = `=== YOUR CORE MEMORY ===\n${charMd.slice(0, 1500)}\n\n=== RECENT DIALOGUE ===\n${diaryDialogue}`;
-            const clean = (text: string) => text.replace(/^```(?:json|markdown|text)?\s*|```$/gim, '').trim();
-            let entry = clean(await ask(system, input, diaryMaxTokens()) || '');
-            if (!isValidDiaryEntry(entry, charName, userName, diaryDialogue)) {
-              const issue = diaryLanguageIssue(entry, diaryDialogue) ? 'language-mismatch' : diaryPerspectiveIssue(entry, charName, userName);
-              entry = clean(await ask(system, input + '\n\n' + diaryRetryInstruction(charName, userName, issue, diaryDialogue), diaryMaxTokens()) || '');
-            }
-            if (isValidDiaryEntry(entry, charName, userName, diaryDialogue)) {
-              operations.push({ kind: 'diary', content: withoutRefs(entry) });
-              changes.push('diary');
-            }
-            diarySkips = 0;
-          } catch (error) {
-            appLogger.warn('soulmem', `Diary generation failed: ${String(error)}`);
+          const system = diarySystem(charName, userName);
+          const diaryDialogue = newMessages.filter((message) => message.content.trim()).map((message) =>
+            `${message.role === 'user' ? userName : charName}: ${message.content}`).join('\n').slice(-6000);
+          const input = `=== YOUR CORE MEMORY ===\n${charMd.slice(0, 1500)}\n\n=== RECENT DIALOGUE ===\n${diaryDialogue}`;
+          const clean = (text: string) => text.replace(/^```(?:json|markdown|text)?\s*|```$/gim, '').trim();
+          let entry = clean(await ask(system, input, 'diary') || '');
+          if (!isValidDiaryEntry(entry, charName, userName, diaryDialogue)) {
+            const issue = diaryLanguageIssue(entry, diaryDialogue) ? 'language-mismatch' : diaryPerspectiveIssue(entry, charName, userName);
+            entry = clean(await ask(system, input + '\n\n' + diaryRetryInstruction(charName, userName, issue, diaryDialogue), 'diary') || '');
           }
+          if (isValidDiaryEntry(entry, charName, userName, diaryDialogue)) {
+            operations.push({ kind: 'diary', content: withoutRefs(entry) });
+            changes.push('diary');
+          } else throw new Error('Invalid diary entry; batch retained for retry');
+          diarySkips = 0;
         }
       }
 
@@ -2503,7 +2513,7 @@ export async function generateDiaryWithLlm(charName: string, chatId?: string): P
     { role: 'system', content: sysPrompt },
     { role: 'user', content: userContent },
   ];
-  const raw = await sendSummary(base as any, snapshot as any, undefined, {
+  const raw = await sendMemorySummary(base as any, snapshot as any, undefined, {
     maxTokens: diaryMaxTokens(),
     stop: [],
   });
@@ -2525,7 +2535,7 @@ export async function generateDiaryWithLlm(charName: string, chatId?: string): P
       ),
     },
   ];
-  const raw2 = await sendSummary(retry as any, snapshot as any, undefined, {
+  const raw2 = await sendMemorySummary(retry as any, snapshot as any, undefined, {
     maxTokens: diaryMaxTokens(),
     stop: [],
   });
@@ -2571,6 +2581,7 @@ export async function applyStageDigestToCoreMemory(
     const snapshot = buildAgentSnapshot();
     const date = todayIso();
 
+    await invoke('soul_memory_snapshots', {character:name,chat:targetChatId,create:true});
     memoryStore.charName = name;
     memoryStore.chatId = targetChatId;
     await memoryStore.loadMemory(name, targetChatId);
@@ -2585,7 +2596,7 @@ export async function applyStageDigestToCoreMemory(
       `topic file — do NOT copy the whole log. If nothing is durable, output {"no_change": true}.\n\n` +
       digest.slice(0, 6000);
 
-    const raw = await sendSummary(
+    const raw = await memoryStore.trackTask('router', () => sendMemorySummary(
       [
         { role: 'system', content: system },
         { role: 'user', content: userContent },
@@ -2593,7 +2604,7 @@ export async function applyStageDigestToCoreMemory(
       snapshot as any,
       undefined,
       { maxTokens: routerMaxTokens(), stop: [] },
-    );
+    ));
     if (!raw || !raw.trim()) return { status: 'parse_failed', detail: 'empty router output' };
     const router = parseRouterResponse(raw);
     if (router.parseFailed || !router) return { status: 'parse_failed', detail: 'unparsable router JSON' };

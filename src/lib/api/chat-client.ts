@@ -1,3 +1,4 @@
+import { inspectRequest, type RequestView } from '../utils/request-inspector';
 import type { LlmMessage } from '../utils/prompt-engine';
 import {
   resolveEnabledTools,
@@ -98,6 +99,8 @@ export function resolveChatProvider(
     ?? 'Local LLM';
 }
 export interface StreamCallbacks {
+  onRequest?: (view: RequestView) => void;
+  onFinish?: (reason: string) => void;
   onUsage?: (usage: { output: number; speed: number; server: boolean }) => void;
   onText: (delta: string, full: string) => void;
   onThought?: (delta: string, full: string) => void;
@@ -809,6 +812,7 @@ export async function fetchOpenAiSse(
   let streamText = '';
   let streamThought = '';
   let sawTerminal = false;
+  const finishRequest = genSpeedStore.beginRequest(provider);
   try {
     let response: Response | null = null;
     let lastNetErr: unknown = null;
@@ -816,6 +820,7 @@ export async function fetchOpenAiSse(
     for (let attempt = 1; ; attempt++) {
       lastNetErr = null;
       try {
+        cb.onRequest?.(inspectRequest(payload));
         response = await providerFetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...headers },
@@ -875,6 +880,7 @@ export async function fetchOpenAiSse(
           throw new Error(`LLAMA_${msg}`);
         }
         const finish = (parsed as any)?.choices?.[0]?.finish_reason;
+        if (finish) cb.onFinish?.(finish);
         if (
           finish === 'stop' ||
           finish === 'length' ||
@@ -1026,6 +1032,7 @@ export async function fetchOpenAiSse(
     if (err && (err.name === 'AbortError')) throw new Error('ABORTED');
     throw err;
   } finally {
+    finishRequest();
     cb.signal?.removeEventListener('abort', onAbort);
   }
 }
@@ -1284,7 +1291,9 @@ export async function fetchAnthropicSse(
   const toolSlots: Array<{ id: string; name: string; args: string }> = [];
   const provider = typeof timeouts?.method === 'string' ? timeouts.method : 'Anthropic';
   const meter = genSpeedStore.measure(provider);
+  const finishRequest = genSpeedStore.beginRequest(provider);
   try {
+    cb.onRequest?.(inspectRequest(payload));
     const response = await providerFetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...headers },
@@ -1304,7 +1313,7 @@ export async function fetchAnthropicSse(
       let evt: any;
       try { evt = JSON.parse(data); } catch { return false; }
       if (evt.type === 'message_start') meter.usage(evt.message?.usage);
-      if (evt.type === 'message_delta') meter.usage(evt.usage);
+      if (evt.type === 'message_delta') { meter.usage(evt.usage); if (evt.delta?.stop_reason) cb.onFinish?.(evt.delta.stop_reason); }
       if (evt.type === 'content_block_start' && evt.content_block?.type === 'tool_use') {
         const idx = typeof evt.index === 'number' ? evt.index : toolSlots.length;
         while (toolSlots.length <= idx) toolSlots.push({ id: '', name: '', args: '' });
@@ -1383,6 +1392,7 @@ export async function fetchAnthropicSse(
     }
     throw err;
   } finally {
+    finishRequest();
     cb.signal?.removeEventListener('abort', onAbort);
   }
 }
@@ -1434,7 +1444,7 @@ async function sendViaActiveProviderOnce(
       : (Number(resolved.extraBody?.max_tokens) || Number(snapshot.maxTokens) || 4096);
   const maxTokens = clampGenerationTokens(
     providerMaxTokens,
-    opts?.promptTokens,
+    opts?.promptTokens ?? (estimatePromptTokens(messages) + 4 * messages.length),
     snapshot.contextSize,
   );
 
@@ -1489,6 +1499,7 @@ async function sendViaActiveProviderOnce(
 
 
 export interface SummaryCallOpts {
+  strictMaxTokens?: boolean;
   frequencyPenalty?: number;
   presencePenalty?: number;
   maxTokens?: number;
@@ -1540,8 +1551,10 @@ export async function sendSummaryDetailed(
   signal?: AbortSignal,
   opts?: SummaryCallOpts,
 ): Promise<SummaryCallResult> {
+  let finishRequest: (() => void) | undefined;
   try {
     const resolved = resolveActiveProvider(snapshot);
+    finishRequest = genSpeedStore.beginRequest(resolved.method);
 
 
     const defaultTimeout = resolved.method === 'Local LLM' ? 600_000 : 120_000;
@@ -1718,7 +1731,7 @@ export async function sendSummaryDetailed(
       };
     };
     let answer = readAnswer();
-    if (!answer.text && answer.finish !== 'length' && Number.isFinite(answer.used) &&
+    if (!opts?.strictMaxTokens && !answer.text && answer.finish !== 'length' && Number.isFinite(answer.used) &&
         answer.used >= Math.max(1, Math.floor(maxTokens * 0.9))) {
 
 
@@ -1742,12 +1755,11 @@ export async function sendSummaryDetailed(
     }
     const finish = answer.finish;
     const text = answer.text;
-    if (finish === 'length') {
+    if (finish === 'length' || finish === 'max_tokens') {
       appLogger.warn(
         'chat-client',
         `sendSummary truncated (finish_reason=length, max_tokens=${maxTokens}). ` +
-          `Raise Settings → LLM → maxTokens (Soul Memory Router floor is 2048). Raw preview: ` +
-          `${text.slice(0, 120)}`,
+          'Check generation limits and context size.',
       );
       return { ok: false, text, reason: 'length', error: 'max_tokens reached' };
     }
@@ -1766,6 +1778,8 @@ export async function sendSummaryDetailed(
     const message = String((err as any)?.message || err || 'request failed');
     const reason: SummaryFailureReason = looksLikeContextOverflow(message) ? 'context' : 'network';
     return { ok: false, text: '', reason, error: message.slice(0, 300) };
+  } finally {
+    finishRequest?.();
   }
 }
 
@@ -1800,6 +1814,8 @@ export interface ToolExecutionRecord {
 }
 
 export interface ToolLoopEvents {
+  onRequest?: (view: RequestView) => void;
+  onFinish?: (reason: string) => void;
   onText?: (delta: string, full: string) => void;
   onThought?: (delta: string, full: string) => void;
   onToolCall?: (call: { id: string; name: string; args: unknown }) => void;
@@ -1809,6 +1825,7 @@ export interface ToolLoopEvents {
 }
 
 export interface ToolLoopOptions {
+  overflowRecovery?: OverflowRecovery;
 
   maxIterations?: number;
 
@@ -1841,6 +1858,11 @@ export interface ToolLoopResult {
   toolCalls?: CollectedToolCall[];
 }
 
+
+export function estimateToolSchemaTokens(anthropic: boolean, ids = safeEnabledToolIds()) {
+  const definitions = anthropic ? toAnthropicToolsWithExternal(ids) : toOpenAIFunctionsWithExternal(ids);
+  return definitions.length ? estimateTokenCount(JSON.stringify(definitions)) : 0;
+}
 
 export function shouldUseToolLoop(snapshot: ProviderSettingsSnapshot): boolean {
   try {
@@ -1887,6 +1909,8 @@ export async function runToolLoop(
   const emitThought = opts?.onThought ?? onEvent?.onThought;
 
   const working: ChatCompletionMessage[] = [...(messages as ChatCompletionMessage[])];
+  let originalLength = working.length;
+  const schemaTokens = estimateToolSchemaTokens(resolved.kind === 'anthropic-sse', toolIds);
   const toolResults: ToolExecutionRecord[] = [];
   const allCalls: CollectedToolCall[] = [];
   let finalText = '';
@@ -1904,6 +1928,7 @@ export async function runToolLoop(
     roundEmitted = false;
 
     const roundCb: StreamCallbacks = {
+      onRequest: onEvent?.onRequest, onFinish: onEvent?.onFinish,
       sessionId: onEvent?.sessionId,
       signal,
       onText: (delta: string, full: string) => {
@@ -1936,7 +1961,7 @@ export async function runToolLoop(
         throw new Error('VISION_UNAVAILABLE');
       }
 
-      const roundPromptTokens = estimatePromptTokens(roundMessages);
+      const roundPromptTokens = estimatePromptTokens(roundMessages) + schemaTokens + 4 * roundMessages.length;
       const roundMaxTokens = clampGenerationTokens(
         Number(resolved.extraBody?.max_tokens) || Number(snapshot.maxTokens) || 4096,
         roundPromptTokens,
@@ -2003,6 +2028,13 @@ export async function runToolLoop(
         }
         break;
       } catch (err) {
+        if (looksLikeContextOverflow(err) && opts?.overflowRecovery && attempt < 3) {
+          const smaller = opts.overflowRecovery.rebuild(attempt + 1);
+          if (!smaller?.length) throw err;
+          working.splice(0, originalLength, ...smaller as ChatCompletionMessage[]);
+          originalLength = smaller.length;
+          continue;
+        }
         if (looksLikeContextOverflow(err) && attempt < 3 && working.length > 2) {
 
 
@@ -2120,13 +2152,14 @@ export async function chatSendWithTools(
   cb: StreamCallbacks,
   opts?: ChatRequestOpts,
 ): Promise<{ text: string; thought: string; fallback: boolean; toolCalls?: CollectedToolCall[]; toolResults?: ToolExecutionRecord[] }> {
-  if (!shouldUseToolLoop(snapshot)) {
+  if (opts?.disableTools || !shouldUseToolLoop(snapshot)) {
     return sendViaActiveProvider(messages, snapshot, cb, opts);
   }
   const loop = await runToolLoop(
     messages,
     snapshot,
     {
+      onRequest: cb.onRequest, onFinish: cb.onFinish,
       onText: cb.onText,
       onThought: cb.onThought,
       signal: cb.signal,
@@ -2135,6 +2168,7 @@ export async function chatSendWithTools(
       onToolResult: opts?.onToolResult,
     },
     {
+      overflowRecovery: opts?.overflowRecovery,
       enabledTools: opts?.enabledTools,
       allowToolImages: opts?.allowToolImages,
       approve: opts?.approveTool as ToolLoopOptions['approve'],

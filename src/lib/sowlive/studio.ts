@@ -1163,6 +1163,11 @@ function cloneValue(value: unknown, seen: WeakMap<object, unknown>): unknown {
 }
 export async function renderProjectCover(project: SowStudioProject, maxSide = 512): Promise<Blob | null> {
   if (typeof document === 'undefined') return null;
+  try {
+    const { modelCover } = await import('./preview');
+    const cover = await modelCover({ kind: 'files', files: projectToFiles(project) }, maxSide);
+    if (cover) return cover;
+  } catch {}
   const visible = project.layers.filter((l) => l.visible);
   if (visible.length === 0) return null;
   const scale = Math.min(1, maxSide / Math.max(1, project.canvasW, project.canvasH));

@@ -99,7 +99,7 @@
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     let w = Math.max(1, window.innerWidth);
     let h = Math.max(1, window.innerHeight);
     const area = () => w * h;
@@ -221,7 +221,9 @@
     const resize = () => {
       const nw = Math.max(1, window.innerWidth);
       const nh = Math.max(1, window.innerHeight);
-      if (nw === w && nh === h) return;
+      const nextDpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      if (nw === w && nh === h && dpr === nextDpr) return;
+      dpr = nextDpr;
       const sx = nw / w;
       w = nw;
       h = nh;
@@ -233,6 +235,7 @@
       canvas.width = Math.max(1, Math.floor(w * dpr));
       canvas.height = Math.max(1, Math.floor(h * dpr));
       seed();
+      if (reduceMotion) draw(1200, 0, performance.now());
     };
     canvas.width = Math.max(1, Math.floor(w * dpr));
     canvas.height = Math.max(1, Math.floor(h * dpr));
@@ -461,6 +464,6 @@
 
 <canvas
   bind:this={canvasEl}
-  class="absolute inset-0 -z-10 pointer-events-none"
+  class="absolute inset-0 w-full h-full -z-10 pointer-events-none"
   aria-hidden="true"
 ></canvas>

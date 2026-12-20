@@ -155,7 +155,7 @@ fn write_file(character: &str, dir: &Path, name: &str, content: Option<&str>) ->
             )),
         };
         let text = content.unwrap_or(&default_text);
-        fs::write(core.join(name), text).map_err(|e| e.to_string())?;
+        StorageService::atomic_write_bytes(&core.join(name), text.as_bytes())?;
         if name == "MEMORY.md" {
             let state = MemoryService::parse_char_markdown(text, character);
             return StorageService::atomic_write_json(&core.join("MEMORY.json"), &state);
@@ -168,7 +168,7 @@ fn write_file(character: &str, dir: &Path, name: &str, content: Option<&str>) ->
     }).ok_or("Invalid memory topic path")?;
     let path = dir.join("topics").join(name);
     if let Some(text) = content {
-        fs::write(path, text).map_err(|e| e.to_string())?;
+        StorageService::atomic_write_bytes(&path, text.as_bytes())?;
         let (importance, _) = MemoryService::split_topic_importance(text);
         MemoryService::refresh_episode_meta(dir, name, importance);
     } else {
@@ -239,15 +239,7 @@ fn reconcile_history(character: &str, dir: &Path, history: &mut History, message
     let index = first_invalid_batch(&history.batches, messages);
     if index < history.batches.len() {
         let replay_until = history.batches.last().map_or(0, |batch| batch.end).min(messages.len());
-        let before = snapshot(character, dir)?;
-        let mut restored = before.clone();
-        undo_batches(&mut restored, &history.batches[index..]);
         let start = history.batches[index].start.min(messages.len());
-        history.pending = Some(before.clone());
-        write_history(dir, history)?;
-        for (name, change) in difference(&before, &restored) {
-            write_file(character, dir, &name, change.after.as_deref())?;
-        }
         if index == 0 { history.base = Some(start); }
         history.batches.truncate(index);
         history.replay_until = replay_until;
@@ -319,6 +311,7 @@ pub(super) fn prepare(character: &str, dir: &Path, messages: &[Message], batch: 
             history
         }
     };
+    save_point(character, dir)?;
     let (include_start, limit, _) = MemoryService::delta_window(messages.len(), start, MEM_MAX_DELTA_MSGS, MEM_MSG_OVERLAP);
     let max_chars = max_delta_chars.unwrap_or(7000).clamp(MEM_MAX_MSG_CHARS + 128, 24_000);
     let mut budget = max_chars.min(max_chars.saturating_sub(messages[include_start..start].iter()
@@ -416,4 +409,100 @@ pub(super) fn copy(character: &str, from: Option<&str>, to: &str) -> Result<usiz
     for (name, content) in &files { write_file(character, &target, name, Some(content))?; }
     write_history(&target, &inherited_history)?;
     Ok(files.len())
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavePoint {
+    files: Snapshot,
+    #[serde(default)]
+    absent_core: Vec<String>,
+    history: Option<History>,
+    tracker: Option<String>,
+    episodes: Option<String>,
+}
+
+fn archive(dir: &Path) -> std::path::PathBuf {
+    let key: Vec<_> = dir.components().rev().take(4).map(|part| part.as_os_str().to_string_lossy()).collect();
+    super::PathResolver::resolve_write(&format!("app/soul_memory_snapshots/{}", hash(&key)))
+}
+
+fn capture(character: &str, dir: &Path) -> Result<SavePoint, String> {
+    let files = snapshot(character, dir)?;
+    let absent_core = CORE_FILES.iter().filter(|name| !files.contains_key(**name))
+        .map(|name| name.to_string()).collect();
+    Ok(SavePoint {
+        files,
+        absent_core,
+        history: read_history(dir)?,
+        tracker: read_file(&dir.join("last_mem_update.txt"))?,
+        episodes: read_file(&dir.join("topics/_episodes.json"))?,
+    })
+}
+
+fn points(dir: &Path) -> Result<Vec<String>, String> {
+    let path = archive(dir);
+    if !path.exists() { return Ok(vec![]); }
+    let mut ids = Vec::new();
+    for entry in fs::read_dir(path).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if !entry.file_type().map_err(|e| e.to_string())?.is_file() { continue; }
+        let name = entry.file_name();
+        if let Some(id) = name.to_string_lossy().strip_suffix(".json").filter(|id| id.parse::<u64>().is_ok()) {
+            ids.push(id.to_owned());
+        }
+    }
+    ids.sort_unstable_by(|a,b| b.cmp(a));
+    Ok(ids)
+}
+
+fn save_point(character: &str, dir: &Path) -> Result<SavePoint, String> {
+    let point = capture(character,dir)?;
+    let path = archive(dir);
+    fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+    let ids = points(dir)?;
+    let mut id = chrono::Utc::now().timestamp_millis();
+    while path.join(format!("{id}.json")).exists() { id += 1; }
+    StorageService::atomic_write_json(&path.join(format!("{id}.json")), &point)?;
+    for old in ids.iter().skip(19) { let _ = fs::remove_file(path.join(format!("{old}.json"))); }
+    Ok(point)
+}
+
+fn restore_point(character: &str, dir: &Path, mut point: SavePoint) -> Result<(), String> {
+    localize_core(character, dir)?;
+    fs::create_dir_all(dir.join("topics")).map_err(|e| e.to_string())?;
+    restore_snapshot(character, dir, &point.files)?;
+    for (name, value) in [("last_mem_update.txt",point.tracker),("topics/_episodes.json",point.episodes)] {
+        let path = dir.join(name);
+        if let Some(text) = value {
+            StorageService::atomic_write_bytes(&path,text.as_bytes())?;
+        } else if path.exists() {
+            fs::remove_file(path).map_err(|e| e.to_string())?;
+        }
+    }
+    let mut history = point.history.take().unwrap_or_default();
+    history.epoch = uuid::Uuid::new_v4().to_string();
+    write_history(dir,&history)
+}
+
+pub(super) fn snapshots(character: &str, chat: Option<&str>, restore: Option<String>, create: bool) -> Result<Vec<String>, String> {
+    let _guard = HISTORY_LOCK.lock().map_err(|e| e.to_string())?;
+    let dir = MemoryService::resolve_memory_dir(character,chat);
+    if let Some(id) = restore {
+        if !points(&dir)?.contains(&id) { return Err("Snapshot not found".into()); }
+        let bytes = fs::read(archive(&dir).join(format!("{id}.json"))).map_err(|e| e.to_string())?;
+        let point: SavePoint = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        if !CORE_FILES.iter().all(|name| {
+            point.files.contains_key(*name) != point.absent_core.iter().any(|missing| missing == name)
+        }) {
+            return Err("Incomplete snapshot".into());
+        }
+        let before = save_point(character,&dir)?;
+        if let Err(error) = restore_point(character,&dir,point) {
+            restore_point(character,&dir,before)?;
+            return Err(error);
+        }
+    } else if create {
+        save_point(character,&dir)?;
+    }
+    points(&dir)
 }

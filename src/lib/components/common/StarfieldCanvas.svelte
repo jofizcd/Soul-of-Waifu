@@ -39,7 +39,7 @@
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     let w = Math.max(1, window.innerWidth);
     let h = Math.max(1, window.innerHeight);
     const rand = (a: number, b: number): number => a + Math.random() * (b - a);
@@ -77,7 +77,9 @@
     const resize = () => {
       const nw = Math.max(1, window.innerWidth);
       const nh = Math.max(1, window.innerHeight);
-      if (nw === w && nh === h) return;
+      const scale = Math.min(window.devicePixelRatio || 1, 1.5);
+      if (nw === w && nh === h && canvas.width === Math.floor(nw * scale) && canvas.height === Math.floor(nh * scale) && scale === dpr) return;
+      dpr = scale;
       for (const s of stars) {
         s.x *= nw / w;
         s.y *= nh / h;
@@ -87,8 +89,7 @@
       canvas.width = Math.max(1, Math.floor(w * dpr));
       canvas.height = Math.max(1, Math.floor(h * dpr));
     };
-    resize();
-    window.addEventListener('resize', resize);
+
     const drawStars = (t: number): void => {
       for (const s of stars) {
         const a = Math.min(1, Math.max(0, s.base + s.amp * Math.sin(t * 0.001 * s.speed + s.phase)));
@@ -157,6 +158,17 @@
       drawStars(t);
       if (!reduceMotion) drawMeteors(dt, now);
     };
+    const refresh = () => {
+      resize();
+      draw(1200, 0.016, performance.now());
+    };
+    refresh();
+    const observer = new ResizeObserver(refresh);
+    observer.observe(canvas);
+    window.addEventListener('resize', refresh);
+    window.addEventListener('pageshow', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    canvas.addEventListener('contextrestored', refresh);
     if (reduceMotion) {
       draw(1200, 0.016, performance.now());
     } else {
@@ -171,12 +183,16 @@
     }
     return () => {
       cancelAnimationFrame(raf);
-      window.removeEventListener('resize', resize);
+      observer.disconnect();
+      window.removeEventListener('resize', refresh);
+      window.removeEventListener('pageshow', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+      canvas.removeEventListener('contextrestored', refresh);
     };
   });
 </script>
 <canvas
   bind:this={canvasEl}
-  class="absolute inset-0 -z-10 pointer-events-none"
+  class="absolute inset-0 w-full h-full -z-10 pointer-events-none"
   aria-hidden="true"
 ></canvas>

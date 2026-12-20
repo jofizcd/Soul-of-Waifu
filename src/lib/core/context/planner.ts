@@ -23,7 +23,7 @@ export function computeResponseReserve(
   }
   const hardCap = Math.floor(maxContext * RESERVE_MAX_RATIO);
   const floor = Math.min(MIN_RESPONSE_RESERVE, Math.floor(maxContext * 0.12));
-  if (desired > 0) return Math.min(desired, Math.max(0, maxContext - Math.min(512, Math.ceil(maxContext * 0.1))));
+  if (desired > 0) return Math.min(desired, hardCap);
   const samples = observedReplyTokens
     .filter((n) => Number.isFinite(n) && n > 0)
     .slice(-RESERVE_SAMPLE_WINDOW)
@@ -109,7 +109,7 @@ export function allocateContext(input: ContextAllocationInput): ContextAllocatio
       overflow: false,
     };
   }
-  let reserve = requested > 0 ? requested : computeResponseReserve(maxContext, desiredMaxTokens);
+  let reserve = requested > 0 ? Math.min(requested, Math.floor(maxContext * RESERVE_MAX_RATIO)) : computeResponseReserve(maxContext, desiredMaxTokens);
   const minReserve = Math.max(64, Math.min(MIN_RESPONSE_RESERVE, Math.floor(maxContext * 0.08)));
   if (mandatoryTokens + reserve > maxContext) {
     reserve = Math.max(minReserve, maxContext - mandatoryTokens);

@@ -247,6 +247,10 @@ pub struct SoulMemoryResponse {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemorySearchResult {
+    #[serde(default)]
+    pub diary_index: Option<usize>,
+    #[serde(default)]
+    pub excerpt: bool,
     pub id: String,
     pub title: String,
     pub content: String,

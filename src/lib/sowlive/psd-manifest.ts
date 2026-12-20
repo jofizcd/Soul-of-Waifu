@@ -64,6 +64,7 @@ const FACE_FOLDERS: SowPsdManifest['folders'] = [
 
 const BODY_FOLDERS: SowPsdManifest['folders'] = [
   { path: '#REF', kind: 'ref' },
+  { path: '#ART/neck', kind: 'body' },
   { path: '#ART/torso', kind: 'body' },
   { path: '#ART/shoulder_L', kind: 'body' },
   { path: '#ART/shoulder_R', kind: 'body' },

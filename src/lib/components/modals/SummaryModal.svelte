@@ -16,7 +16,9 @@
   let summaryText = $state('');
   let promptSummaryText = $state('');
   let generating = $state(false);
-  let loaded = $state(false);
+  let loadedKey = $state('');
+  let baseline = $state('');
+  const busy = $derived(generating || chatStore.summarizeInFlight);
   let viewMode = $state<'read' | 'edit'>('read');
   let advancedOpen = $state(false);
   const panelCls = 'rounded-[var(--ui-radius)] border border-[var(--glass-border)] bg-[var(--surface-glass-card)]';
@@ -66,17 +68,23 @@
   }
 
   $effect(() => {
-    if (dialogStore.activeModal.type === 'summary' && !loaded) {
-      const shard: any = charactersStore.activeShard;
-      summaryText = shard?.chats?.[shard.current_chat || 'default']?.summary_text || '';
-      const savedPrompt = (settingsStore as any)?.userData?.prompt_summary;
-      promptSummaryText = savedPrompt && savedPrompt.trim() ? savedPrompt : DEFAULT_SUMMARY_SYSTEM_PROMPT;
-      viewMode = summaryText.trim() ? 'read' : 'edit';
-      loaded = true;
+    if (dialogStore.activeModal.type !== 'summary') {
+      loadedKey = '';
+      return;
     }
-    if (dialogStore.activeModal.type !== 'summary' && loaded) {
-      loaded = false;
+    const shard = charactersStore.activeShard;
+    const key = JSON.stringify([charactersStore.activeCharacterId, meta.chatId]);
+    const saved = shard?.chats?.[meta.chatId]?.summary_text || '';
+    if (loadedKey !== key) {
+      const prompt = (settingsStore as any)?.userData?.prompt_summary;
+      promptSummaryText = prompt?.trim() ? prompt : DEFAULT_SUMMARY_SYSTEM_PROMPT;
+      viewMode = saved.trim() ? 'read' : 'edit';
+      summaryText = saved;
+      loadedKey = key;
+    } else if (summaryText === baseline && saved !== baseline) {
+      summaryText = saved;
     }
+    baseline = saved;
   });
 
   function persistPromptSummary() {
@@ -87,7 +95,11 @@
   async function handleSave() {
 
 
-    await charactersStore.summarizeActiveChat(summaryText.trim(), meta.chatId, meta.lastSeq);
+    if (busy) return;
+    if (!summaryText.trim() && baseline.trim()) return handleClear();
+    if (summaryText !== baseline) {
+      await charactersStore.summarizeActiveChat(summaryText.trim(), meta.chatId, meta.lastSeq);
+    }
     persistPromptSummary();
     sow_toast(t.toasts.saved, 'Summary', 'success', 2000);
     dialogStore.closeModal();
@@ -156,6 +168,7 @@
   }
 
   async function handleClear() {
+    const target = charactersStore.activeShard?.chats?.[meta.chatId];
     const confirmed = await dialogStore.confirm(
       t.confirmClearTitle,
       t.confirmClearText,
@@ -163,16 +176,9 @@
       t.confirmClearNo,
       true,
     );
-    if (!confirmed) return;
-    summaryText = '';
+    if (!confirmed || busy || !target || target !== charactersStore.activeShard?.chats?.[meta.chatId]) return;
     await charactersStore.summarizeActiveChat('', meta.chatId, 0);
-    const shard: any = charactersStore.activeShard;
-    if (shard?.chats?.[meta.chatId]) {
-      shard.chats[meta.chatId].summary_text = '';
-      shard.chats[meta.chatId].last_summarized_sequence = 0;
-      await charactersStore.saveActiveShard();
-    }
-    sow_toast(t.toasts.cleared, 'Summary', 'info', 2000);
+    summaryText = '';
   }
 </script>
 {#if dialogStore.activeModal.type === 'summary'}
@@ -269,13 +275,13 @@
 
       
       <div class="flex items-center justify-between gap-2 pt-2 border-t border-[var(--glass-border)] flex-wrap">
-        <button onclick={handleClear} class={dangerBtn}>
+        <button onclick={handleClear} disabled={busy} class={dangerBtn}>
           <Trash2 class="w-3.5 h-3.5" /><span>{t.clear}</span>
         </button>
         <div class="flex items-center gap-2">
           <button
             onclick={handleCompactAll}
-            disabled={generating}
+            disabled={busy}
             class={ghostBtn}
             use:tooltip={{ text: t.compactAllTip, position: 'top' }}
           >
@@ -287,7 +293,7 @@
           </button>
           <button
             onclick={handleGenerate}
-            disabled={generating}
+            disabled={busy}
             class={ghostBtn}
             use:tooltip={{ text: t.generateViaLlmTip, position: 'top' }}
           >
@@ -297,7 +303,7 @@
               <Sparkles class="w-3.5 h-3.5" /><span>{t.generateViaLlm}</span>
             {/if}
           </button>
-          <button onclick={handleSave} class={primaryBtn}>
+          <button onclick={handleSave} disabled={busy} class={primaryBtn}>
             <Save class="w-3.5 h-3.5" /><span>{t.save}</span>
           </button>
         </div>
