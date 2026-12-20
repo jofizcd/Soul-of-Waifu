@@ -1,4 +1,8 @@
 <script lang="ts">
+  import { theme } from '../../stores/theme.svelte';
+  import NoelSprig from '../common/NoelSprig.svelte';
+  import { memoryTasks } from '../../utils/memory-limits';
+  import { promptText } from '../../i18n/prompt-system';
   import { i18n } from '../../i18n/translations.svelte';
   import { nav, type NavTab } from '../../stores/navigation.svelte';
   import { chatStore } from '../../stores/chat.svelte';
@@ -115,8 +119,10 @@
   const chatGen = $derived(chatStore.isStreaming);
   const stageGen = $derived(stageStore.gmThinking);
   const callGen = $derived(callingStore.streamingAiText !== '');
-  const isGenerating = $derived(chatGen || stageGen || callGen);
+  const memoryTask = $derived(memoryStore.currentTask ?? (memoryStore.isGeneratingDiary ? 'diary' : memoryStore.isAnalyzing ? 'router' : undefined));
+  const isGenerating = $derived(chatGen || stageGen || callGen || chatStore.summarizeInFlight || !!memoryTask || !!genSpeedStore.pendingProvider);
   const genProvider = $derived.by<string>(() => {
+    if (genSpeedStore.pendingProvider) return genSpeedStore.pendingProvider;
     if (chatGen || callGen) return chatStore.activeProviderName || 'Local LLM';
     const sc = stageStore.activeSceneId ? stageStore.scenes[stageStore.activeSceneId] : null;
     return (sc as any)?.conversation_method || chatStore.activeProviderName || 'Local LLM';
@@ -174,6 +180,8 @@
   });
   const statusText = $derived.by(() => {
     const t = i18n.t.sidebar.engine;
+    if (chatStore.summarizeInFlight) return promptText[i18n.localeCode].summary;
+    if (memoryTask) return promptText[i18n.localeCode].tasks[memoryTasks.indexOf(memoryTask)];
     switch (engine.kind) {
       case 'generating': return t.generating;
       case 'error': return t.error;
@@ -287,7 +295,11 @@
                 hover:drop-shadow-[0_0_11px_rgba(255,235,205,0.5)]"
         />
       </div>
-      <div class="w-[170px] h-[1px] bg-white/[0.06] mt-2"></div>
+      {#if theme.currentThemeId === 'noel'}
+        <NoelSprig />
+      {:else}
+        <div class="w-[170px] h-[1px] bg-white/[0.06] mt-2"></div>
+      {/if}
     </div>
     <nav class="flex-1 overflow-y-auto px-2 py-2 flex flex-col gap-1 sow-scroll">
       {#each coreNavItems as item (item.id)}
@@ -390,7 +402,9 @@
         <div class="min-h-[14px] flex flex-col justify-center">
           {#key engineDetailKey}
             <div in:fly={{ y: 4, duration: 200, easing: cubicOut }}>
-              {#if engine.model}
+              {#if memoryTask && !chatStore.summarizeInFlight}
+                <div class="text-[10px] text-white/60 text-center">Soul Memory</div>
+              {:else if engine.model}
                 <div class="flex items-center justify-between text-[10px] font-mono text-white/60">
                   <span class="truncate max-w-[100px]">{engine.model.name}</span>
                   <span class="text-[var(--sidebar-accent)] font-semibold">{engine.model.quant}</span>

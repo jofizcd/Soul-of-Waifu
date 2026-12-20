@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { lastChatEmotion } from '../../utils/chat-emotion';
   import { chatStore } from '../../stores/chat.svelte';
   import { charactersStore } from '../../stores/characters.svelte';
   import { callingStore } from '../../stores/calling.svelte';
@@ -17,15 +18,8 @@
   const vrmFile = $derived(char?.vrm_model_file || '');
   const visual = $derived(resolveVisualMode(char));
   const emotion = $derived.by(() => {
-    const msgs = chatStore.messages;
-    for (let i = msgs.length - 1; i >= 0; i--) {
-      const m = msgs[i];
-      if (m.sender !== 'user') return m.emotion || 'neutral';
-    }
-    const shard: any = charactersStore.activeShard;
-    const activeChat = shard?.chats?.[shard?.current_chat || 'default'];
-    if (activeChat?.current_emotion) return activeChat.current_emotion;
-    return 'neutral';
+    const shard = charactersStore.activeShard;
+    return lastChatEmotion(chatStore.messages, shard?.chats?.[shard.current_chat || 'default']?.current_emotion);
   });
   const mouth = $derived(Math.max(ttsStore.mouthLevel, callingStore.mouthOpen ?? 0));
   const fps = $derived(parseInt(String((settingsStore as any).modules?.targetFps || '60'), 10) || 60);
@@ -39,7 +33,7 @@
     if (visual.kind !== 'sowlive' || !stageRef || stageStatus !== 'ready') return;
     const msgs = chatStore.messages;
     const last = msgs[msgs.length - 1] as any;
-    if (!last || last.sender === 'user' || (last.id && last.id === lastDirectedId)) return;
+    if (!last || last.isStreaming || last.sender === 'user' || (last.id && last.id === lastDirectedId)) return;
     lastDirectedId = last.id || null;
     try {
       stageRef.direct(msgs);

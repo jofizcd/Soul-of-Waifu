@@ -1,4 +1,13 @@
 <script lang="ts">
+  import SowSelect from '../ui/SowSelect.svelte';
+  import { sow_toast } from '../../stores/toast.svelte';
+  import { defaultValueForType } from '../../utils/variable-utils';
+  import SowModal from '../common/SowModal.svelte';
+  import { Check } from 'lucide-svelte';
+  import { tick } from 'svelte';
+  import SowSwitch from '../ui/SowSwitch.svelte';
+  import { Undo2 } from 'lucide-svelte';
+  import { promptText } from '../../i18n/prompt-system';
   import { chatStore } from '../../stores/chat.svelte';
   import { dialogStore } from '../../stores/dialog.svelte';
   import { i18n } from '../../i18n/translations.svelte';
@@ -6,6 +15,7 @@
   import { resolveAvatarUrl } from '../../utils/avatar';
   import { variableIconById } from '../../utils/variable-icons';
   import {
+    Pencil,
     ChevronDown,
     EyeOff,
     AlertCircle,
@@ -145,8 +155,170 @@
   function getVarValue(v: any): any {
     return stateValues[v.id] ?? stateValues[v.name] ?? (v as any).default;
   }
+
+  const labels = $derived(promptText[i18n.localeCode]);
+  let menu: HTMLDialogElement;
+  const panelCls = 'rounded-[var(--ui-radius)] border border-[var(--glass-border)] bg-[var(--surface-glass-card)]';
+  const ghostBtn = 'inline-flex items-center gap-1.5 rounded-[var(--ui-radius-sm)] border border-[var(--glass-border)] bg-white/[0.02] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-white/[0.06] hover:text-[var(--text-primary)] cursor-pointer';
+  const primaryBtn = 'inline-flex items-center gap-1.5 rounded-[var(--ui-radius-sm)] glass-button-primary px-3.5 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50';
+  const fieldInput = 'w-full rounded-[var(--ui-radius-sm)] border border-[var(--glass-border)] bg-[var(--bg-secondary)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]';
+  let editorOpen = $state(false);
+  function closeEditor() {
+    if (!saving) editorOpen = false;
+  }
+  let selectedId = $state('');
+  let draft = $state<Record<string, any>>({});
+  let initial = $state.raw<Record<string, any>>({});
+  let saving = $state(false);
+  const groups = $derived(chapters.map(ch => ({
+    ...ch, vars: ch.vars.filter(v => !selectedId || v.id === selectedId)
+  })).filter(ch => ch.vars.length));
+  const fields = $derived(groups.flatMap(ch => ch.vars));
+  const dirty = $derived(fields.some(v => draft[v.id] !== initial[v.id]));
+  $effect(() => {
+    void chatStore.activeCharacterId;
+    void chatStore.activeChatId;
+    menu?.close();
+    editorOpen = false;
+  });
+
+  async function stateContext(event: MouseEvent) {
+    if (!(event.target instanceof Element)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    selectedId = event.target.closest<HTMLElement>('[data-state-id]')?.dataset.stateId || '';
+    await tick();
+    if (!menu?.isConnected || !fields.length) return;
+    menu.showModal();
+    menu.style.left = Math.max(8, Math.min(event.clientX, innerWidth - menu.offsetWidth - 8)) + 'px';
+    menu.style.top = Math.max(8, Math.min(event.clientY, innerHeight - menu.offsetHeight - 8)) + 'px';
+  }
+
+  function openState(id = '') {
+    selectedId = id;
+    menu.close();
+    if (chatStore.isStreaming) return;
+    initial = Object.fromEntries(fields.map(v => {
+      const current = chatStore.activeVariablesState[v.id] ?? chatStore.activeVariablesState[v.name] ?? defaultValueForType(v);
+      return [v.id,v.type === 'list' && Array.isArray(current) ? current.map(x=>typeof x==='string'?x:JSON.stringify(x)).join('\n') : current];
+    }));
+    draft = {...initial};
+    editorOpen = true;
+  }
+
+  async function save(event:SubmitEvent) {
+    event.preventDefault();
+    if (saving || chatStore.isStreaming) return;
+    const changed:Record<string,unknown> = {};
+    for (const v of fields) {
+      const value = draft[v.id];
+      if (value === initial[v.id]) continue;
+      if (v.type === 'list') {
+        const previous = getVarValue(v);
+        const objects = new Map<string, unknown>();
+        if (Array.isArray(previous)) {
+          for (const item of previous) if (typeof item !== 'string') objects.set(JSON.stringify(item), item);
+        }
+        changed[v.id] = String(value).split('\n').map(s=>s.trim()).filter(Boolean)
+          .map(line => objects.has(line) ? objects.get(line) : line);
+      } else changed[v.id] = value;
+    }
+    saving = true;
+    try {
+      if (Object.keys(changed).length) await chatStore.setManualState(changed);
+      editorOpen = false;
+    } catch { sow_toast(labels.failed,labels.variables,'error'); }
+    finally { saving=false; }
+  }
+
 </script>
-<svelte:window onkeydown={(e) => { if (e.key === 'Escape') chatStore.isStatusHudOpen = false; }} />
+
+<dialog bind:this={menu} aria-label={labels.variables}
+  class="state-menu sow-dialog-card fixed m-0 w-64 max-w-[94vw] p-1.5 shadow-2xl text-[var(--text-primary)] text-xs backdrop:bg-transparent"
+  onpointerdown={e => { if (e.target === menu) menu.close(); }}>
+  {#if selectedId && fields[0]}
+    {@const Icon = iconOf(fields[0])}
+    <div class="flex items-center gap-3 px-3 py-2.5 mb-1 border-b border-[var(--glass-border)]">
+      <Icon class="size-4 shrink-0 text-[var(--sidebar-accent)]" />
+      <div class="min-w-0">
+        <p class="text-[10px] tracking-widest uppercase text-[var(--text-muted)]">{groups[0].title}</p>
+        <p class="truncate font-semibold">{fields[0].name}</p>
+      </div>
+    </div>
+    <button class="state-action" disabled={chatStore.isStreaming} onclick={() => openState(selectedId)}>
+      <Pencil class="size-4" />{labels.editOne}
+    </button>
+  {/if}
+  <button class="state-action" disabled={chatStore.isStreaming} onclick={() => openState()}>
+    <Sliders class="size-4" />{labels.editAll}
+    <span class="ml-auto text-xs text-[var(--text-muted)]">{chapters.reduce((n,ch) => n + ch.vars.length,0)}</span>
+  </button>
+</dialog>
+
+{#if editorOpen}
+  <SowModal title={selectedId ? labels.editOne : labels.variables} maxWidth={selectedId ? 'max-w-md' : 'max-w-xl'} onclose={closeEditor}>
+    <form onsubmit={save} class="flex flex-col max-h-[min(68dvh,calc(85dvh-7rem))] gap-4 text-xs">
+      <div class="sow-scroll overflow-y-auto min-h-0 space-y-4">
+        <div class="{panelCls} flex items-center gap-2.5 px-4 py-2.5">
+          {#if avatarUrl}
+            <img src={avatarUrl} alt="" class="size-7 rounded-full object-cover" />
+          {:else}
+            <Sliders class="size-4 text-[var(--accent)]" />
+          {/if}
+          <span class="truncate font-semibold">{chatStore.activeCharacter?.name}</span>
+          <span class="ml-auto shrink-0 text-[11px] text-[var(--text-muted)]">{t.statusHudTitle}</span>
+        </div>
+        {#each groups as group (group.key)}
+          <section>
+            <h4 class="flex items-center gap-2 mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              {group.title}<span class="flex-1 h-px bg-[var(--glass-border)]"></span>
+            </h4>
+            <div class="{panelCls} divide-y divide-[var(--glass-border)]">
+              {#each group.vars as v (v.id)}
+                {@const Icon = iconOf(v)}
+                <div class="px-4 py-3">
+                  <div class="flex items-center gap-2 min-h-7">
+                    <Icon class="size-4 shrink-0 text-[var(--sidebar-accent)]" />
+                    <span class="font-semibold break-all">{v.name}</span>
+                    {#if kindOf(v) === 'number'}<span class="text-xs text-[var(--text-muted)]">{rangeCaption(v) ?? ''}</span>{/if}
+                    <span class="flex-1"></span>
+                    {#if draft[v.id] !== initial[v.id]}
+                      <button type="button" class="state-icon" aria-label={labels.revertField} title={labels.revertField} onclick={() => draft[v.id] = initial[v.id]}><Undo2 class="size-4" /></button>
+                    {/if}
+                    {#if v.type === 'bool'}<SowSwitch ariaLabel={v.name} bind:checked={draft[v.id]} />{/if}
+                  </div>
+                  {#if v.type !== 'bool'}
+                    <div class="mt-2">
+                      {#if v.type === 'enum'}
+                        <SowSelect options={v.options || []} bind:value={draft[v.id]} />
+                      {:else if ['int','float','counter'].includes(v.type)}
+                        <input class={fieldInput} aria-label={v.name} type="number" required min={v.min} max={v.max} step={v.step || (v.type==='float'?'any':1)} bind:value={draft[v.id]} />
+                      {:else if v.type === 'list' || v.type === 'memo'}
+                        <textarea class={fieldInput} aria-label={v.name} rows="4" maxlength={v.type==='memo'?v.maxLen:undefined} bind:value={draft[v.id]}></textarea>
+                        {#if v.type === 'list'}<p class="mt-1 text-xs text-[var(--text-muted)]">{labels.listLines}</p>{/if}
+                      {:else if v.type === 'date'}
+                        <input class={fieldInput} aria-label={v.name} type="date" bind:value={draft[v.id]} />
+                      {:else}
+                        <input class={fieldInput} aria-label={v.name} maxlength={v.maxLen} bind:value={draft[v.id]} />
+                      {/if}
+                    </div>
+                  {/if}
+                </div>
+              {/each}
+            </div>
+          </section>
+        {/each}
+      </div>
+      <footer class="flex shrink-0 justify-end gap-2 pt-4 border-t border-[var(--glass-border)]">
+        <button type="button" class={ghostBtn} disabled={saving} onclick={closeEditor}>{labels.close}</button>
+        <button type="submit" class={primaryBtn} disabled={!dirty || saving || chatStore.isStreaming}>
+          <Check class="size-3.5" />{labels.save}
+        </button>
+      </footer>
+    </form>
+  </SowModal>
+{/if}
+<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && !editorOpen && !e.defaultPrevented && !document.querySelector('dialog[open]')) chatStore.isStatusHudOpen = false; }} />
 <button
   type="button"
   aria-label={i18n.t.common.close}
@@ -154,6 +326,8 @@
   class="fixed inset-0 z-20 cursor-default bg-black/30"
 ></button>
 <div
+  role="presentation"
+  oncontextmenucapture={stateContext}
   class="absolute top-0 right-0 bottom-0 w-80 max-w-[90vw] z-30 flex flex-col bg-[var(--sidebar-bg)] backdrop-blur-2xl border-l border-[var(--glass-border)] shadow-2xl overflow-hidden text-[var(--text-primary)]"
   in:fly={{ x: 320, duration: 250 }}
   out:fly={{ x: 320, duration: 200 }}
@@ -177,6 +351,12 @@
       </div>
     </div>
     <div class="flex shrink-0 items-center gap-1">
+      <button type="button" disabled={chatStore.isStreaming} onclick={() => openState()}
+        aria-label={promptText[i18n.localeCode].variables}
+        use:tooltip={{text:promptText[i18n.localeCode].variables, position:'bottom'}}
+        class="cursor-pointer rounded-lg p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-white/10 disabled:opacity-40">
+        <Pencil class="size-4" />
+      </button>
       <button
         type="button"
         onclick={() => (chatStore.isStatusHudOpen = false)}
@@ -212,7 +392,7 @@
           </button>
           <p class="mt-1 text-center text-[11px] italic text-[var(--text-muted)]">{ch.desc}</p>
           {#if !collapsed}
-            <div class="mt-2 flex flex-col divide-y divide-[var(--glass-border)] rounded-xl border border-[var(--glass-border)] bg-[var(--surface-glass-card)] px-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.03),0_10px_30px_rgba(0,0,0,0.35)]">
+            <div class="mt-2 flex flex-col {panelCls} divide-y divide-[var(--glass-border)] px-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.03),0_10px_30px_rgba(0,0,0,0.35)]">
               {#each ch.vars as v (v.id)}
                 {@const Icon = iconOf(v)}
                 {@const kind = kindOf(v)}
@@ -224,7 +404,7 @@
                   {@const val = numVal ?? 0}
                   {@const caption = rangeCaption(v)}
                   {@const pct = percentOf(v, val)}
-                  <div class="flex items-start gap-2.5 px-1 py-3">
+                  <div data-state-id={v.id} class="flex items-start gap-2.5 px-1 py-3 cursor-context-menu">
                     <Icon class="mt-1 h-4 w-4 shrink-0 text-[var(--sidebar-accent)]" />
                     <div class="min-w-0 flex-1">
                       <div class="flex items-baseline justify-between gap-2">
@@ -269,7 +449,7 @@
                 {:else if kind === 'enum'}
                   {@const cur = String(getVarValue(v) ?? '')}
                   {@const opts = Array.isArray((v as any).options) ? (v as any).options.map(String) : []}
-                  <div class="flex items-start gap-2.5 px-1 py-3">
+                  <div data-state-id={v.id} class="flex items-start gap-2.5 px-1 py-3 cursor-context-menu">
                     <Icon class="mt-1 h-4 w-4 shrink-0 text-[var(--sidebar-accent)]" />
                     <div class="min-w-0 flex-1">
                       <div class="flex items-baseline justify-between gap-2">
@@ -295,7 +475,7 @@
                   </div>
                 {:else if kind === 'bool'}
                   {@const boolVal = Boolean(getVarValue(v))}
-                  <div class="flex items-start gap-2.5 px-1 py-3">
+                  <div data-state-id={v.id} class="flex items-start gap-2.5 px-1 py-3 cursor-context-menu">
                     <Icon class="mt-1 h-4 w-4 shrink-0 text-[var(--sidebar-accent)]" />
                     <div class="flex min-w-0 flex-1 items-center justify-between gap-2">
                       <span class="flex min-w-0 items-center gap-1.5 truncate text-[13px] font-semibold text-[var(--text-primary)]">
@@ -326,7 +506,7 @@
                 {:else if kind === 'collection'}
                   {@const items = (Array.isArray(getVarValue(v)) ? getVarValue(v) : []) as any[]}
                   {@const labels = items.map((it) => (typeof it === 'string' ? it : String(it?.name ?? ''))).map((s) => s.trim()).filter(Boolean)}
-                  <div class="flex items-start gap-2.5 px-1 py-3">
+                  <div data-state-id={v.id} class="flex items-start gap-2.5 px-1 py-3 cursor-context-menu">
                     <Icon class="mt-1 h-4 w-4 shrink-0 text-[var(--sidebar-accent)]" />
                     <div class="min-w-0 flex-1">
                       <div class="flex items-baseline justify-between gap-2">
@@ -375,7 +555,7 @@
                   </div>
                 {:else}
                   {@const strVal = String(getVarValue(v) ?? '')}
-                  <div class="flex items-start gap-2.5 px-1 py-3">
+                  <div data-state-id={v.id} class="flex items-start gap-2.5 px-1 py-3 cursor-context-menu">
                     <Icon class="mt-1 h-4 w-4 shrink-0 text-[var(--sidebar-accent)]" />
                     <div class="min-w-0 flex-1">
                       <div class="flex items-baseline justify-between gap-2">
@@ -428,3 +608,24 @@
     {/if}
   </div>
 </div>
+
+<style>
+  .state-action, .state-icon { display:flex; align-items:center; gap:.75rem; cursor:pointer; padding:.4rem; border-radius:var(--ui-radius-sm); transition:background .15s }
+  .state-action { width:100%; padding:.65rem .75rem }
+  .state-action:disabled { opacity:.45; cursor:default }
+  .state-action:enabled:hover, .state-icon:hover { background:var(--accent-soft) }
+  .state-menu {
+    opacity: 0;
+    transform: scale(.95);
+    transition: opacity 180ms cubic-bezier(.33,1,.68,1), transform 200ms cubic-bezier(.33,1,.68,1),
+      display 200ms allow-discrete, overlay 200ms allow-discrete;
+  }
+  .state-menu[open] { opacity: 1; transform: scale(1) }
+  .state-menu:not([open]) { pointer-events: none }
+  @starting-style {
+    .state-menu[open] { opacity: 0; transform: scale(.95) }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .state-menu { transition: none }
+  }
+</style>

@@ -1,5 +1,12 @@
 import { estimateTokenCount } from '../utils/chat-parsers';
 class GenSpeedStore {
+  private pending = $state.raw<{id: symbol; provider: string}[]>([]);
+  get pendingProvider() { return this.pending.at(-1)?.provider; }
+  beginRequest(provider: string) {
+    const id = Symbol();
+    this.pending = [...this.pending, { id, provider }];
+    return () => { this.pending = this.pending.filter(request => request.id !== id); };
+  }
   active = $state(false);
   provider = $state('');
   tps = $state(0);

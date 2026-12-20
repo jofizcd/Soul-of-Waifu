@@ -622,11 +622,11 @@
     </button>
   </div>
   {#if serverRunning}
-    <div class="my-3 space-y-2 text-xs text-white/70">
+    <div class="my-3 space-y-3 text-xs text-[var(--text-secondary)]">
       {#if modelsStore.restartRequired}
-        <div class="flex flex-wrap items-center gap-3 text-amber-300">
+        <div role="status" class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-amber-300">
           {i18n.t.settings.llm.hardware.settingsChanged}
-          <button type="button" class="underline" disabled={restartingServer} onclick={() => void handleRestartServer()}>
+          <button type="button" class="cursor-pointer rounded-lg border border-amber-300/30 bg-amber-300/15 hover:bg-amber-300/25 px-3 py-2 font-semibold disabled:opacity-50" disabled={restartingServer} onclick={() => void handleRestartServer()}>
             {i18n.t.settings.llm.hardware.restartServerBtn}
           </button>
         </div>
@@ -639,12 +639,18 @@
       {/if}
       {#if genSpeedStore.lastLocal}
         {@const m = genSpeedStore.lastLocal}
-        <div class="flex flex-wrap gap-4 tabular-nums">
-          <span>{i18n.t.settings.llm.hardware.lastRequestLabel} · {m.tokens} {i18n.t.settings.llm.hardware.tokenUnit}</span>
-          <span>{i18n.t.settings.llm.hardware.promptRate} {m.prompt?.toFixed(1) ?? '—'} {i18n.t.sidebar.engine.tpsUnit}</span>
-          <span>{i18n.t.settings.llm.hardware.generationRate} {m.generation.toFixed(1)} {i18n.t.sidebar.engine.tpsUnit}</span>
-          <span>{i18n.t.settings.llm.hardware.firstTokenLabel} {Math.round(m.ttft)} {i18n.t.settings.llm.hardware.msUnit}</span>
-        </div>
+        {@const hw = i18n.t.settings.llm.hardware}
+        <section class="rounded-xl border border-[var(--glass-border)] bg-[var(--bg-secondary)] p-4">
+          <h3 class="flex items-center gap-2 font-semibold text-[var(--text-primary)] mb-3"><Gauge class="size-4 text-[var(--accent)]" />{hw.lastRequestLabel}</h3>
+          <dl class="grid grid-cols-2 xl:grid-cols-4 gap-2">
+            {#each [[hw.tokenUnit,m.tokens.toLocaleString()], [hw.promptRate,(m.prompt?.toFixed(1) ?? '—') + ' ' + i18n.t.sidebar.engine.tpsUnit], [hw.generationRate,m.generation.toFixed(1) + ' ' + i18n.t.sidebar.engine.tpsUnit], [hw.firstTokenLabel,Math.round(m.ttft) + ' ' + hw.msUnit]] as metric}
+              <div class="rounded-lg bg-[var(--accent-soft)] p-3 flex flex-col justify-between gap-1">
+                <dt class="text-[11px] text-[var(--text-secondary)]">{metric[0]}</dt>
+                <dd class="font-semibold tabular-nums text-sm text-[var(--text-primary)]">{metric[1]}</dd>
+              </div>
+            {/each}
+          </dl>
+        </section>
       {/if}
     </div>
   {/if}

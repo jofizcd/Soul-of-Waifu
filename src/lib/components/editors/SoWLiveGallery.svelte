@@ -74,6 +74,7 @@
     }
   }
 
+  import { modelCover } from '../../sowlive/preview';
   async function resolveCover(path: string, isFile: boolean): Promise<{ license: string; coverUrl: string | null }> {
     if (!isTauri()) return { license: '', coverUrl: null };
     try {
@@ -94,7 +95,7 @@
             license = raw.meta?.license?.id || '';
           } catch {}
         }
-        const cover = (await find('cover.webp')) || (await find('cover.png'));
+        const cover = await modelCover({kind:'zip', blob}).catch(() => null) || (await find('cover.webp')) || (await find('cover.png'));
         if (cover) return { license, coverUrl: objectUrl(cover) };
         const firstTex = entries.find((x) => /^textures\/[^/]+\.(webp|png)$/i.test(x.name));
         if (firstTex) {
@@ -115,7 +116,7 @@
           tex = raw.layers?.map((l) => l.texture).find((x): x is string => typeof x === 'string');
         } catch {}
       }
-      const cover = (await fetchBlob(toUrl('cover.webp'))) || (await fetchBlob(toUrl('cover.png')));
+      const cover = await modelCover({kind:'url', url:toUrl('model.json')}).catch(() => null) || (await fetchBlob(toUrl('cover.webp'))) || (await fetchBlob(toUrl('cover.png')));
       if (cover) return { license, coverUrl: objectUrl(cover) };
       if (tex) {
         const tb = await fetchBlob(toUrl(tex));

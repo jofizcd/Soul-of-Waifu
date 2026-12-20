@@ -214,3 +214,24 @@ export function guessPsdLayerRole(layerName: string): PsdLayerRoleGuess {
   }
   return 'ignore';
 }
+
+export function psdAnatomyRole(path: string) {
+  const parts = path.toLowerCase().split(/[\\/]/).map(name => name.trim());
+  const leaf = parts.at(-1) || '';
+  if (parts.some(name => /^(?:#(?:guide|ref|meta|slot)|\[guide\]|(?:guides?|refs?|references?|meta|slots?|гайды?|трафареты?)(?:$|[._ -]))/.test(name))) return 'ignore';
+  if (/necklace|ожерель|колье/.test(leaf)) return 'accessory';
+  if (/neck|шея|шеи/.test(leaf)) return 'neck';
+  if (/^(head_base|head|голова)$/.test(leaf)) return 'head';
+  if (/^(base|portrait|skin|портрет|основа|база)([._ -]|$)/.test(leaf)) return 'base';
+  if (/hair|волос|пряд|ч[её]лк|bang/.test(path.toLowerCase())) {
+    for (const name of parts.reverse()) {
+      if (/front|bang|ч[её]лк|перед/.test(name)) return 'hair_front';
+      if (/back|rear|зад|затыл/.test(name)) return 'hair_back';
+      if (/side|бок|височ/.test(name)) return 'hair_side';
+    }
+    return 'hair_front';
+  }
+  if (parts.includes('neck')) return 'neck';
+  if (guessPsdLayerRole(leaf) === 'base') return 'custom';
+  return undefined;
+}

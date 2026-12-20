@@ -1,4 +1,5 @@
 <script lang="ts">
+  import NoelLights from '../common/NoelLights.svelte';
   import {
     theme,
     WINDOW_THEMES,
@@ -327,6 +328,9 @@
                   class="w-full h-24 p-2.5 relative overflow-hidden flex flex-col justify-between"
                   style="background: linear-gradient(135deg, rgb({r1},{g1},{b1}) 0%, rgb({r2},{g2},{b2}) 100%);"
                 >
+                  {#if wt.id === 'noel'}
+                    <div class="absolute inset-x-7 top-0 h-6 flex"><NoelLights /></div>
+                  {/if}
                   <div class="flex items-center justify-between">
                     <div class="flex items-center gap-1">
                       <div class="w-1.5 h-1.5 rounded-full bg-red-400/70"></div>

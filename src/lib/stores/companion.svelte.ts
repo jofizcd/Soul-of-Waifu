@@ -1,3 +1,4 @@
+import { formatMemoryHit } from '../utils/memory-hit';
 function desktopSpeech(value: string): string {
   return value.split(/(\x60{3}[\s\S]*?(?:\x60{3}|$)|\x60[^\x60\n]*\x60)/g).map((part, i) => i % 2 ? part : part
     .replace(/(^|\s)\*\*([^\n*]+)\*\*/g, '$1$2')
@@ -26,7 +27,7 @@ import { privateScreenTitle, sharedDetails, parseScreenReading, screenPrompt, sc
 import { applyCompanionPreferenceCorrection } from '../agents/companion-memory';
 import { appLogger } from '../utils/logger';
 import { clipTextSafe } from '../utils/bytes';
-import { CHAT_CONTEXT_FALLBACK_TOKENS, CHAT_DEFAULT_MAX_TOKENS, CHAT_MEMORY_TRUNC_CHARS, CHAT_USER_TRUNC_CHARS, CHAT_TOPIC_TRUNC_CHARS, CHAT_RAG_QUERY_CHARS } from '../chat-constants';
+import { CHAT_CONTEXT_FALLBACK_TOKENS, CHAT_DEFAULT_MAX_TOKENS, CHAT_MEMORY_TRUNC_CHARS, CHAT_USER_TRUNC_CHARS,  CHAT_RAG_QUERY_CHARS } from '../chat-constants';
 import type { CharacterItem } from './characters.svelte';
 import { charactersStore, compareShardMessages, isUsableShardName } from './characters.svelte';
 import { chatStore } from './chat.svelte';
@@ -3939,14 +3940,7 @@ export class CompanionStore {
             limit: 3,
           }, []);
           if (hits && hits.length > 0) {
-            const topicBlocks = hits.map((h) => {
-              const degradedTag = h.degraded ? ' [lexical-fallback]' : '';
-              if (String(h.id || '').toLowerCase().startsWith('diary_')) {
-                return `--- [DIARY ENTRY: ${h.title}]${degradedTag} ---\n${h.content.trim()}`;
-              }
-              const body = h.content.length > CHAT_TOPIC_TRUNC_CHARS ? h.content.slice(0, CHAT_TOPIC_TRUNC_CHARS) + '\n…[TOPIC TRUNCATED]' : h.content;
-              return `--- [DEEP MEMORY: ${h.title}]${degradedTag} ---\n${body.trim()}`;
-            });
+            const topicBlocks = hits.map(formatMemoryHit);
             memoryBlocks.push(...topicBlocks);
           }
           }
@@ -4395,7 +4389,7 @@ export class CompanionStore {
           this.pushEvent('model changed during generation — stale reply dropped');
           return;
         }
-        const emotionToSet = (emoResolved.emotion || 'neutral').toLowerCase();
+        const emotionToSet = (emoResolved.emotion || this.currentEmotion || 'neutral').toLowerCase();
         this.currentEmotion = emotionToSet;
         const mappedMood = CANONICAL_TO_MOOD[emotionToSet];
         if (mappedMood) {

@@ -486,7 +486,7 @@
   }
 </script>
 <div
-  class="w-full flex flex-col items-center my-2 select-none relative"
+  data-chat-bubble class="w-full flex flex-col items-center my-2 select-none relative"
   role="presentation"
   oncontextmenu={(e) => {
 
@@ -840,7 +840,7 @@
             <span class="w-1.5 h-1.5 rounded-full animate-bounce" style="background-color: var(--accent); animation-delay: 150ms"></span>
             <span class="w-1.5 h-1.5 rounded-full animate-bounce" style="background-color: var(--accent); animation-delay: 300ms"></span>
           </span>
-          <span class="italic">{i18n.t.chat.thinking}</span>
+          <span class="italic">{message.processingPrompt ? i18n.t.chat.promptProcessing : i18n.t.chat.thinking}</span>
         </div>
       {/if}
       {#if message.error && !message.isStreaming}
@@ -980,7 +980,7 @@
                 class="rounded-xl overflow-hidden border border-white/10 bg-black/30 cursor-zoom-in transition-all hover:border-white/25 {expanded ? 'col-span-full cursor-zoom-out' : ''}"
               >
                 <img
-                  src={att.src}
+                  data-chat-image src={att.src}
                   alt={i18n.t.chatwidgets.bubble.imgAlt}
                   loading="lazy"
                   onerror={() => dropBrokenImage(att.url)}
@@ -1049,7 +1049,7 @@
             class="w-full rounded-xl overflow-hidden border border-white/10 bg-black/30 cursor-zoom-in transition-all hover:border-white/25 {generatedExpanded ? 'cursor-zoom-out' : ''}"
           >
             <img
-              src={message.imageUrl}
+              data-chat-image src={message.imageUrl}
               alt={i18n.t.chatwidgets.bubble.generatedAlt}
               loading="lazy"
               class="w-full h-auto object-cover rounded-xl {generatedExpanded ? 'max-h-[70vh] object-contain bg-black/50' : 'max-h-64'}"
@@ -1071,7 +1071,7 @@
                     class="w-full rounded-xl overflow-hidden border border-white/10 bg-black/30 cursor-zoom-in transition-all hover:border-white/25 {expanded ? 'cursor-zoom-out' : ''}"
                   >
                     <img
-                      src={attSrcs[ai]}
+                      data-chat-image src={attSrcs[ai]}
                       alt={att.name}
                       loading="lazy"
                       class="w-full h-auto object-cover rounded-xl {expanded ? 'max-h-[70vh] object-contain bg-black/50' : 'max-h-64'}"
@@ -1140,7 +1140,7 @@
     <div class="flex flex-col gap-2 text-xs max-h-[70vh] overflow-y-auto sow-scroll">
       {#if vatt.kind === 'image'}
         {#if vsrc}
-          <img src={vsrc} alt={vatt.name} class="w-full h-auto object-contain rounded-xl max-h-[65vh] bg-black/40" />
+          <img data-chat-image src={vsrc} alt={vatt.name} class="w-full h-auto object-contain rounded-xl max-h-[65vh] bg-black/40" />
         {:else}
           <p class="text-white/50">{vatt.name}</p>
         {/if}

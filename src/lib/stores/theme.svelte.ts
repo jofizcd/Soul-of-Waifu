@@ -272,6 +272,19 @@ export const WINDOW_THEMES: WindowThemePreset[] = [
     surface: { blur: 14, glassAlpha: 0.82, uiRadius: 12, shadow: 'deep', glow: 0.25, borderWidth: 1, font: 'inter', bg: 'embers' },
   },
   {
+    id: 'noel',
+    name: 'Noël',
+    category: 'special',
+    bgPrimary: '18,51,51',
+    bgSecondary: '7,21,30',
+    borderColor: '156,168,139',
+    sidebarAccent: '#FFD18C',
+    sidebarHover: '#214641',
+    sidebarText: '#F6F2E3',
+    accent: '#FFCF86',
+    surface: { blur: 16, glassAlpha: 0.79, uiRadius: 16, shadow: 'soft', glow: 0.42, borderWidth: 1, font: 'inter', bg: 'snow' },
+  },
+  {
     id: 'starfield',
     name: 'Starfield',
     category: 'special',
@@ -589,7 +602,15 @@ class ThemeManager {
     root.style.setProperty('--bg-base', `rgb(${r2}, ${g2}, ${b2})`);
     root.style.setProperty('--bg-primary', `rgb(${r1}, ${g1}, ${b1})`);
     root.style.setProperty('--bg-secondary', `rgb(${r2}, ${g2}, ${b2})`);
-    if (surface.bg === 'flat') {
+    root.dataset.windowTheme = wt.id;
+    if (wt.id === 'noel' && surface.bg !== 'flat') {
+      root.style.setProperty('--bg-gradient', [
+        'radial-gradient(ellipse at 82% 94%, #ac47422e, transparent 39%)',
+        'radial-gradient(ellipse at 20% 5%, #45bd9026, transparent 49%)',
+        'radial-gradient(ellipse at 75% -18%, #ddab5738, transparent 42%)',
+        'linear-gradient(155deg, #102d31, #0b2129 48%, #091720)'
+      ].join(','));
+    } else if (surface.bg === 'flat') {
       root.style.setProperty('--bg-gradient', `linear-gradient(to bottom, rgb(${r1}, ${g1}, ${b1}), rgb(${r2}, ${g2}, ${b2}))`);
     } else {
       root.style.setProperty('--bg-gradient', `

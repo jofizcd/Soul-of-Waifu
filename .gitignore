@@ -81,6 +81,7 @@ whats-changed.md
 !/src/**/*.ts
 !/src/**/*.svelte
 !/src/**/*.css
+!/src/lib/components/common/noel-strand.svg
 !/src/lib/sowlive/sowlive-model-v1.schema.json
 !/scripts/
 !/scripts/*.mjs

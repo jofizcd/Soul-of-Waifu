@@ -32,8 +32,8 @@
   let backdrops = $state<{ name: string; path: string }[]>([]);
   let unlistens: Array<() => void> = [];
   const char = $derived(
-    dialogStore.activeModal.data?.character ||
-      callingStore.activeCharacter ||
+    callingStore.activeCharacter ||
+      dialogStore.activeModal.data?.character ||
       null,
   );
   const charName = $derived((char?.name as string) || t.defaultCharName);
@@ -53,60 +53,48 @@
     transcriptOpen = false;
     void callingStore.refreshSettings();
   }
-  onMount(() => {
+  let disposed = false;
+  let revision = 0;
+  type Selection = { revision: number; character: { name: string } };
+  function acceptSelection(value?: Selection | null) {
+    if (disposed || !value?.character?.name || value.revision <= revision) return;
+    revision = value.revision;
+    prepareCall(value.character);
+  }
+  function retain(stop: () => void) {
+    if (disposed) stop();
+    else unlistens.push(stop);
+  }
+  async function connectOverlay() {
+    if (isTauri()) {
+      try {
+        const { listen } = await import('@tauri-apps/api/event');
+        retain(await listen<Selection>('calling_character_selected', e => acceptSelection(e.payload)));
+        retain(await listen('calling_window_close_requested', handleClose));
+      } catch (error) {
+        console.warn('[CallingOverlay] listener registration failed', error);
+      }
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        acceptSelection(await invoke<Selection | null>('calling_selection'));
+      } catch (error) {
+        console.warn('[CallingOverlay] selection retrieval failed', error);
+      }
+    }
+    if (disposed || revision) return;
     try {
-      if (typeof localStorage !== 'undefined') {
-        const raw = localStorage.getItem(CALL_CHAR_STASH_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (parsed?.name) {
-            prepareCall(parsed);
-          }
-        }
-      }
-    } catch (err) {
-      console.warn('[CallingOverlay] Failed to restore stashed char:', err);
-    }
-    if (!callingStore.activeCharacter && char) {
-      prepareCall(char);
-    } else if (!callingStore.activeCharacter && charactersStore.activeCharacter) {
-      prepareCall(charactersStore.activeCharacter);
-    }
-    void (async () => {
-      if (!isTauri()) return;
-      try {
-        const { listen } = await import('@tauri-apps/api/event');
-        unlistens.push(
-          await listen<{ charName: string; character: any }>(
-            'calling_character_selected',
-            (event) => {
-              const incoming = event.payload?.character;
-              if (incoming?.id || incoming?.name) {
-                prepareCall(incoming);
-              }
-            },
-          ),
-        );
-      } catch (err) {
-        console.warn('[CallingOverlay] character listener failed:', err);
-      }
-    })();
-    void (async () => {
-      if (!isTauri()) return;
-      try {
-        const { listen } = await import('@tauri-apps/api/event');
-        unlistens.push(
-          await listen('calling_window_close_requested', () => {
-            handleClose();
-          }),
-        );
-      } catch (err) {
-        console.warn('[CallingOverlay] close-request listener failed:', err);
-      }
-    })();
+      const cached = JSON.parse(localStorage.getItem(CALL_CHAR_STASH_KEY) || 'null');
+      if (cached?.name) return prepareCall(cached);
+    } catch {}
+    const fallback = char || charactersStore.activeCharacter;
+    if (fallback) prepareCall(fallback);
+  }
+  onMount(() => {
+    void connectOverlay();
     window.addEventListener('keydown', handleKeyDown);
   });
   onDestroy(() => {
+    disposed = true;
     window.removeEventListener('keydown', handleKeyDown);
     for (const stop of unlistens) {
       try {
@@ -247,7 +235,7 @@
         }}
         use:tooltip={{ text: t.showUiTooltip, position: 'bottom' }}
         aria-label={t.showUiTooltip}
-        class="absolute right-3 top-3 z-30 flex items-center gap-1.5 px-3 py-1.5 rounded-full
+        class="absolute right-3 top-3 z-30 opacity-0 hover:opacity-100 focus-visible:opacity-100 flex items-center gap-1.5 px-3 py-1.5 rounded-full
                bg-black/50 hover:bg-black/80 text-white/75 hover:text-white
                border border-white/15 hover:border-white/30 backdrop-blur-md
                shadow-lg transition-all duration-200 cursor-pointer"
@@ -256,7 +244,9 @@
         <span class="text-xs font-medium">UI</span>
       </button>
     {/if}
-    <CallStage {char} />
+    {#key char?.name}
+      <CallStage {char} />
+    {/key}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <header

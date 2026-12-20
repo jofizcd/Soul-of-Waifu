@@ -44,7 +44,7 @@
     maxHeight: 260
   });
   function portal(node: HTMLElement) {
-    document.body.appendChild(node);
+    (triggerButtonRef?.closest('dialog[open]') ?? document.body).appendChild(node);
     return {
       destroy() {
         if (node.parentNode) {

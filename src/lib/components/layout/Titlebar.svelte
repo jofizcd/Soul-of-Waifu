@@ -9,7 +9,8 @@
   import { updater } from '../../stores/updater.svelte';
   import { commandPalette } from '../../stores/command-palette.svelte';
   import { tooltip } from '../../utils/tooltip';
-  import { Minus, Square, X, Globe, Palette, PanelLeft, Sun, Search, FileText } from 'lucide-svelte';
+  import NoelLights from '../common/NoelLights.svelte';
+  import { Snowflake, Minus, Square, Copy, X, Globe, Palette, PanelLeft, Sun, Search, FileText } from 'lucide-svelte';
   let isMaximized = $state(false);
   onMount(() => {
     let disposed = false;
@@ -58,7 +59,6 @@
       await win.toggleMaximize();
       isMaximized = await win.isMaximized();
     } catch (err) {
-      isMaximized = !isMaximized;
       appLogger.debug('Titlebar', `Toggle maximize: ${String((err as Error)?.message || err)}`);
     }
   }
@@ -103,11 +103,20 @@
       </span>
       <span class="text-white/25 text-[10px] select-none font-light">/</span>
       <span class="flex items-center gap-1.5 text-[10.5px] font-medium text-white/45 tracking-wide">
-        <Sun class="w-3.5 h-3.5 text-amber-300 shrink-0 animate-spin" style="animation-duration: 25s;" />
+        {#if theme.currentThemeId === 'noel'}
+          <Snowflake class="size-3.5 text-[#b8f5e5]" />
+        {:else}
+          <Sun class="w-3.5 h-3.5 text-amber-300 shrink-0 animate-spin" style="animation-duration: 25s;" />
+        {/if}
         <span>{i18n.t.titlebar.tagline}</span>
       </span>
     </div>
   </div>
+  {#if theme.currentThemeId === 'noel'}
+    <div class="flex flex-1 self-stretch min-w-0 mx-4 overflow-hidden" data-tauri-drag-region>
+      <NoelLights />
+    </div>
+  {/if}
   <div class="flex items-center gap-0.5">
     <button
       onclick={() => dialogStore.openModal('logs')}
@@ -179,7 +188,11 @@
         }}
         class="w-7 h-6 rounded flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-white/10 transition-colors cursor-pointer"
       >
-        <Square class="w-3 h-3" />
+        {#if isMaximized}
+          <Copy class="w-3.5 h-3.5 -scale-x-100" />
+        {:else}
+          <Square class="w-3 h-3" />
+        {/if}
       </button>
       <button
         onclick={handleClose}

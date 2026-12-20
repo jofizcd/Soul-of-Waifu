@@ -6,6 +6,8 @@
   import { dialogStore } from '../../stores/dialog.svelte';
   import { sow_toast } from '../../stores/toast.svelte';
   import { i18n } from '../../i18n/translations.svelte';
+  import ChatActions from './ChatActions.svelte';
+  let actions: ChatActions;
   import MessageBubble from './MessageBubble.svelte';
   import { tooltip } from '../../utils/tooltip';
   import { resolveMacrosForDisplay } from '../../utils/prompt-engine';
@@ -262,7 +264,9 @@
     await generateImageForMessage(messageId, { expectedChatKey: activeImageChatKey() });
   }
 </script>
-<div class="relative flex-1 w-full min-h-0 overflow-hidden">
+<ChatActions bind:this={actions} />
+<div class="relative flex-1 w-full min-h-0 overflow-hidden" role="presentation"
+  oncontextmenucapture={(event) => actions?.context(event)}>
   <div 
     bind:this={listContainer}
     onscroll={handleScroll}

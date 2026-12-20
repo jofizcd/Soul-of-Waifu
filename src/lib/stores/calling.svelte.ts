@@ -8,6 +8,7 @@ import { normalizeEmotionName, isCanonicalEmotion } from '../utils/emotion-norma
 import { stripReasoningForPrompt } from '../utils/reasoning-tags';
 import {
   buildAssembledPrompt,
+  voiceCallInstruction,
   type ChatTurnInput,
   type LlmMessage,
 } from '../utils/prompt-engine';
@@ -461,8 +462,8 @@ export class CallingStore {
     }
     try {
       if (chatStore.activeCharacter?.name === char.name) {
-        const lastCharMsg = chatStore.messages.slice().reverse().find((m) => m.sender !== 'user');
-        if (lastCharMsg?.emotion && lastCharMsg.emotion !== 'neutral') {
+        const lastCharMsg = chatStore.messages.slice().reverse().find((m) => m.sender !== 'user' && !m.error && !!m.emotion);
+        if (lastCharMsg?.emotion) {
           this.currentEmotion = lastCharMsg.emotion;
           return;
         }
@@ -489,7 +490,7 @@ export class CallingStore {
               (m.current_variant_id && m.variants
                 ? m.variants.find((v: any) => v.variant_id === m.current_variant_id)?.emotion
                 : m.variants?.[0]?.emotion);
-            if (emo && emo !== 'neutral') {
+            if (emo) {
               this.currentEmotion = emo;
               return;
             }
@@ -671,7 +672,7 @@ export class CallingStore {
     const charName = char?.name || 'Character';
     const ts = Date.now();
     const msgId = `msg-${ts}-ai`;
-    const resolvedEmotion = emotion && emotion !== 'neutral'
+    const resolvedEmotion = emotion
       ? emotion
       : (this.currentEmotion !== 'neutral' ? this.currentEmotion : undefined);
 
@@ -1596,7 +1597,8 @@ export class CallingStore {
       const toolsEnabled = !!toolsCfg?.enableToolCalling;
       const enabledMap: Record<string, boolean> = toolsCfg?.enabledTools || {};
       let speech = '';
-      const baseMessages = this.resolveCharacterMessages(char, text, history, lastUser?.id) as any;
+      const voiceContext = voiceCallInstruction(text);
+      const baseMessages = this.resolveCharacterMessages(char, voiceContext + '\n\n' + text, history, lastUser?.id) as any;
       const liveTts = this.startCallLiveTts(char);
       const { text: full, toolCalls: nativeToolCalls } = await sendViaActiveProvider(
         baseMessages,

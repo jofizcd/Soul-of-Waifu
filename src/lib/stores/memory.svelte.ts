@@ -124,6 +124,9 @@ export interface SoulMemoryResponse {
 }
 
 export interface MemorySearchResult {
+  diary_index?: number | null;
+  excerpt?: boolean;
+  degraded?: boolean;
   id: string;
   title: string;
   content: string;
@@ -255,6 +258,14 @@ export class MemoryStore {
   activeTab = $state<'database' | 'user' | 'topics' | 'diary' | 'logs'>('user');
   isEditing = $state<boolean>(false);
   isFactForgetOpen = $state<boolean>(false);
+  private tasks = $state.raw<{id:symbol; task:import('../utils/memory-limits').MemoryTask}[]>([]);
+  get currentTask() { return this.tasks.at(-1)?.task; }
+  async trackTask<T>(task:import('../utils/memory-limits').MemoryTask, run:()=>Promise<T>):Promise<T> {
+    const id = Symbol();
+    this.tasks = [...this.tasks,{id,task}];
+    try { return await run(); }
+    finally { this.tasks = this.tasks.filter(t => t.id !== id); }
+  }
   isGeneratingDiary = $state<boolean>(false);
   isAnalyzing = $state<boolean>(false);
 
@@ -319,6 +330,8 @@ export class MemoryStore {
     if (chatId !== undefined) this.chatId = chatId ?? '';
     const requestedChat = this.chatId;
     if (this.loadedCharacter !== charName || this.loadedChat !== requestedChat) {
+      this.loadedCharacter = '';
+      this.loadedChat = '';
       const empty = new MemoryStore();
       this.memoryMd = '';
       this.userMd = '';
@@ -374,10 +387,7 @@ export class MemoryStore {
     } catch (err) {
       if (token !== this.loadToken) return;
       appLogger.warn('memory', `get_soul_memory IPC fallback: ${String((err as Error)?.message || err)}`);
-      this.memoryMd = '';
-      this.userMd = '';
-      this.loadedCharacter = '';
-      this.loadedChat = '';
+
     } finally {
       if (token === this.loadToken) this.isLoading = false;
     }
@@ -518,19 +528,13 @@ export class MemoryStore {
     this.isGeneratingDiary = true;
     const { charName, chatId } = this;
     try {
+      await invoke('soul_memory_snapshots', {character:charName,chat:chatId || null,create:true});
       let finalEntryText = entryText;
       if (!finalEntryText) {
-        try {
-          const { generateDiaryWithLlm } = await import('../soul-memory-agent');
-          const generated = await generateDiaryWithLlm(charName, chatId);
-          if (generated) {
-            finalEntryText = generated;
-          }
-        } catch (llmErr) {
-          appLogger.warn('memory', 'LLM diary generation failed, fallback to backend template');
-        }
+        const { generateDiaryWithLlm } = await import('../soul-memory-agent');
+        finalEntryText = await generateDiaryWithLlm(charName, chatId) || undefined;
+        if (!finalEntryText?.trim()) throw new Error(i18n.t.modalSoulMemory.toasts.diaryError);
       }
-
       const entry = await invoke<string>('generate_diary_entry', {
         charName,
         chatId: chatId || null,

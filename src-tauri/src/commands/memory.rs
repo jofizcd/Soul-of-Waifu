@@ -305,3 +305,8 @@ pub async fn stage_recall_npc_memory(
     use crate::services::StageMemoryService;
     Ok(StageMemoryService::recall(&npc_name, &scope, &query, top_k))
 }
+
+#[tauri::command]
+pub async fn soul_memory_snapshots(character: String, chat: Option<String>, restore: Option<String>, create: Option<bool>) -> Result<Vec<String>, String> {
+    MemoryService::snapshots(&character, chat.as_deref(), restore, create.unwrap_or(false))
+}

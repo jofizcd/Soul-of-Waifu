@@ -7,6 +7,17 @@ pub const CALLING_WINDOW_LABEL: &str = "calling";
 pub const CALLING_CLOSE_REQUEST_EVENT: &str = "calling_window_close_requested";
 static CALLING_DESTROY_EXPECTED: AtomicBool = AtomicBool::new(false);
 static CALLING_WINDOW_GENERATION: AtomicU64 = AtomicU64::new(0);
+static CALL_SELECTION: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mutex::new(None);
+static CALL_SELECTION_ID: AtomicU64 = AtomicU64::new(0);
+
+#[tauri::command]
+pub fn calling_selection(window: WebviewWindow) -> Option<serde_json::Value> {
+    if window.label() != CALLING_WINDOW_LABEL {
+        return None;
+    }
+    CALL_SELECTION.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 fn build_calling_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     WebviewWindowBuilder::new(
         app,
@@ -97,14 +108,17 @@ pub async fn open_calling_window(
     if !StorageService::character_exists(&char_name) {
         return Err(format!("Cannot open calling window: character \"{}\" does not exist.", char_name));
     }
+    let selection = serde_json::json!({
+        "character": character,
+        "charName": char_name,
+        "revision": CALL_SELECTION_ID.fetch_add(1, Ordering::SeqCst) + 1
+    });
+    *CALL_SELECTION.lock().unwrap_or_else(|e| e.into_inner()) = Some(selection.clone());
     reveal_calling_window(&app)?;
     hide_main_window(&app);
     super::voice::remember_companion_open(&app);
     if let Some(window) = app.get_webview_window(CALLING_WINDOW_LABEL) {
-        let _ = window.emit("calling_character_selected", serde_json::json!({
-            "charName": char_name,
-            "character": character
-        }));
+        let _ = window.emit("calling_character_selected", selection);
     }
     let _ = app.emit("discord_rpc_update", serde_json::json!({
         "state": format!("In Voice Call with {}", char_name),
@@ -116,6 +130,7 @@ pub async fn open_calling_window(
 }
 #[tauri::command]
 pub async fn close_calling_window(app: AppHandle) -> Result<(), String> {
+    *CALL_SELECTION.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let window = app.get_webview_window(CALLING_WINDOW_LABEL);
     if let Some(window) = window {
         let _ = window.hide();

@@ -33,6 +33,7 @@ jobs:
             installer_glob: 'src-tauri/target/release/bundle/appimage/*.AppImage'
             updater_glob: 'src-tauri/target/release/bundle/appimage/*.AppImage'
             deb_glob: 'src-tauri/target/release/bundle/deb/*.deb'
+            portable_glob: 'src-tauri/target/release/bundle/portable/*.tar.gz'
           - os: macos-latest
             bundles: app,dmg
             config_flag: '--config src-tauri/tauri.macos.conf.json'
@@ -152,6 +153,31 @@ jobs:
           otool -l "$app/Contents/MacOS/$executable" \
             | grep -F "path @executable_path/../Resources/$resource (offset "
 
+      - name: Package compiled Linux AppDir without a FUSE mount
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          images=( ${{ matrix.installer_glob }} )
+          test "${#images[@]}" -eq 1
+          image="$(realpath "${images[0]}")"
+          chmod +x "$image"
+          version="$(node -p 'require("./package.json").version')"
+          name="Soul-of-Waifu_${version}_linux-x86_64"
+          out="$PWD/src-tauri/target/release/bundle/portable"
+          mkdir -p "$out"
+          work="$(mktemp -d)"
+          cd "$work"
+          "$image" --appimage-extract >/dev/null
+          mv squashfs-root "$name"
+          test -x "$name/AppRun"
+          test -d "$name/usr/bin"
+          tar -czf "$out/$name.tar.gz" "$name"
+          mkdir unpacked
+          tar -xzf "$out/$name.tar.gz" -C unpacked
+          test -x "unpacked/$name/AppRun"
+          diff -qr --no-dereference "$name" "unpacked/$name"
+
       - name: Upload manual build artifacts
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
@@ -161,6 +187,7 @@ jobs:
             ${{ matrix.installer_glob }}
             ${{ matrix.updater_glob }}
             ${{ matrix.deb_glob }}
+            ${{ matrix.portable_glob }}
           if-no-files-found: error
           retention-days: 7
 
@@ -192,6 +219,7 @@ jobs:
                 exit 1
               fi
               cp "${debs[0]}" "release-out/$asset.deb"
+              cp "src-tauri/target/release/bundle/portable/$asset.tar.gz" release-out/
               ;;
             darwin-*)
               updater="$asset.app.tar.gz"

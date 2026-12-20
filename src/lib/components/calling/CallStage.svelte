@@ -46,10 +46,10 @@
   const show3d = $derived(visual.kind === 'sowlive' || visual.kind === 'vrm');
   const spriteActive = $derived(visual.kind === 'sprite' && !!spriteSrc);
   const portraitActive = $derived(
-    spriteActive ? false : show3d ? stageStatus === 'error' : true,
+    !spriteActive && (!show3d || stageStatus !== 'ready'),
   );
   const modelMissing = $derived(
-    visual.mode !== 'Nothing' && portraitActive && stageStatus !== 'loading',
+    visual.mode !== 'Nothing' && portraitActive && (!show3d || stageStatus === 'error'),
   );
 </script>
 <div class="absolute inset-0 overflow-hidden">

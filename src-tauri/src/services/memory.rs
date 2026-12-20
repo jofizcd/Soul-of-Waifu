@@ -34,6 +34,9 @@ const RETRIEVAL_RECENCY_HALFLIFE_DAYS: f64 = 7.0;
 type TopicCandidate = (String, String, String, String, chrono::DateTime<Utc>, Option<f64>);
 pub struct MemoryService;
 impl MemoryService {
+    pub fn snapshots(character: &str, chat: Option<&str>, restore: Option<String>, create: bool) -> Result<Vec<String>, String> {
+        history::snapshots(character, chat, restore, create)
+    }
     pub fn sanitize_name(name: &str) -> String {
         PathResolver::sanitize_file_component(name)
     }
@@ -231,8 +234,8 @@ impl MemoryService {
         let user_md = core_dir.join("USER.md");
         let mut migrated: Vec<&str> = Vec::new();
         if mem_md.exists() {
-            let raw = std::fs::read_to_string(&mem_md).unwrap_or_default();
-            if !Self::has_heading(&raw, "STATE") {
+            let Ok(raw) = std::fs::read_to_string(&mem_md) else { return };
+            if Self::has_heading(&raw, "INTERNAL STATE") && !Self::has_heading(&raw, "STATE") {
                 let mut state = Self::parse_char_markdown(&raw, char_name);
                 if state.internal_state.emotional_decay_counter > 0 {
                     state.mood.energy = (state.mood.energy
@@ -252,8 +255,8 @@ impl MemoryService {
             }
         }
         if user_md.exists() {
-            let raw = std::fs::read_to_string(&user_md).unwrap_or_default();
-            if !Self::has_heading(&raw, "ATTITUDE") {
+            let Ok(raw) = std::fs::read_to_string(&user_md) else { return };
+            if Self::has_heading(&raw, "RELATIONSHIP") && !Self::has_heading(&raw, "ATTITUDE") {
                 let mut state = Self::parse_user_markdown(&raw, user_name);
                 state.schema_version = 3;
                 Self::backup_core_file(core_dir, &user_md, "pre-reshape_USER");
@@ -419,15 +422,7 @@ impl MemoryService {
                 source_chars
             ));
         }
-        let char_budget = match file_type {
-            "memory" => Some(MEMORY_MD_BUDGET_CHARS),
-            "user" => Some(USER_MD_BUDGET_CHARS),
-            _ => None,
-        };
-        let (content_to_write, overflow) = match char_budget {
-            Some(budget) => Self::fit_markdown_to_budget(content, budget, prefix),
-            None => (content.to_string(), Vec::new()),
-        };
+        let content_to_write = content.to_owned();
         let content_to_write = if file_type.starts_with("topic:") {
             Self::preserve_topic_importance(&target_file, content_to_write)
         } else {
@@ -468,14 +463,7 @@ impl MemoryService {
                 }
             }
         }
-        let pid = std::process::id();
-        let ts = Utc::now().timestamp_nanos_opt().unwrap_or(0);
-        let tmp_file = target_file.with_extension(format!("tmp{}_{}", pid, ts));
-        std::fs::write(&tmp_file, content_to_write.as_bytes()).map_err(|e| e.to_string())?;
-        if let Err(_) = std::fs::rename(&tmp_file, &target_file) {
-            let _ = std::fs::remove_file(&target_file);
-            std::fs::rename(&tmp_file, &target_file).map_err(|e| e.to_string())?;
-        }
+        StorageService::atomic_write_bytes(&target_file, content_to_write.as_bytes())?;
         if file_type == "memory" {
             let parsed_state = Self::parse_char_markdown(&content_to_write, char_name);
             let json_file = core_dir.join("MEMORY.json");
@@ -487,22 +475,6 @@ impl MemoryService {
         }
         let logs_file = dir.join("agent_logs.txt");
         let now_str = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
-        if !overflow.is_empty() {
-            let archived = Self::archive_overflow(&dir, prefix, &overflow);
-            let log_entry = format!(
-                "[{}] Compacted {} to {} chars; archived {} overflow line(s){}\n",
-                now_str,
-                file_type,
-                content_to_write.chars().count(),
-                overflow.len(),
-                archived.map(|n| format!(" ({} new)", n)).unwrap_or_default()
-            );
-            let _ = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&logs_file)
-                .and_then(|mut f| std::io::Write::write_all(&mut f, log_entry.as_bytes()));
-        }
         let log_entry = format!(
             "[{}] Updated {} ({} bytes)\n",
             now_str,
@@ -551,13 +523,9 @@ impl MemoryService {
             path: target_file.to_string_lossy().to_string(),
             source_chars,
             written_chars: content_to_write.chars().count(),
-            truncated: !overflow.is_empty(),
-            overflow_lines: overflow.len(),
-            overflow_file: if overflow.is_empty() {
-                None
-            } else {
-                Some(format!("_{}_overflow.md", prefix.to_lowercase()))
-            },
+            truncated: false,
+            overflow_lines: 0,
+            overflow_file: None,
             unparsed_sections,
             content: content_to_write,
         })
@@ -850,6 +818,7 @@ impl MemoryService {
             return Ok(Vec::new());
         }
         let mut all_topics: Vec<TopicCandidate> = Vec::new();
+        let mut records = Vec::new();
         let episode_index = Self::read_episode_index(&dir);
         if let Ok(entries) = std::fs::read_dir(&topics_dir) {
             for entry in entries.flatten() {
@@ -880,7 +849,15 @@ impl MemoryService {
                     } else {
                         (Local::now().format("%Y-%m-%d").to_string(), Utc::now())
                     };
-                    all_topics.push((file_name, title, content, date, mtime_dt, importance));
+                    if file_name.to_ascii_lowercase().starts_with("diary_") {
+                        for record in super::diary_search::entries(&content, DIARY_HIT_BUDGET_CHARS) {
+                            records.push((Some(record.index),record.excerpt));
+                            all_topics.push((file_name.clone(), title.clone(), record.text, date.clone(), mtime_dt, importance));
+                        }
+                    } else {
+                        records.push((None,false));
+                        all_topics.push((file_name, title, content, date, mtime_dt, importance));
+                    }
                 }
             }
         }
@@ -894,7 +871,7 @@ impl MemoryService {
             &targets,
             RETRIEVAL_FLOOR,
             RETRIEVAL_MARGIN,
-            max_results.saturating_mul(4),
+            targets.len(),
             prompt_len_hint,
         );
         let degraded = EmbeddingService::is_degraded();
@@ -924,14 +901,15 @@ impl MemoryService {
                     + RETRIEVAL_W_RECENCY * recency
                     + RETRIEVAL_W_IMPORTANCE * imp)
                     / weight_sum;
-                let is_diary = id.to_lowercase().starts_with("diary_");
-                let hit_budget = if is_diary {
-                    DIARY_HIT_BUDGET_CHARS
+                let (diary_index, excerpt) = records[idx];
+                let hit_content = if diary_index.is_some() {
+                    targets[idx].clone()
                 } else {
-                    TOPIC_HIT_BUDGET_CHARS
+                    passage.chars().take(TOPIC_HIT_BUDGET_CHARS).collect()
                 };
-                let hit_content = passage.chars().take(hit_budget).collect();
                 MemorySearchResult {
+                    diary_index,
+                    excerpt,
                     id: id.clone(),
                     title: title.clone(),
                     content: hit_content,
@@ -943,6 +921,8 @@ impl MemoryService {
             })
             .collect();
         scored_results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+        let mut seen = HashSet::new();
+        scored_results.retain(|hit| seen.insert(hit.id.clone()));
         scored_results.truncate(max_results);
         for hit in &scored_results {
             Self::touch_episode_index(&dir, &hit.id);
@@ -1258,54 +1238,6 @@ impl MemoryService {
         match std::fs::read_to_string(path) {
             Ok(content) => Self::fit_markdown_to_budget(&content, budget, label).0,
             Err(_) => String::new(),
-        }
-    }
-    fn archive_overflow(dir: &Path, prefix: &str, dropped: &[String]) -> Option<usize> {
-        if dropped.is_empty() {
-            return None;
-        }
-        let topics_dir = dir.join("topics");
-        if std::fs::create_dir_all(&topics_dir).is_err() {
-            return None;
-        }
-        let file = topics_dir.join(format!("_{}_overflow.md", prefix.to_lowercase()));
-        let existing = std::fs::read_to_string(&file).unwrap_or_default();
-        let seen: std::collections::HashSet<&str> = existing
-            .lines()
-            .map(|l| l.trim_end())
-            .filter(|l| !l.is_empty())
-            .collect();
-        let stamp = Local::now().format("%Y-%m-%d %H:%M:%S");
-        let mut block = String::new();
-        let mut appended = 0usize;
-        for raw in dropped {
-            let line = raw.trim_end_matches(['\r', '\n']);
-            if line.trim().is_empty() || seen.contains(line.trim_end()) {
-                continue;
-            }
-            if block.is_empty() {
-                block.push_str(&format!(
-                    "\n\n<!-- {} overflow archived {} -->\n",
-                    prefix, stamp
-                ));
-            }
-            block.push_str(line);
-            block.push('\n');
-            appended += 1;
-        }
-        if appended == 0 {
-            return None;
-        }
-        let ok = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&file)
-            .and_then(|mut f| std::io::Write::write_all(&mut f, block.as_bytes()))
-            .is_ok();
-        if ok {
-            Some(appended)
-        } else {
-            None
         }
     }
     fn looks_cyrillic(s: &str) -> bool {

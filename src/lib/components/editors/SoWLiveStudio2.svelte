@@ -48,7 +48,7 @@
   import { decodeImage } from '../../sowlive/image';
   import type { SowMotionFile, SowBlushConfig, SowBlushStyle, SowPhysicsChain, SowEmotionBindingDef, SowExpressionFile, SowRole, SowGroup, SowIrisMeta, SowSkeletonProfile, SowBodyEmotionConfig } from '../../sowlive/types';
   import type { SowEyeStateId, SowMouthStateId } from '../../sowlive/sprites';
-  import { parseVariantName, guessPsdLayerRole } from '../../sowlive/layer-matching';
+  import { parseVariantName, guessPsdLayerRole, psdAnatomyRole } from '../../sowlive/layer-matching';
   import { SOW_ROLES, defaultMaskForRole, roleSpec, resolveRoleFromName, resolveGroupFromName, bodyPartFromName } from '../../sowlive/roles';
   import { extractIrisFromEye, cleanIrisFromEye } from '../../sowlive/iris';
   import { extractBrowFromBase } from '../../sowlive/brow';
@@ -62,6 +62,7 @@
   const defaultMap = defaultSowEmotionMap();
   type Tab = 'layers' | 'sprites' | 'rig' | 'emotions' | 'motions' | 'physics' | 'export';
   type PsdRole =
+    | SowAnatomySlotId
     | 'base'
     | 'foreground'
     | 'accessory'
@@ -224,6 +225,14 @@
   let motionLoop = $state(false);
   let motionEndTimer: ReturnType<typeof setTimeout> | null = null;
   let headMaxTurn = $state(14);
+  let psdDestination = $state(false);
+  let psdBusy = $state(false);
+  let psdDocument = $state({ width: 0, height: 0, name: '' });
+  function choosePsdTarget(current: boolean) {
+    psdUpdateExisting = current;
+    psdDestination = false;
+    psdModalOpen = true;
+  }
   let psdModalOpen = $state(false);
   let psdUpdateExisting = $state(false);
   let psdImportLayers = $state<Array<{
@@ -805,7 +814,7 @@
     else undo();
   }
 
-  async function saveNow(notify = false) {
+  async function saveNow(notify = false, propagate = false) {
     if (!project) return;
     try {
       if (clampAllLayers(project)) {
@@ -826,6 +835,7 @@
       const msg = `${t.sowliveSaveFailed}: ${e instanceof Error ? e.message : String(e)}`;
       importStatus = msg;
       if (notify) sow_toast(msg, '', 'error');
+      if (propagate) throw e;
     }
   }
 
@@ -852,6 +862,10 @@
     const id = project?.id || '';
     if (id !== poseProjectId) {
       poseProjectId = id;
+      stopMotion();
+      motionLoop = false;
+      liveAction = 'none';
+      selectedEmotion = 'neutral';
       bonePose = { ...(project?.defaultPose || {}) };
       ikTargets = { ...(project?.defaultIk || {}) };
       faceParamOffsets = {};
@@ -899,6 +913,8 @@
   function applyPosePreset(id: string): void {
     const preset = POSE_PRESETS[id];
     if (!preset) return;
+    stopMotion();
+    canvasRef?.setModelDefaults?.({}, {});
     bonePose = { ...preset.bones };
     ikTargets = { ...(preset.ik || {}) };
     canvasRef?.setBonePose?.(bonePose);
@@ -939,8 +955,10 @@
     canvasRef?.setIkTargets?.(next);
   }
   function resetBonePose() {
+    stopMotion();
     bonePose = { ...(project?.defaultPose || {}) };
-    ikTargets = {};
+    ikTargets = { ...(project?.defaultIk || {}) };
+    canvasRef?.setModelDefaults?.(bonePose, ikTargets);
     canvasRef?.clearBonePose?.();
     canvasRef?.clearIkTargets?.();
   }
@@ -2393,30 +2411,40 @@
       return;
     }
     const updateExisting = psdUpdateExisting && !!project;
-    if (!updateExisting && !(await confirmReplaceCurrentProject())) return;
+    if (psdBusy) return;
+    psdBusy = true;
+    if (saveTimer) clearTimeout(saveTimer);
+    const previous = project;
+    const previousBitmap = portraitBmp;
+    const previousAnalysis = portraitAnalysis;
+    const previousUndo = [...undoStack];
+    const previousRedo = [...redoStack];
+    const previousSnapshot = lastHistorySnapshot;
     try {
-      const usable = psdImportLayers.filter((l) => !l.hidden);
-      const baseEntry = usable.find((l) => l.role === 'base') || usable[0];
-      if (!baseEntry) throw new Error('No visible base layer in PSD');
-      let baseX = baseEntry.x || 0;
-      let baseY = baseEntry.y || 0;
-
-      if (updateExisting) {
-        if (!project) throw new Error('No project to update');
-        pushHistory();
+      const usable = psdImportLayers.filter(l => !l.hidden && l.role !== 'ignore').map(l => ({ ...l }));
+      if (!usable.length) return;
+      const baseEntry = usable.find(l => l.role === 'base');
+      const baseX = baseEntry?.x ?? 0;
+      const baseY = baseEntry?.y ?? 0;
+      if (updateExisting && project) {
+        undoStack = [...undoStack, plainClone(project)].slice(-HISTORY_LIMIT);
+        redoStack = [];
+        project = plainClone(project);
+      }
+      if (updateExisting && project && baseEntry) {
         const portrait = project.layers.find((l) => l.id === 'portrait');
         if (portrait) {
           portrait.blob = baseEntry.blob;
-          portrait.x = baseX;
-          portrait.y = baseY;
+          portrait.x = 0;
+          portrait.y = 0;
           portrait.w = baseEntry.w;
           portrait.h = baseEntry.h;
         } else {
           project.layers.unshift({
             id: 'portrait',
             blob: baseEntry.blob,
-            x: baseX,
-            y: baseY,
+            x: 0,
+            y: 0,
             w: baseEntry.w,
             h: baseEntry.h,
             group: 'body',
@@ -2433,34 +2461,50 @@
         project.source = baseEntry.blob;
         const bmp = await createImageBitmap(baseEntry.blob).catch(() => null);
         if (bmp) {
-          portraitBmp?.close?.();
           portraitBmp = bmp;
         }
-      } else {
-        const res = await autoRigPortrait(new File([baseEntry.blob], baseEntry.name, { type: 'image/png' }), baseEntry.name.replace(/\.[^.]+$/, '') || t.sowliveStudioNewName);
+      } else if (!updateExisting) {
+        if (project) await saveNow(false, true);
+        let source = baseEntry?.blob;
+        if (!source) {
+          const canvas = document.createElement('canvas');
+          if (psdDocument.width * psdDocument.height > 64 * 1024 * 1024) throw new Error('PSD canvas exceeds 64 MP');
+          canvas.width = psdDocument.width;
+          canvas.height = psdDocument.height;
+          source = await new Promise<Blob>((resolve, reject) => canvas.toBlob(b => b ? resolve(b) : reject(new Error('PSD canvas'))));
+        }
+        const res = await autoRigPortrait(source, psdDocument.name);
+        if (!baseEntry) {
+          for (const layer of res.project.layers) layer.visible = false;
+        }
         res.project.name = await uniqueProjectName(res.project.name);
         project = res.project;
         selectedSaved = res.project.id;
         undoStack = [];
         redoStack = [];
         lastHistorySnapshot = plainClone(res.project);
-        portraitBmp?.close?.();
         portraitBmp = res.bitmap;
         portraitAnalysis = res.analysis;
-        baseX = baseEntry.x || 0;
-        baseY = baseEntry.y || 0;
       }
-
-      const taken = new Set(project.layers.map((l) => l.id));
-      for (const item of psdImportLayers) {
-        if (item === baseEntry || item.role === 'ignore' || item.hidden) continue;
+      if (!project) return;
+      const taken = new Set(project.layers.map(l => l.id));
+      for (const item of usable) {
+        if (item === baseEntry) continue;
         const stableBase = [...item.path, item.name].join('_');
-        const stableId = slugId(`psd_${stableBase}`, new Set());
-        const existingLayer = project.layers.find((l) => l.id === stableId);
-        const id = existingLayer ? stableId : slugId(`psd_${stableBase}`, taken);
+        const id = slugId('psd_' + stableBase, taken);
         const px = item.x - baseX;
         const py = item.y - baseY;
-        if (item.role === 'foreground' || item.role === 'accessory') {
+        if (['neck','hair_front','hair_side','hair_back','blush','shadow','tears','sweat','eye_L','eye_R','expr','custom'].includes(item.role)) {
+          const layer: SowStudioLayer = {
+            id, blob: item.blob, x: px, y: py, w: item.w, h: item.h, group: 'head',
+            visible: true, blend: 'normal', opacity: 1, depth: 0, weight: 1,
+            mask: '', maskInvert: false, origin: 'custom'
+          };
+          if (item.role === 'custom') layer.part = 'custom';
+          else if (item.role === 'expr') layer.role = 'expr';
+          else applySlotToLayer(layer, item.role as SowAnatomySlotId, project.layers);
+          project.layers.push(layer);
+        } else if (item.role === 'foreground' || item.role === 'accessory') {
           const layer: SowStudioLayer = {
             id,
             blob: item.blob,
@@ -2481,8 +2525,7 @@
             maskInvert: false,
             origin: 'custom',
           };
-          if (existingLayer) Object.assign(existingLayer, layer);
-          else project.layers.push(layer);
+          project.layers.push(layer);
           if (item.role === 'accessory') {
             project.physics = project.physics || { chains: [] };
             project.physics.chains = (project.physics.chains || []).filter((chain) => chain.id !== id);
@@ -2525,8 +2568,7 @@
                 : item.role === 'arm_R'
                   ? 'upperarm_R'
                   : item.role;
-          const existingBody = project.layers.find((l) => l.id === desired);
-          const bodyId = existingBody ? desired : slugId(desired, taken);
+          const bodyId = slugId(desired, taken);
           const bone =
             item.role === 'body'
               ? 'spine'
@@ -2556,8 +2598,8 @@
             maskInvert: false,
             origin: 'custom',
           };
-          if (existingBody) Object.assign(existingBody, body);
-          else project.layers.push(body);
+          applySlotToLayer(body, desired === 'head' ? 'head_base' : desired, project.layers);
+          project.layers.push(body);
         } else if (
           item.role === 'iris_L' ||
           item.role === 'iris_R' ||
@@ -2589,10 +2631,9 @@
             maskInvert: false,
             origin: 'custom',
           };
-          if (existingLayer) Object.assign(existingLayer, layer);
-          else project.layers.push(layer);
-        } else if (item.role === 'eyes' || item.role === 'eye_L' || item.role === 'eye_R') {
-          const side = item.role === 'eye_L' ? 'L' : item.role === 'eye_R' ? 'R' : item.side || 'both';
+          project.layers.push(layer);
+        } else if (item.role === 'eyes') {
+          const side = item.side || 'both';
           await applyEyeVariantFile(
             item.blob,
             (item.state as SowEyeStateId) || 'open',
@@ -2603,7 +2644,7 @@
         }
       }
       if (
-        psdImportLayers.some(
+        usable.some(
           (l) =>
             l.role === 'body' ||
             l.role === 'arm_L' ||
@@ -2625,16 +2666,28 @@
         await repairProjectIrisFrames(project);
       }
       normalizeProjectBounds(project);
-      psdModalOpen = false;
       selectedEmotion = 'neutral';
       liveAction = 'none';
       tab = 'layers';
       await rebuildPreview();
-      await saveNow();
+      await saveNow(false, true);
+      if (previousBitmap !== portraitBmp) previousBitmap?.close();
+      psdModalOpen = false;
+      psdImportLayers = [];
       importStatus = `${t.sowlivePortraitReady}: ${project.name}`;
     } catch (err) {
+      if (previousBitmap !== portraitBmp) portraitBmp?.close();
+      portraitBmp = previousBitmap;
+      portraitAnalysis = previousAnalysis;
+      project = previous;
+      selectedSaved = project?.id || '';
+      undoStack = previousUndo;
+      redoStack = previousRedo;
+      lastHistorySnapshot = previousSnapshot;
+      if (project) await rebuildPreview();
+      sow_toast(String(err), t.sowliveImportFatal, 'error');
       importStatus = `${t.sowliveImportFatal}: ${err instanceof Error ? err.message : String(err)}`;
-    }
+    } finally { psdBusy = false; }
   }
 
   function promptReplaceEye(state: SowEyeStateId, side: 'L' | 'R' | 'both') {
@@ -2732,6 +2785,10 @@
     const parts: Array<{ name: string; color: [number, number, number]; rect: [number, number, number, number] }> = [
       { name: 'Base', color: [190, 195, 205], rect: [0.31, 0.05, 0.38, 0.90] },
       { name: 'hair_back', color: [120, 90, 200], rect: [0.28, 0.0, 0.44, 0.52] },
+      { name: 'hair_back', color: [135, 95, 205], rect: [0.30, 0.02, 0.4, 0.42] },
+      { name: 'neck', color: [235, 155, 110], rect: [0.45, 0.21, 0.10, 0.10] },
+      { name: 'hair_side', color: [145, 105, 235], rect: [0.32, 0.09, 0.36, 0.25] },
+      { name: 'hair_front', color: [180, 125, 225], rect: [0.36, 0.02, 0.28, 0.10] },
       { name: 'torso', color: [90, 160, 220], rect: [0.34, 0.28, 0.32, 0.32] },
       { name: 'shoulder_L', color: [90, 200, 160], rect: [0.18, 0.30, 0.16, 0.18] },
       { name: 'shoulder_R', color: [90, 200, 160], rect: [0.66, 0.30, 0.16, 0.18] },
@@ -2872,7 +2929,8 @@
         psdImportLayers = res.layers.map((l) => {
           const full = [...l.path, l.name].join('/');
           const parsed = parseVariantName(full) || parseVariantName(l.name);
-          let role: PsdRole = guessPsdLayerRole(full);
+          let role: PsdRole = guessPsdLayerRole(l.name);
+          if (role === 'ignore') role = guessPsdLayerRole(full);
           let state: string | undefined;
           let side: 'L' | 'R' | 'both' | undefined;
           if (parsed?.kind === 'eye') {
@@ -2887,6 +2945,9 @@
           } else if (parsed?.kind === 'effect') {
             role = 'ignore';
           }
+          const anatomy = psdAnatomyRole(full);
+          role = anatomy ?? role;
+          if (!anatomy && role === 'ignore' && !parsed && !/^(#|guide)/i.test(full)) role = 'custom';
           return {
             name: l.name,
             path: l.path,
@@ -2901,13 +2962,9 @@
             side,
           };
         });
-        if (!psdImportLayers.some((l) => l.role === 'base')) {
-          const visible = psdImportLayers.filter((l) => !l.hidden);
-          const biggest = [...(visible.length > 0 ? visible : psdImportLayers)].sort((a, b) => (b.w * b.h) - (a.w * a.h))[0];
-          if (biggest) biggest.role = 'base';
-        }
-        psdModalOpen = true;
-        psdUpdateExisting = false;
+        psdDocument = { width: res.width, height: res.height, name: file.name.replace(/\.psd$/i, '') };
+        if (project) psdDestination = true;
+        else choosePsdTarget(false);
         importStatus = '';
         return;
       } catch (e) {
@@ -3805,7 +3862,7 @@
     }, 120);
   }
 
-  async function onRigContoursChanged() {
+  async function onRigContoursChanged(propagate = false) {
     if (!project || !portraitAnalysis || rebuildingRig) return;
     rebuildingRig = true;
     importStatus = t.sowlivePortraitAnalyzing;
@@ -3828,6 +3885,7 @@
       queueSave();
       importStatus = `${project.name} · ${t.sowliveRigUpdated}`;
     } catch (e) {
+      if (propagate) throw e;
       importStatus = `${t.sowliveImportFatal}: ${e instanceof Error ? e.message : String(e)}`;
     } finally {
       if (src && src !== portraitBmp) {
@@ -4274,18 +4332,26 @@
       .map((l) => ({ id: l.id, x: l.x, y: l.y, w: l.w, h: l.h, angle: l.angle || 0, visible: l.visible, locked: l.locked === true }));
   }
 
-  async function deleteCurrent() {
+  let returningHome = $state(false);
+
+  function clearEditor() {
     if (!project) return;
-    const name = project.name;
-    const id = project.id;
-    const ok = await dialogStore.confirm(
-      t.sowliveDeleteProject,
-      `${t.sowliveDeleteProject}: ${name}`,
-      t.sowliveDeleteProject,
-      undefined,
-      true,
-    );
-    if (!ok) return;
+    const { id, name } = project;
+    if (saveTimer) clearTimeout(saveTimer);
+    if (previewTimer) clearTimeout(previewTimer);
+    if (mouthRebuildTimer) clearTimeout(mouthRebuildTimer);
+    if (rigContoursTimer) clearTimeout(rigContoursTimer);
+    saveTimer = previewTimer = mouthRebuildTimer = rigContoursTimer = null;
+    stopTalk();
+    stopMotion();
+    facialRigDirty = false;
+    portraitAnalysis = null;
+    selectedLayerId = '';
+    dirty = false;
+    importStatus = '';
+    exportMsg = '';
+    tab = 'layers';
+    stageMode = 'preview';
     project = null;
     selectedSaved = '';
     selectedVersion = '';
@@ -4302,6 +4368,49 @@
       if (last === id || last === name) localStorage.removeItem('sow_sowlive_last_project');
     } catch {}
     refreshSpriteThumbs();
+  }
+
+  async function selectSavedProject(value: string) {
+    if (value) return loadSaved(value);
+    if (!project || returningHome) return;
+    const current = project;
+    returningHome = true;
+    try {
+      if (mouthRebuildTimer || rigContoursTimer || facialRigDirty) {
+        if (mouthRebuildTimer) clearTimeout(mouthRebuildTimer);
+        if (rigContoursTimer) clearTimeout(rigContoursTimer);
+        mouthRebuildTimer = rigContoursTimer = null;
+        if (syncSlotsFromAnchors(current.slots, current.anchors, current.canvasW, current.canvasH) && current.skeleton) {
+          syncBonesFromSlots(current.skeleton, current.slots);
+        }
+        await onRigContoursChanged(true);
+      }
+      if (current !== project) return;
+      if (saveTimer) clearTimeout(saveTimer);
+      saveTimer = null;
+      await saveNow(false, true);
+      if (current === project) clearEditor();
+    } catch (error) {
+      selectedSaved = project?.id || '';
+      sow_toast(String(error), t.sowliveSaveFailed, 'error');
+    } finally {
+      returningHome = false;
+    }
+  }
+
+  async function deleteCurrent() {
+    if (!project) return;
+    const name = project.name;
+    const id = project.id;
+    const ok = await dialogStore.confirm(
+      t.sowliveDeleteProject,
+      `${t.sowliveDeleteProject}: ${name}`,
+      t.sowliveDeleteProject,
+      undefined,
+      true,
+    );
+    if (!ok || project?.id !== id) return;
+    clearEditor();
     void deleteStudioProject(id).then(refreshSaved);
   }
 
@@ -4624,7 +4733,8 @@
               bind:value={selectedSaved}
               options={[{ value: '', label: t.sowliveOpenSaved }, ...savedList.map((s) => ({ value: s.id, label: s.name, sublabel: `${s.layers} · ${new Date(s.updatedAt).toLocaleDateString()}` }))]}
               class="text-[11px] flex-1 min-w-40"
-              onchange={(v: string) => void loadSaved(v)}
+              disabled={returningHome || rebuildingRig || psdBusy}
+              onchange={(v: string) => void selectSavedProject(v)}
             />
             {#if project}
               <button class="w-8 h-8 rounded-lg bg-white/5 hover:bg-rose-500/20 border border-white/10 flex items-center justify-center cursor-pointer shrink-0" onclick={deleteCurrent} use:tooltip={{ text: t.sowliveDeleteProject, position: 'top' }}>
@@ -4700,7 +4810,8 @@
                   bind:value={selectedSaved}
                   options={[{ value: '', label: t.sowliveOpenSaved }, ...savedList.map((s) => ({ value: s.id, label: s.name, sublabel: `${s.layers} · ${new Date(s.updatedAt).toLocaleDateString()}` }))]}
                   class="text-[11px] flex-1 min-w-0"
-                  onchange={(v: string) => void loadSaved(v)}
+                  disabled={returningHome || rebuildingRig || psdBusy}
+                  onchange={(v: string) => void selectSavedProject(v)}
                 />
               </div>
             {/if}
@@ -5716,7 +5827,8 @@
                     { id: 'point', label: t.sowlivePosePoint },
                   ] as preset}
                     <button
-                      class="h-7 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-white/70 text-[10px] font-bold cursor-pointer"
+                      class="h-7 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-white/70 text-[10px] font-bold cursor-pointer aria-pressed:bg-[var(--accent-soft)] aria-pressed:border-[var(--accent)] aria-pressed:text-[var(--accent)]"
+                      aria-pressed={JSON.stringify(bonePose) === JSON.stringify(POSE_PRESETS[preset.id].bones) && JSON.stringify(ikTargets) === JSON.stringify(POSE_PRESETS[preset.id].ik || {})}
                       onclick={() => applyPosePreset(preset.id)}
                     >
                       {preset.label}
@@ -6732,8 +6844,21 @@
     </SowModal>
   {/if}
 
+  {#if psdDestination && project}
+    <SowModal title={t.sowlivePsdModalTitle} maxWidth="max-w-md" onclose={() => psdDestination = false}>
+      <div class="grid gap-3 text-xs">
+        <p class="truncate text-[var(--text-secondary)]">{psdDocument.name}.psd</p>
+        <button class="text-left border border-[var(--glass-border)] rounded-xl p-4 hover:bg-[var(--accent-soft)] cursor-pointer" onclick={() => choosePsdTarget(true)}>
+          <strong>{t.sowlivePsdUpdate} · {project.name}</strong>
+          <span class="block mt-1 text-[var(--text-muted)]">{t.sowlivePsdUpdateHint}</span>
+        </button>
+        <button class="glass-button-primary py-3 rounded-xl cursor-pointer" onclick={() => choosePsdTarget(false)}>{t.sowliveStudioNew}</button>
+        <button class="py-2 cursor-pointer" onclick={() => psdDestination = false}>{i18n.t.common.dialogCancel}</button>
+      </div>
+    </SowModal>
+  {/if}
   {#if psdModalOpen}
-    <SowModal title={t.sowlivePsdModalTitle} onclose={() => (psdModalOpen = false)} maxWidth="max-w-2xl">
+    <SowModal title={t.sowlivePsdModalTitle} onclose={() => { if (!psdBusy) psdModalOpen = false; }} maxWidth="max-w-2xl">
       <p class="text-xs text-white/60 mb-3">{t.sowlivePsdModalHint}</p>
       {#if psdTextLayers.length > 0}
         <p class="text-[10px] text-amber-300/85 mb-2">{t.sowlivePsdText}: {psdTextLayers.length}</p>
@@ -6746,6 +6871,7 @@
           <div class="grid min-w-0 gap-2 rounded-xl border border-white/10 bg-white/5 p-2.5 sm:grid-cols-[minmax(0,1fr)_minmax(11rem,40%)] sm:items-center">
             <div class="min-w-0">
               <div class="flex items-center gap-1.5 min-w-0">
+                <input type="checkbox" class="accent-[var(--accent)]" aria-label={layer.name} disabled={psdBusy} checked={!layer.hidden} onchange={() => layer.hidden = !layer.hidden} />
                 <p class="text-xs font-bold text-white truncate">
                   {#if layer.path.length > 0}<span class="text-white/35 font-normal">{layer.path.join(' / ')} / </span>{/if}{layer.name}
                 </p>
@@ -6755,6 +6881,7 @@
             </div>
             <SowSelect
               value={layer.role}
+              disabled={psdBusy}
               options={[
                 { value: 'base', label: t.sowlivePsdRoleBase },
                 { value: 'eyes', label: t.sowlivePsdRoleEyes },
@@ -6766,7 +6893,8 @@
                 { value: 'arm_R', label: t.sowlivePsdRoleArmR },
                 { value: 'head', label: t.sowlivePsdRoleHead },
                 { value: 'ignore', label: t.sowlivePsdRoleIgnore },
-                ...SOW_ROLES.map((role) => ({ value: role, label: role })),
+                ...SOW_ANATOMY_SLOTS.filter(slot => ['neck','hair_front','hair_side','hair_back','custom'].includes(slot.id)).map(slot => ({ value: slot.id, label: (t as unknown as Record<string,string>)[slot.labelKey] || slot.id })),
+                ...SOW_ROLES.filter(role => !['eyes','mouth','accessory','foreground'].includes(role)).map((role) => ({ value: role, label: role })),
                 ...(['shoulder_L', 'shoulder_R', 'upperarm_L', 'upperarm_R', 'forearm_L', 'forearm_R', 'hand_L', 'hand_R'] as const).map((role) => ({ value: role, label: role })),
               ]}
               class="min-w-0 text-xs"
@@ -6775,22 +6903,17 @@
           </div>
         {/each}
       </div>
-      <label class="mt-3 flex items-start gap-2 cursor-pointer select-none">
-        <input type="checkbox" bind:checked={psdUpdateExisting} class="mt-0.5 accent-[var(--accent)]" />
-        <span class="text-[11px] text-white/70 leading-snug">
-          <span class="font-bold text-white">{t.sowlivePsdUpdate}</span><br />
-          {t.sowlivePsdUpdateHint}
-        </span>
-      </label>
+      <p class="mt-3 text-xs text-[var(--accent)]">{psdUpdateExisting ? project?.name : t.sowliveStudioNew} · {psdImportLayers.filter(l => !l.hidden && l.role !== 'ignore').length} / {psdImportLayers.length}</p>
       <div class="mt-4 flex items-center justify-end gap-2 pt-3 border-t border-white/10">
         <button
           class="h-8 px-3 rounded-lg bg-white/10 hover:bg-white/15 text-xs text-white cursor-pointer"
-          onclick={() => (psdModalOpen = false)}
+          disabled={psdBusy} onclick={() => (psdModalOpen = false)}
         >
-          {t.sowliveNativeCancel}
+          {i18n.t.common.dialogCancel}
         </button>
         <button
           class="h-8 px-4 rounded-lg bg-[var(--accent)] hover:opacity-90 text-xs font-bold text-black cursor-pointer"
+          disabled={psdBusy || !psdImportLayers.some(l => !l.hidden && l.role !== 'ignore') || psdImportLayers.filter(l => !l.hidden && l.role === 'base').length > 1}
           onclick={applyPsdAssignment}
         >
           {t.sowlivePsdConfirm}

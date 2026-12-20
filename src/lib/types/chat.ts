@@ -31,6 +31,7 @@ export interface ChatMessage {
   emotion?: string;
   timestamp: number;
   isStreaming?: boolean;
+  processingPrompt?: boolean;
   sequence_number?: number;
   error?: string | null;
   inputMode?: InputMode;

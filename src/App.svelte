@@ -186,6 +186,9 @@
 {:else}
 <main class="w-screen h-screen flex flex-col overflow-hidden bg-[var(--bg-gradient)] text-[var(--text-primary)] font-sans antialiased relative isolate">
   {#if !mainBlocked}
+  {#if theme.currentThemeId === 'noel' && theme.currentWindowTheme.surface.bg !== 'flat'}
+    <div class="noel-fairy-lights" aria-hidden="true"></div>
+  {/if}
   <StarfieldCanvas />
   <WeatherCanvas />
   <Titlebar />

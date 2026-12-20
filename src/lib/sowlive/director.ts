@@ -1,3 +1,4 @@
+import { lastChatEmotion } from '../utils/chat-emotion';
 import { resolveSowEmotion } from '../avatar/emotion';
 
 export interface DirectorInput {
@@ -35,7 +36,7 @@ export function buildDirectorInput(
     else lastChar = m;
   }
   if (!lastChar) return null;
-  const emo = (lastChar.emotion || 'neutral').toLowerCase();
+  const emo = lastChatEmotion(messages).toLowerCase();
   const text = String(lastChar.text || '');
   const userText = String(lastUser?.text || '');
   return {

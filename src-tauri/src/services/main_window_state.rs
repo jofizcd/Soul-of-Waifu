@@ -89,7 +89,6 @@ pub(crate) trait WindowGeom {
     fn geom_set_size(&self, width: u32, height: u32);
     fn geom_set_position(&self, x: i32, y: i32);
     fn geom_maximize(&self);
-    fn geom_set_fullscreen(&self, fullscreen: bool);
     fn geom_center(&self);
     fn geom_monitors(&self) -> Vec<(i32, i32, u32, u32)>;
 }
@@ -123,9 +122,6 @@ macro_rules! impl_window_geom {
             }
             fn geom_maximize(&self) {
                 let _ = self.maximize();
-            }
-            fn geom_set_fullscreen(&self, fullscreen: bool) {
-                let _ = self.set_fullscreen(fullscreen);
             }
             fn geom_center(&self) {
                 let _ = self.center();
@@ -171,8 +167,8 @@ fn read_geometry<W: WindowGeom>(window: &W) -> Option<MainWindowState> {
             height,
             x,
             y,
-            maximized: is_maximized,
-            fullscreen: is_fullscreen,
+            maximized: true,
+            fullscreen: false,
             v: 1,
         });
     }
@@ -240,8 +236,7 @@ pub(crate) fn restore_main_window<W: WindowGeom>(window: &W) {
         && saved.y < 0
         && saved.y >= -32;
 
-    let should_maximize = saved.maximized || is_corrupted_maximized;
-    let should_fullscreen = saved.fullscreen;
+    let should_maximize = saved.maximized || saved.fullscreen || is_corrupted_maximized;
 
     let mut width = saved.width;
     let mut height = saved.height;
@@ -276,13 +271,7 @@ pub(crate) fn restore_main_window<W: WindowGeom>(window: &W) {
         window.geom_center();
     }
 
-    if should_fullscreen {
-        window.geom_set_fullscreen(true);
-        crate::services::app_logger::AppLogger::info(
-            "window",
-            "Main window state restored: fullscreen.",
-        );
-    } else if should_maximize {
+    if should_maximize {
         window.geom_maximize();
         crate::services::app_logger::AppLogger::info(
             "window",

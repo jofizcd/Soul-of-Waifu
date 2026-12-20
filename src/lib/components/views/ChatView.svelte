@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { promptText } from "../../i18n/prompt-system";
   import { onMount, onDestroy } from 'svelte';
   import { fly, fade } from 'svelte/transition';
   import MessageList from '../chat/MessageList.svelte';
@@ -98,15 +99,22 @@
     }
   }
   async function switchPreset(name: string) {
-    if (!name || name === currentPreset) {
+    if (!name || name === charactersStore.activeShard?.selected_system_prompt_preset) {
       presetSubOpen = false;
       return;
     }
     try {
       const shard: any = charactersStore.activeShard;
       if (!shard) throw new Error('no active shard');
+      const previous = shard.selected_system_prompt_preset;
       shard.selected_system_prompt_preset = name;
-      await charactersStore.saveActiveShard();
+      try {
+        await charactersStore.saveActiveShard({ throwOnError: true });
+      } catch (error) {
+        if (shard.selected_system_prompt_preset === name) shard.selected_system_prompt_preset = previous;
+        throw error;
+      }
+      if (charactersStore.activeShard !== shard || shard.selected_system_prompt_preset !== name) return;
       sow_toast(
         i18n.t.chatview.toasts.presetSwitched.replace('{name}', name),
         i18n.t.chatview.toasts.chatTitle,
@@ -693,6 +701,12 @@
               </button>
               {#if presetSubOpen}
                 <div class="flex flex-col gap-0.5 max-h-44 overflow-y-auto sow-scroll pl-4">
+                  <button type="button" class="text-left text-xs p-2 hover:bg-white/10" onclick={() => void switchPreset('By default')}>
+                    {promptText[i18n.localeCode].inherit} · {settingsStore.resolveDefaultSystemPreset()}
+                  </button>
+                  <span class="text-[11px] px-2 opacity-70">
+                    {['By default','Default',''].includes(charactersStore.activeShard?.selected_system_prompt_preset || '') ? (promptText[i18n.localeCode].global) : (promptText[i18n.localeCode].card)} · {currentPreset}
+                  </span>
                   {#each presetOptions as p (p)}
                     <button
                       type="button"

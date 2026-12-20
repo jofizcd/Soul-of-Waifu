@@ -44,6 +44,7 @@ export interface ModalContextTranslations {
     messages: string;
     modules: string;
     raw: string;
+    lastRequest: string;
   };
   overviewCards: {
     systemTitle: string;
@@ -251,6 +252,7 @@ export const ruModalContext: ModalContextTranslations = {
     messages: 'Сообщения',
     modules: 'Триггеры и память',
     raw: 'Итоговый промпт',
+    lastRequest: 'Последний запрос',
   },
   overviewCards: {
     systemTitle: 'Системный промпт',
@@ -325,7 +327,7 @@ export const ruModalContext: ModalContextTranslations = {
   rawTab: {
     searchPlaceholder: 'Поиск по итоговой сборке промпта...',
     clearSearch: 'Очистить',
-    promptNotReady: 'Промпт ещё не собран',
+    promptNotReady: 'Отправленный запрос пока недоступен',
     viewStructured: 'Структура блоков',
     viewChatMl: 'ChatML разметка',
     viewJson: 'JSON Payload',
@@ -458,6 +460,7 @@ export const enModalContext: ModalContextTranslations = {
     messages: 'Messages',
     modules: 'Triggers & Memory',
     raw: 'Final Prompt',
+    lastRequest: 'Last Request',
   },
   overviewCards: {
     systemTitle: 'System Prompt',
@@ -532,7 +535,7 @@ export const enModalContext: ModalContextTranslations = {
   rawTab: {
     searchPlaceholder: 'Search in final assembled prompt...',
     clearSearch: 'Clear',
-    promptNotReady: 'Prompt is not assembled yet',
+    promptNotReady: 'No outgoing request is available yet',
     viewStructured: 'Structured Blocks',
     viewChatMl: 'ChatML Markup',
     viewJson: 'JSON Payload',

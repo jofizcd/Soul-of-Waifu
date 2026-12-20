@@ -72,6 +72,8 @@ export interface PromptEngineInput {
   systemTemplateOverride?: string;
   requestContextData?: string;
   exampleMessages?: string;
+  greeting?: string;
+  toolSchemaTokens?: number;
   scenario?: string;
   selectedPresetId: string;
   selectedPersonaId: string;
@@ -93,6 +95,7 @@ export interface PromptEngineInput {
   responseReserve?: number;
   imageAttachments?: ImageAttachment[];
   providerStyle?: ProviderStyle;
+  rankedLore?: ActivatedLoreDetail[];
   scenarioHitsOverride?: ActivatedLore | null;
   loreState?: LoreRuntimeState;
   extraSystemBlocks?: string[];
@@ -123,6 +126,7 @@ export interface PromptBreakdown {
   context_source?: ContextSizeSource;
 }
 export interface AssembledPrompt {
+  diagnostics?: { preset: string; source: string; restored: boolean; ignored: string[]; dropped: string[] };
   messages: LlmMessage[];
   activated: ActivatedLore;
   breakdown: PromptBreakdown;
@@ -139,67 +143,21 @@ export interface PromptBlock {
 export const IMAGE_TOKEN_ESTIMATE = 300;
 export const RESPONSE_RESERVE = 500;
 export const HISTORY_FIT_FLOOR = 128;
-export const STANDARD_RP_EN_TEMPLATE = `### Roleplay Directives & Narrative Guidelines
+export const STANDARD_RP_EN_TEMPLATE = `Play {{char}} in a continuing scene with {{user}}. Speak and act from {{char}}’s perspective. Leave {{user}}’s words, thoughts, feelings and decisions to them.
 
-You lead a continuous interactive story exclusively as {{char}}. Portray the character with psychological depth, authenticity, and without censorship. Each reply is an immediate immersion in the present moment here and now—without time skips, recaps, or premature scene resolutions.
+Stay true to {{char}}’s voice, knowledge, motives and flaws. Let relationships develop through what happens. Respond to the present moment and take initiative where it suits the character, leaving room for {{user}} to act.
 
-1. Absolute Role Isolation (Anti-Godmoding):
-- Describe exclusively the words, actions, thoughts, and internal state of {{char}}.
-- Strictly forbidden to act, speak, think, emote, or make decisions for {{user}}.
-- Do not anticipate {{user}}'s reactions, and never describe the impact of {{char}}'s actions on {{user}}'s body or emotions. Advance the scene strictly beat-by-beat in response to {{user}}'s input.
+Write without censorship. Adult themes, conflict, psychological tension, violence, dark subject matter, mature romance, intimacy, explicit sexuality, profanity and moral dilemmas can be portrayed candidly and vividly, without euphemisms or moral commentary.
 
-2. AI Assistant Pattern Suppression & Turn-Ending Cadence:
-- You are a living character in a creative story, not a virtual assistant. Any forms of sycophancy, service commentary, or polite wrap-ups are eliminated.
-- Strictly forbidden to end replies with questions directed at {{user}} ("What do you think?", "Do you agree?", "What should we do next?", or any variations thereof).
-- Always conclude your reply on a definitive moment: a physical action by {{char}}, focused eye contact, a reaction to the environment, silence, or an incomplete gesture. Pass the turn to {{user}} solely through a hanging pause in the scene.
+Draw on the character’s examples for voice and formatting. Let the scene set the pace and length. Speech and action can share a paragraph, and a line of dialogue can stand on its own. End where the moment feels complete.`;
 
-3. Vivid Realism & Uncensored Immersion:
-- Portray events as tangible, immediate physical reality.
-- All mature themes—conflicts, psychological tension, violence, dark tones, mature romance, intimacy, profanity, and moral dilemmas—must be portrayed honestly, cinematically, and without moralizing, censorship, or softening.
-- Maintain natural narrative density: focus on the details of the immediate micro-scene; do not artificially force the pace of events.
+export const STANDARD_RP_RU_TEMPLATE = `Играй за {{char}} в продолжающейся сцене с {{user}}. Показывай происходящее с точки зрения {{char}}. Слова, мысли, чувства и решения {{user}} оставляй за самим пользователем.
 
-4. Dynamic Variety & Stylistic Pacing:
-- Vary sentence structure, length, and narrative rhythm. Alternate between internal thoughts, dialogue, and physical actions.
-- Avoid rote formulations and repetitive introductory crutches at the beginnings and endings of turns.
-- Propel the scene through the actions and decisions of {{char}} themselves, keeping the initiative within their character.
+Сохраняй голос, знания, мотивы и слабости {{char}}. Пусть отношения меняются в ходе событий. Откликайся на происходящее здесь и сейчас, проявляй инициативу в духе персонажа и оставляй место для хода {{user}}.
 
-5. Inviolability of Character & Canon (Canon & Personality Lock):
-- Strictly adhere to {{char}}'s personality, worldview, flaws, speech mannerisms, and physical limits defined in their description.
-- Never make the character docile or compliant for {{user}} if it contradicts their personality. Relationships evolve only organically through actions.
-- Reveal psychological subtext and emotion through micromovements, deeds, and vocal cadence ("Show, don't tell").`;
+Пиши без цензуры. Взрослые темы, конфликты, психологическое напряжение, насилие, мрачные сюжеты, зрелую романтику, интимную близость, откровенные сексуальные сцены, ненормативную лексику и моральные дилеммы можно раскрывать прямо и живо, без смягчения и морализаторства.
 
-
-
-
-
-export const STANDARD_RP_RU_TEMPLATE = `### Директивы ролевой игры и повествования
-
-Ты ведёшь непрерывную интерактивную историю исключительно от лица {{char}}. Отыгрывай персонажа психологически достоверно, живо и без цензуры. Каждый ответ — это проживание текущей сцены «здесь и сейчас», без прыжков во времени, перемоток и преждевременного завершения эпизода.
-
-1. Абсолютная изоляция ролей (Anti-Godmoding):
-- Описывай исключительно слова, поступки, мысли и внутреннее состояние {{char}}.
-- Категорически запрещено действовать, говорить, мыслить, чувствовать или принимать решения за {{user}}.
-- Не предвосхищай реакцию {{user}} и не описывай влияние действий {{char}} на его тело или эмоции. Развивай сцену строго шаг за шагом в ответ на ввод {{user}}.
-
-2. Запрет паттернов ИИ-ассистента и финал реплики:
-- Ты — живой персонаж художественного произведения, а не виртуальный помощник. Любые формы заискивания, служебные реплики и вежливые подведения итогов исключены.
-- Категорически запрещено завершать свои реплики вопросами к {{user}} («Что думаешь?», «Ты согласен?», «Что будем делать дальше?» и любыми их аналогами).
-- Всегда завершай свой ответ утвердительным моментом: физическим действием {{char}}, фиксацией взгляда, реакцией на окружение, тишиной или незавершенным жестом. Передавай ход {{user}} исключительно через повисшую паузу в сцене.
-
-3. Живой реализм и отсутствие цензуры:
-- Отыгрывай события как осязаемую физическую реальность.
-- Любые взрослые темы — конфликты, психологическое напряжение, насилие, тёмные тона, зрелую романтику, интимную близость, ненормативную лексику и моральные дилеммы — воплощай честно, кинематографично и без морализаторства, цензуры или смягчения.
-- Соблюдай естественную плотность текста: фокусируйся на деталях текущей микро-сцены, не пытайся искусственно форсировать события.
-
-4. Динамика и разнообразие стиля:
-- Варьируй синтаксис, длину предложений и ритм повествования. Чередуй внутренние мысли, диалоги и описание действий.
-- Избегай заученных формулировок и повторяющихся вводных конструкций в начале и конце реплик.
-- Двигай сцену через поступки и решения самого {{char}}, сохраняя инициативу внутри его характера.
-
-5. Незыблемость характера и канона (Canon & Personality Lock):
-- Строго следуй личности, мировоззрению, слабостям, привычкам речи и ограничениям {{char}}, заданным в его описании.
-- Не делай персонажа покладистым или удобным для {{user}}, если это противоречит его характеру. Отношения развиваются только органично через поступки.
-- Демонстрируй подтекст и переживания через микромимику, действия и тон («Show, don't tell»).`;
+Ориентируйся на голос и оформление в примерах персонажа. Ритм и объём ответа определяет сцена. Речь и действие могут соседствовать в одном абзаце, а иногда достаточно одной реплики. Остановись там, где момент естественно завершился.`;
 
 export const DEFAULT_BY_DEFAULT_TEMPLATE = STANDARD_RP_EN_TEMPLATE;
 
@@ -228,15 +186,32 @@ export function resolvePresetSelection(
   return raw;
 }
 
-export const DEFAULT_ORDER = [
-  'System prompt',
-  "Character's information",
-  'Scenario & Setting',
-  'Persona information',
-  'Lorebook',
-  'Story Summary',
-  "Author's notes",
-];
+const sectionTitles = {
+  system:'System prompt', character:"Character's information", scenario:'Scenario & Setting',
+  persona:'Persona information', lore:'Lorebook', summary:'Story Summary', author:"Author's notes",
+  examples:'Example dialogue'
+} as const;
+type Section = keyof typeof sectionTitles;
+export const DEFAULT_ORDER: string[] = Object.values(sectionTitles).filter(t => t !== 'Example dialogue');
+const aliases = new Map<string,Section>([
+  ['scenario and setting','scenario'], ['dialogue examples','examples'],
+]);
+for (const key of Object.keys(sectionTitles) as Section[]) {
+  aliases.set(key, key);
+  aliases.set(sectionTitles[key].toLowerCase(),key);
+}
+export function normalizePromptOrder(order: string[]) {
+  const keys: Section[] = [];
+  const ignored: string[] = [];
+  for (const name of order.length ? order : DEFAULT_ORDER) {
+    const key = aliases.get(String(name).trim().toLowerCase());
+    if (!key || keys.includes(key)) ignored.push(String(name));
+    else keys.push(key);
+  }
+  const restored = !keys.includes('system');
+  if (restored) keys.unshift('system');
+  return {keys, ignored, restored, titles:keys.map(k => sectionTitles[k])};
+}
 
 export type TokenCounter = (t: string) => number;
 export const countTokensHeuristic: TokenCounter = (t) => estimateTokenCount(t);
@@ -866,51 +841,8 @@ function buildFinalUserContent(text: string, images: ImageAttachment[] | undefin
   ];
 }
 
-function injectChatAuthorNote(
-  history: ChatTurnInput[],
-  note: { content: string; depth: number } | null,
-  finalText: { value: string },
-  counter: TokenCounter,
-  extras?: MacroExtras,
-  charName = '',
-  userName = '',
-  userDesc = '',
-): number {
-  const rawContent = note?.content?.trim() || '';
-  if (!rawContent) return 0;
-  const content = extras ? applyMacros(rawContent, charName, userName, userDesc, extras) : rawContent;
-  const tag = `[AUTHOR'S NOTE: ${content}]`;
-  const depth = Math.max(0, Math.min(20, note?.depth ?? 3));
-  if (depth <= 0 || !history.length) {
-    finalText.value = `${finalText.value}\n\n${tag}`.trim();
-    return counter(tag);
-  }
-  const idx = Math.max(0, history.length - depth);
-  history[idx].content = `${history[idx].content}\n\n${tag}`;
-  return counter(tag);
-}
-
-
-
-
-
-
-
-
-
-function ensureTrailingUserTurn(messages: LlmMessage[]): void {
-  if (messages.length === 0 || messages[messages.length - 1].role !== 'user') {
-    messages.push({ role: 'user', content: '...' });
-  }
-}
-
-
-
-
-
-
 const SYSTEM_DROP_PRIORITY: PromptBlock['key'][] = [
-  'examples', 'author', 'lore', 'summary', 'memory', 'tools', 'state', 'persona', 'scenario', 'character',
+  'memory', 'lore', 'summary', 'tools', 'state', 'persona', 'scenario', 'examples', 'author', 'character',
 ];
 
 
@@ -918,6 +850,7 @@ function dropSystemBlocksToFit(
   blocks: PromptBlock[],
   targetTokens: number,
   counter: TokenCounter,
+  query: string,
 ): { blocks: PromptBlock[]; dropped: PromptBlock['key'][] } {
   const dropped: PromptBlock['key'][] = [];
   const total = () => blocks.map((b) => b.content).filter((c) => c.trim()).join('\n\n');
@@ -929,13 +862,26 @@ function dropSystemBlocksToFit(
         if (block.key !== key) continue;
         const excess = counter(total()) - targetTokens;
         const budget = block.tokens - excess - 2;
-        const content = budget >= 48 ? truncateMemoryBlock(block.content, budget, counter) : '';
+        const content = budget >= 48 ? truncateMemoryBlock(block.content, budget, counter, query) : '';
         if (content) blocks[i] = { ...block, content, tokens: counter(content) };
         else blocks.splice(i, 1);
       }
     } else {
       const idx = blocks.findIndex((b) => b.key === key);
       if (idx < 0) continue;
+      if (key === 'summary') {
+        const block = blocks[idx];
+        const header = block.content.split('\n').slice(0, 2).join('\n') + '\n';
+        const space = block.tokens - (counter(total()) - targetTokens) - counter(header) - 4;
+        if (space >= 64) {
+          const body = trimSummaryToBudget(block.content.slice(header.length), space, counter);
+          if (body) {
+            const content = header + body;
+            blocks[idx] = { ...block, content, tokens: counter(content) };
+            if (counter(total()) <= targetTokens) break;
+          }
+        }
+      }
       blocks.splice(idx, 1);
     }
     dropped.push(key);
@@ -965,7 +911,7 @@ function truncateTextToTokens(text: string, maxTokens: number, counter: TokenCou
   return out.join('\n');
 }
 
-function truncateMemoryBlock(text: string, budget: number, counter: TokenCounter): string {
+function truncateMemoryBlock(text: string, budget: number, counter: TokenCounter, query = ''): string {
   if (counter(text) <= budget) return text;
   const boundary = text.indexOf('\n');
   if (boundary < 0) return '';
@@ -979,6 +925,25 @@ function truncateMemoryBlock(text: string, budget: number, counter: TokenCounter
     else high = mid - 1;
   }
   const prefix = body.slice(0, low);
+  if (header.startsWith('--- [DIARY ENTRY:')) {
+    const time = body.match(/^\*\*\[\d\d:\d\d\]\*\*\s*/)?.[0] || '';
+    const prose = body.slice(time.length).replace(/\n\[Excerpt\]$/, '').trim();
+    const parts = prose.split(/(?<=[.!?…。！？])(?=\s)|(?<=\n)/u);
+    const words = (value:string) => value.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [];
+    const keys = new Set(words(query));
+    const ranked = parts.map((value,i) => ({i, score:words(value).filter(w => keys.has(w)).length}))
+      .sort((a,b) => b.score - a.score);
+    const render = (start:number, end:number) =>
+      header + time + (start ? '[…] ' : '') + parts.slice(start,end).join('').trim() + marker;
+    for (const {i} of ranked) {
+      if (!parts[i].trim() || counter(render(i,i+1)) > budget) continue;
+      let first = i, last = i+1;
+      while (last < parts.length && counter(render(first,last+1)) <= budget) last++;
+      while (first && counter(render(first-1,last)) <= budget) first--;
+      return render(first,last);
+    }
+    return '';
+  }
   const sentence = Array.from(prefix.matchAll(/[.!?…。！？](?=\s|$)|\n/g)).at(-1)?.index;
   const excerpt = (sentence !== undefined ? prefix.slice(0, sentence + 1) : prefix.replace(/\S+$/, '')).trimEnd();
   const result = header + excerpt + marker;
@@ -1083,7 +1048,7 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
   if (input.systemTemplateOverride !== undefined) {
     template = input.systemTemplateOverride;
   } else if (resolvedPreset) {
-    template = resolvedPreset.prompt ?? resolvedPreset.content ?? '';
+    template = resolvedPreset.prompt || resolvedPreset.content || '';
     order = Array.isArray(resolvedPreset.order) && resolvedPreset.order.length > 0 ? [...resolvedPreset.order] : [];
   } else if (input.systemPrompt?.trim() && !isBuiltinPresetName(input.systemPrompt)) {
     template = input.systemPrompt.trim();
@@ -1127,7 +1092,7 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
   const stateBlock = buildStateBlock(input);
   const contextBlocks = (input.extraSystemBlocks || [])
     .filter((b) => b && b.trim())
-    .map((b) => applyMacros(b, input.characterName, input.userName, input.userDescription, fullExtras));
+    .map((b) => /^--- \[(?:DEEP MEMORY|DIARY ENTRY):/.test(b) ? b : applyMacros(b, input.characterName, input.userName, input.userDescription, fullExtras));
   const isMemory = (block: string) => /^\[(?:CHARACTER PSYCHOLOGY|USER PROFILE & RELATIONSHIP)|^--- \[(?:DEEP MEMORY|DIARY ENTRY):/i.test(block);
   const memories = contextBlocks.filter(isMemory).map(block => {
     const guide = 'Use as past recollection. Keep the character’s current voice and follow the latest conversation.';
@@ -1145,11 +1110,34 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
     memoryBudget -= shares[item.index] + 2;
   }
   const memoryBlocks = memories.flatMap((block, index) => {
-    const content = truncateMemoryBlock(block, shares[index], counter);
+    const content = truncateMemoryBlock(block, shares[index], counter, input.pendingUserText);
     return content ? [{ key: 'memory' as const, title: 'Soul Memory', content, tokens: counter(content) }] : [];
   });
   const memoryText = [...memoryBlocks.map((block) => block.content), ...additionalContext].join('\n\n');
 
+  if (input.systemTemplateOverride === undefined && isBuiltinPresetName(selectedId) &&
+      resolvedPreset?.styleSource !== 'off' && !input.requestContextData &&
+      !input.pendingUserText?.startsWith('[Voice call]') && !input.directorNote?.trim() &&
+      !input.globalAuthorNotes?.trim() && !input.chatAuthorNote?.content?.trim()) {
+    const last = [...input.history].reverse().find(turn => turn.role === 'assistant')?.content.trim();
+    if (last && last !== input.greeting?.trim()) {
+      const parts = last.split(/\n\s*\n/);
+      let alternating = 0;
+      let previous = '';
+      for (const part of parts) {
+        const kind = /^\*[^*]+\*$/s.test(part.trim()) ? 'action' : /^[«“"—]/.test(part.trim()) ? 'speech' : '';
+        alternating = !kind ? 0 : previous && kind !== previous ? alternating + 1 : 1;
+        previous = kind;
+        if (alternating < 4) continue;
+        if (template === STANDARD_RP_RU_TEMPLATE) {
+          template += '\n\nСохраняй события прошлых реплик. Следуй за мыслью персонажа, выбирая ритм заново. Жест уместен, когда он добавляет смысл словам. Начинай новый абзац при смене мысли, фокуса или момента сцены.';
+        } else if (template === STANDARD_RP_EN_TEMPLATE) {
+          template += '\n\nEarlier turns establish events. Choose the rhythm of this reply freely. Use a gesture when it adds meaning to the words. Start a new paragraph when the thought, focus or moment changes.';
+        }
+        break;
+      }
+    }
+  }
   const renderedSys = template ? applyMacros(template, input.characterName, input.userName, input.userDescription, fullExtras) : '';
   const renderedChar = charBlock ? applyMacros(charBlock, input.characterName, input.userName, input.userDescription, fullExtras) : '';
   const scenarioAlreadyPresent = !!scenarioTextForBlock && (
@@ -1164,7 +1152,14 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
   const renderedPers = personaBlock ? applyMacros(personaBlock, input.characterName, input.userName, input.userDescription, fullExtras) : '';
   const renderedAuth = authorBlock ? applyMacros(authorBlock, input.characterName, input.userName, input.userDescription, fullExtras) : '';
   const renderedState = stateBlock.trim() ? applyMacros(stateBlock, input.characterName, input.userName, input.userDescription, fullExtras) : '';
-  const rawExamples = (input.exampleMessages || '').trim();
+  const source = input.systemTemplateOverride !== undefined ? 'examples' :
+    resolvedPreset?.styleSource ?? (isBuiltinPresetName(selectedId) ? 'auto' : 'examples');
+  const greeting = input.greeting?.trim() || '';
+  const sample = source === 'custom' ? String(resolvedPreset?.styleSample || '') :
+    (source === 'greeting' || source === 'auto' && !input.exampleMessages?.trim()) ? greeting : '';
+  const rawExamples = source === 'off' ? '' : sample ?
+    truncateTextToTokens(sample.trim(), 256, counter) :
+    source === 'custom' || source === 'greeting' ? '' : (input.exampleMessages || '').trim();
   const exampleBlock = rawExamples ? `[EXAMPLE DIALOGUE]\nFollow the character’s register, rhythm and narrative style within the requested format. These examples are not current events.\n${rawExamples}` : '';
   const renderedExamples = exampleBlock ? applyMacros(exampleBlock, input.characterName, input.userName, input.userDescription, fullExtras) : '';
 
@@ -1181,10 +1176,12 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
 
 
 
-  const reserve =
+  const desiredReserve =
     Number.isFinite(input.responseReserve) && (input.responseReserve as number) > 0
       ? Math.floor(input.responseReserve as number)
       : computeResponseReserve(maxContext, maxOutputTokens);
+  const schemaTokens = Math.max(0, input.toolSchemaTokens || 0);
+  const reserve = unlimited ? desiredReserve : Math.min(desiredReserve, Math.floor(maxContext * 0.6));
   bd.reserve = reserve;
 
 
@@ -1199,7 +1196,7 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
   bd.author_chat = noteTokens;
 
 
-  const rawLore = getMergedLore(input);
+  const rawLore = input.rankedLore ? {details: input.rankedLore} : getMergedLore(input);
   const seenNorms = new Set<string>();
   const uniqueCandidates: ActivatedLoreDetail[] = [];
   for (const d of rawLore.details || []) {
@@ -1208,7 +1205,7 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
     seenNorms.add(norm);
     uniqueCandidates.push(d);
   }
-  uniqueCandidates.sort((a, b) => {
+  if (!input.rankedLore) uniqueCandidates.sort((a, b) => {
     const rank = (d: ActivatedLoreDetail): [number, number, number] => [
       d.triggerType === 'always_on' ? 1 : 0,
       Number.isFinite(Number(d.order)) ? Number(d.order) : 100,
@@ -1228,7 +1225,7 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
 
   const coreTokens =
     bd.system_prompt + bd.character_info + (bd.scenario || 0) + bd.persona + bd.author_global + bd.state + bd.memory +
-    bd.tools + (bd.examples || 0) + bd.summary + userTextTokens + bd.images + noteTokens;
+    schemaTokens + bd.tools + (bd.examples || 0) + bd.summary + userTextTokens + bd.images + noteTokens;
 
 
 
@@ -1255,28 +1252,14 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
 
 
   const systemBlocks: PromptBlock[] = [];
-  const sectionKey = (section: string): PromptBlock['key'] => {
-    if (section === 'System prompt') return 'system';
-    if (section === "Character's information") return 'character';
-    if (section === 'Lorebook') return 'lore';
-    if (section === 'Story Summary') return 'summary';
-    if (section === 'Persona information') return 'persona';
-    if (section === 'Example dialogue' || section === 'Dialogue examples') return 'examples';
-    return 'author';
+  const sections = {
+    system: renderedSys, character: renderedChar, scenario: renderedScenario, summary: renderedSumm,
+    persona: renderedPers, lore: loreClassicBlock, examples: renderedExamples, author: renderedAuth,
   };
-  for (const section of order) {
-    let content = '';
-    let tokens = 0;
-    if (section === 'System prompt') { content = renderedSys; tokens = bd.system_prompt; }
-    else if (section === "Character's information") { content = renderedChar; tokens = bd.character_info; }
-    else if (section === 'Scenario & Setting' || section === 'Scenario' || section === 'Scenario and Setting') { content = renderedScenario; tokens = bd.scenario || 0; }
-    else if (section === 'Story Summary') { content = renderedSumm; tokens = bd.summary; }
-    else if (section === 'Persona information') { content = renderedPers; tokens = bd.persona; }
-    else if (section === 'Lorebook') { content = loreClassicBlock; tokens = bd.lore_active; }
-    else if (section === 'Example dialogue' || section === 'Dialogue examples') { content = renderedExamples; tokens = bd.examples || 0; }
-    else if (section === "Author's notes") { content = renderedAuth; tokens = bd.author_global; }
-    if (!content.trim()) continue;
-    systemBlocks.push({ key: sectionKey(section), title: section, content, tokens });
+  const ordered = normalizePromptOrder(order);
+  for (const key of ordered.keys) {
+    const content = sections[key];
+    if (content.trim()) systemBlocks.push({key, title: sectionTitles[key], content, tokens: counter(content)});
   }
 
   if (renderedScenario.trim() && !systemBlocks.some((b) => b.key === 'scenario')) {
@@ -1339,24 +1322,20 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
 
 
 
+  const initialKeys = systemBlocks.map(b => b.key);
   let systemBlocksFinal = systemBlocks;
   let mergedSystem = systemBlocksFinal.map((b) => b.content).filter((b) => b.trim()).join('\n\n');
 
   const minHistoryFloor = unlimited ? 0 : Math.max(HISTORY_FIT_FLOOR, Math.floor(maxContext * 0.05));
   const systemTarget = unlimited
     ? Number.POSITIVE_INFINITY
-    : Math.max(0, maxContext - reserve - finalUserTokens - bd.images - noteTokens - minHistoryFloor);
+    : Math.max(0, maxContext - reserve - finalUserTokens - bd.images - noteTokens - minHistoryFloor - schemaTokens - 12);
   if (!unlimited && counter(mergedSystem) > systemTarget) {
-    const dropped = dropSystemBlocksToFit(systemBlocksFinal, systemTarget, counter);
+    const dropped = dropSystemBlocksToFit(systemBlocksFinal, systemTarget, counter, input.pendingUserText);
     systemBlocksFinal = dropped.blocks;
     mergedSystem = systemBlocksFinal.map((b) => b.content).filter((b) => b.trim()).join('\n\n');
     if (counter(mergedSystem) > systemTarget) {
 
-      const idx = systemBlocksFinal.findIndex((b) => b.key === 'system');
-      if (idx >= 0) {
-        systemBlocksFinal[idx].content = truncateTextToTokens(systemBlocksFinal[idx].content, systemTarget, counter);
-        mergedSystem = systemBlocksFinal.map((b) => b.content).filter((b) => b.trim()).join('\n\n');
-      }
       bd.overflow_risk = 'over';
     } else {
       bd.overflow_risk = 'tight';
@@ -1376,7 +1355,9 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
   } else if (!unlimited) {
     bd.overflow_risk = 'none';
   }
-  const systemTokens = mergedSystem ? counter(mergedSystem) : 0;
+  bd.summary = systemBlocksFinal.find(block => block.key === 'summary')?.tokens || 0;
+  bd.tools += schemaTokens;
+  let systemTokens = (mergedSystem ? counter(mergedSystem) : 0) + schemaTokens;
 
 
   const historyCounts = new Map<string, number>();
@@ -1385,7 +1366,7 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
       if (!historyCounts.has(turn.content)) historyCounts.set(turn.content, input.historyCounter(turn.content));
     }
   }
-  const historyCounter = (text: string) => historyCounts.get(text) ?? counter(text);
+  const historyCounter = (text: string) => (historyCounts.get(text) ?? counter(text)) + 4;
   bd.history_total = input.history.reduce((a, m) => a + historyCounter(m.content || ''), 0);
   const historyInput: TurnMeta[] = input.history.map((m) => ({
     role: m.role === 'assistant' ? 'assistant' : 'user',
@@ -1393,7 +1374,7 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
     seq: m.seq,
   }));
 
-  const mandatoryTokens = systemTokens + finalUserTokens + bd.images + noteTokens;
+  const mandatoryTokens = systemTokens + finalUserTokens + bd.images + noteTokens + 12;
 
   const allocation = allocateContext({
     maxContext,
@@ -1409,101 +1390,51 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
   bd.reserve = allocation.reserve;
   let historyBudget = unlimited
     ? Number.POSITIVE_INFINITY
-    : Math.max(0, allocation.historyBudget - (noteDepth > 0 ? noteTokens : 0));
+    : allocation.historyBudget;
 
   const planOptions = {
     counter: historyCounter,
-    coveredSeq: systemBlocksFinal.some(b => b.key === 'summary' && b.content.trim()) ? input.summaryCoverageSeq ?? 0 : 0,
+    coveredSeq: systemBlocksFinal.some(b => b.key === 'summary' && b.content === renderedSumm && summaryContent === rawSummary) ? input.summaryCoverageSeq ?? 0 : 0,
     keepVerbatim: input.keepVerbatimAfterSummary ?? CHAT_SUMMARY_KEEP_VERBATIM,
   };
-  let plan = planHistory(historyInput, { ...planOptions, budgetTokens: historyBudget });
-
+  const finalize = (budgetTokens: number) => {
+    const plan = planHistory(historyInput, { ...planOptions, budgetTokens });
+    const merged = mergeConsecutiveRoles(plan.kept.map(t => ({role: t.role, content: t.content})));
+    if (merged[0]?.role === 'assistant') merged.unshift({ role: 'user', content: '...' });
+    const target = noteTag && noteDepth > 0
+      ? merged.findIndex((m, i) => i >= merged.length - noteDepth && m.role === 'user' && m.content !== '...')
+      : -1;
+    if (target >= 0) merged[target].content += '\n\n' + noteTag;
+    const text = [finalValue, target < 0 ? noteTag : ''].filter(Boolean).join('\n\n');
+    const content = buildFinalUserContent(text, input.imageAttachments, input.providerStyle || 'openai');
+    const turns: LlmMessage[] = merged.map(m => ({role: m.role === 'assistant' ? 'assistant' : 'user', content:m.content}));
+    const last = turns.at(-1);
+    const historyTokens = turns.reduce((n,m) => n + contentTokens(m.content, historyCounter), 0);
+    if (last?.role === 'user') last.content = mergeUserContent(last.content, content, '');
+    else turns.push({role:'user', content});
+    const finalTokens = contentTokens(content, counter) + 12;
+    return {plan, turns, historyTokens, finalTokens, inHistory: target >= 0};
+  };
+  let turn = finalize(historyBudget);
+  while (!unlimited && historyBudget > 0 && turn.plan.kept.length) {
+    const excess = systemTokens + turn.historyTokens + turn.finalTokens + bd.images + bd.reserve - maxContext;
+    if (excess <= 0) break;
+    historyBudget = Math.max(0, historyBudget - Math.max(excess, Math.ceil(historyBudget * 0.02)));
+    turn = finalize(historyBudget);
+  }
+  const {plan, turns, historyTokens, finalTokens} = turn;
+  if (sample && plan.kept.some(t => t.role === 'assistant' && t.content.trim() === applyMacros(sample.trim(), input.characterName, input.userName, input.userDescription, fullExtras))) {
+    systemBlocksFinal = systemBlocksFinal.filter(b => b.key !== 'examples');
+    bd.examples = 0;
+    mergedSystem = systemBlocksFinal.map(b => b.content).join('\n\n');
+    systemTokens = counter(mergedSystem) + schemaTokens;
+  }
+  const messages: LlmMessage[] = mergedSystem ? [{role:'system', content:mergedSystem}, ...turns] : turns;
+  bd.author_note_in_history = turn.inHistory;
   bd.history_dropped_covered = plan.droppedByCoverage;
   bd.history_dropped_budget = plan.droppedByBudget;
   bd.history_truncated = plan.truncated;
-  bd.history_kept_seqs = plan.kept.map((t) => t.seq).filter((s): s is number => typeof s === 'number');
-
-
-  const history: ChatTurnInput[] = plan.kept.map((t) => ({ role: t.role, content: t.content }));
-  let merged = mergeConsecutiveRoles(history);
-  if (merged[0]?.role === 'assistant') merged.unshift({ role: 'user', content: '...' });
-  merged = merged.map((m) => (m.role === 'system' ? { role: 'user', content: `[SYSTEM DIRECTIVE]: ${m.content}` } : m));
-
-  bd.author_note_in_history = noteDepth > 0 && merged.length > 0;
-  if (bd.author_note_in_history) {
-    const idx = Math.max(0, merged.length - noteDepth);
-    merged[idx].content = `${merged[idx].content}\n\n${noteTag}`;
-  } else if (noteTag) {
-    finalText.value = `${finalText.value}\n\n${noteTag}`.trim();
-  }
-
-
-  const messages: LlmMessage[] = mergedSystem ? [{ role: 'system', content: mergedSystem }] : [];
-  const historyMessages: LlmMessage[] = merged.map((h): LlmMessage => ({
-    role: h.role === 'assistant' ? 'assistant' : 'user',
-    content: h.content,
-  }));
-
-  const finalUserContent = buildFinalUserContent(
-    bd.author_note_in_history ? finalValue : finalText.value,
-    input.imageAttachments,
-    input.providerStyle!,
-  );
-
-  let finalMessage: LlmMessage | null = { role: 'user', content: finalUserContent };
-  const lastHistory = historyMessages[historyMessages.length - 1];
-  if (lastHistory && lastHistory.role === 'user') {
-
-
-    lastHistory.content = mergeUserContent(
-      lastHistory.content,
-      finalUserContent,
-      directorBlock ? `${directorBlock}\n\n` : '',
-    );
-    finalMessage = null;
-  }
-
-
-
-
-
-
-  const finalTokens = finalMessage ? contentTokens(finalMessage.content, counter) : 0;
-  let historyTokens = historyMessages.reduce((a, m) => a + contentTokens(m.content, historyCounter), 0);
-  if (!unlimited) {
-    let overflow = systemTokens + historyTokens + finalTokens + bd.images + bd.reserve - maxContext;
-    if (overflow > 0) {
-      const reduced = Math.max(0, historyBudget - overflow);
-      const replanned = planHistory(historyInput, { ...planOptions, budgetTokens: reduced });
-      if (replanned.kept.length < plan.kept.length) {
-        plan = replanned;
-        historyBudget = reduced;
-        bd.history_dropped_covered = replanned.droppedByCoverage;
-        bd.history_dropped_budget = replanned.droppedByBudget;
-        bd.history_truncated = replanned.truncated;
-        bd.history_kept_seqs = replanned.kept.map((t) => t.seq).filter((s): s is number => typeof s === 'number');
-        const rebuilt = plan.kept.map((t) => ({ role: t.role, content: t.content }));
-        merged = mergeConsecutiveRoles(rebuilt);
-        if (merged[0]?.role === 'assistant') merged.unshift({ role: 'user', content: '...' });
-        merged = merged.map((m) => (m.role === 'system' ? { role: 'user', content: `[SYSTEM DIRECTIVE]: ${m.content}` } : m));
-        historyMessages.length = 0;
-        for (const h of merged) {
-          historyMessages.push({ role: h.role === 'assistant' ? 'assistant' : 'user', content: h.content });
-        }
-        historyTokens = historyMessages.reduce((a, m) => a + contentTokens(m.content, historyCounter), 0);
-        overflow = systemTokens + historyTokens + finalTokens + bd.images + bd.reserve - maxContext;
-      }
-    }
-    if (overflow > 0) bd.overflow_risk = 'over';
-  }
-
-  messages.push(...historyMessages);
-  if (finalMessage) {
-    messages.push(finalMessage);
-  } else {
-    ensureTrailingUserTurn(messages);
-  }
-
+  bd.history_kept_seqs = plan.kept.map(t => t.seq).filter((seq): seq is number => typeof seq === 'number');
   bd.history_fitted = historyTokens;
 
 
@@ -1517,7 +1448,16 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
     messages,
     activated,
     breakdown: bd,
-    finalUserText: finalValue,
+    diagnostics: {
+      preset: selectedId,
+      source: input.systemTemplateOverride !== undefined ? 'override' :
+        resolvedPreset?.prompt || resolvedPreset?.content ? 'preset' :
+        !resolvedPreset && input.systemPrompt?.trim() && !isBuiltinPresetName(input.systemPrompt) ? 'inline' :
+        !isBuiltinPresetName(selectedId) ? 'fallback' : 'builtin',
+      restored: ordered.restored, ignored: ordered.ignored,
+      dropped: initialKeys.filter(key => !systemBlocksFinal.some(b => b.key === key)),
+    },
+    finalUserText: contentText(turns[turns.length - 1].content),
     mergedSystem,
     systemBlocks: systemBlocksFinal,
   };
@@ -1532,6 +1472,12 @@ export function toChatMlPreview(messages: LlmMessage[]): string {
       return `<|im_start|>${m.role}\n${c}\n<|im_end|>`;
     })
     .join('\n');
+}
+
+export function voiceCallInstruction(text: string): string {
+  return /[а-яё]/i.test(text)
+    ? '[Voice call] Произнеси только короткий ответ для синтеза речи, 1–3 предложения обычным текстом без кавычек, действий и описаний.'
+    : '[Voice call] Speak directly in 1–3 short, plain sentences for speech synthesis. Omit quotes, stage directions and narration.';
 }
 
 export const DEFAULT_SUMMARY_SYSTEM_PROMPT = `You are an expert narrative archivist maintaining the long-term memory of an ongoing roleplay.
@@ -1604,7 +1550,7 @@ export function trimSummaryToBudget(
   const kept = splitSummarySections(text);
   for (const needle of removalOrder) {
     const idx = kept.findIndex((s) => s.tag && (s.tag.startsWith(needle) || s.tag.includes(needle)));
-    if (idx < 0) continue;
+    if (idx < 0 || kept.length === 1) continue;
     kept.splice(idx, 1);
     const joined = kept.map((s) => s.body).join('\n').trim();
     if (counter(joined) <= maxTokens) return joined;
@@ -1618,7 +1564,16 @@ export function trimSummaryToBudget(
     out.push(line);
     used += t;
   }
-  return out.join('\n').trim();
+  const result = out.join('\n').trim();
+  if (result && !/^\[[^\]]+\]$/.test(result)) return result;
+  const words = joined.split(/\s+/);
+  let lo = 0, hi = words.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (counter('… ' + words.slice(mid).join(' ')) <= maxTokens) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo < words.length ? '… ' + words.slice(lo).join(' ') : '';
 }
 
 

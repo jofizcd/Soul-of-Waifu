@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { promptText } from "../../i18n/prompt-system";
   import { settingsStore } from '../../stores/settings.svelte';
   import { sow_toast } from '../../stores/toast.svelte';
   import { tokenStore } from '../../stores/tokens.svelte';
@@ -7,7 +8,7 @@
   import { i18n } from '../../i18n/translations.svelte';
   import SowSelect from '../ui/SowSelect.svelte';
   import type { SystemPromptPreset } from '../../types/contracts';
-  import { STANDARD_RP_EN_TEMPLATE, STANDARD_RP_RU_TEMPLATE } from '../../utils/prompt-engine';
+  import { DEFAULT_ORDER, normalizePromptOrder, STANDARD_RP_EN_TEMPLATE, STANDARD_RP_RU_TEMPLATE } from '../../utils/prompt-engine';
   import {
     Plus,
     Trash2,
@@ -27,14 +28,6 @@
     onBack?: () => void;
   }
   let { onBack }: Props = $props();
-  const DEFAULT_ORDER = [
-    "System prompt",
-    "Character's information",
-    "Persona information",
-    "Lorebook",
-    "Story Summary",
-    "Author's notes"
-  ];
   const COMPONENT_DETAILS = $derived<Record<string, { label: string; desc: string }>>({
     "System prompt": {
       label: i18n.t.editorPrompts.compSystemLabel,
@@ -78,6 +71,8 @@
     { label: '{{days_since_user_message}}', desc: i18n.t.editorPrompts.macroDaysSinceUserDesc },
   ]);
   let selectedPresetKey = $state<string>('Standard RP');
+  let styleSource = $state<SystemPromptPreset['styleSource']>('examples');
+  let styleSample = $state('');
   let presetPromptText = $state('');
   let presetOrder = $state<string[]>([...DEFAULT_ORDER]);
   let isSaving = $state(false);
@@ -122,6 +117,8 @@
       currentKey === 'Standart RP RU' ? presetsMap['Standard RP RU'] : undefined
     );
 
+    styleSource = p?.styleSource ?? (/^(Standar[dt] RP( RU)?|preset_rp)$/.test(currentKey) ? 'auto' : 'examples');
+    styleSample = p?.styleSample || '';
     if (currentKey === 'Standart RP RU' || currentKey === 'Standard RP RU') {
       presetPromptText = p?.prompt || p?.content || STANDARD_RP_RU_TEMPLATE;
       presetOrder = (Array.isArray(p?.order) && p.order.length > 0) ? [...p.order] : [...DEFAULT_ORDER];
@@ -185,11 +182,12 @@
   function handleSavePreset() {
     if (!selectedPresetKey.trim()) return;
     const presetData: SystemPromptPreset = {
+      ...presetsMap[selectedPresetKey], styleSource, styleSample,
       id: selectedPresetKey,
       name: selectedPresetKey,
       prompt: presetPromptText,
       content: presetPromptText,
-      order: [...presetOrder],
+      order: normalizePromptOrder(presetOrder).titles,
     };
     settingsStore.savePreset(presetData);
     isSaving = true;
@@ -208,6 +206,8 @@
     if (name && name.trim()) {
       const key = name.trim();
       selectedPresetKey = key;
+      styleSource = 'examples';
+      styleSample = '';
       presetPromptText = i18n.t.editorPrompts.newPresetPrompt;
       presetOrder = [...DEFAULT_ORDER];
       handleSavePreset();
@@ -394,6 +394,9 @@
               {i18n.t.editorPrompts.orderHint}
             </p>
             <div class="space-y-2.5" role="listbox" aria-label={i18n.t.editorPrompts.orderTitle}>
+              {#if normalizePromptOrder(presetOrder).restored || normalizePromptOrder(presetOrder).ignored.length}
+                <p class="text-amber-300 text-xs">{promptText[i18n.localeCode].orderWarning} {normalizePromptOrder(presetOrder).ignored.join(', ')}</p>
+              {/if}
               {#each presetOrder as comp, idx}
                 {@const details = COMPONENT_DETAILS[comp] || {
                   label: comp,
@@ -494,6 +497,24 @@
                 </button>
               {/each}
             </div>
+            <div class="flex items-center justify-between gap-2 text-xs">
+              <span>{promptText[i18n.localeCode].style}</span>
+              <div class="w-56">
+                <SowSelect bind:value={styleSource} options={[
+                  {value:'auto', label:promptText[i18n.localeCode].autoStyle},
+                  {value:'examples', label:promptText[i18n.localeCode].examples},
+                  {value:'greeting', label:promptText[i18n.localeCode].greeting},
+                  {value:'custom', label:promptText[i18n.localeCode].custom},
+                  {value:'off', label:promptText[i18n.localeCode].off}
+                ]} />
+              </div>
+            </div>
+            {#if styleSource === 'custom'}
+              <textarea aria-label="Style" rows="3" class="w-full bg-black/20 text-xs p-2" bind:value={styleSample}></textarea>
+            {/if}
+            {#if presetsMap[selectedPresetKey]?.previousPrompt}
+              <button type="button" class="text-xs underline" onclick={() => presetPromptText = presetsMap[selectedPresetKey].previousPrompt || ''}>{promptText[i18n.localeCode].previous}</button>
+            {/if}
             <textarea
               rows="16"
               bind:value={presetPromptText}

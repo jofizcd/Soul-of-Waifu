@@ -94,6 +94,10 @@ export interface UserPersona {
   created_at?: string;
 }
 export interface SystemPromptPreset {
+  styleSource?: 'examples' | 'auto' | 'custom' | 'off' | 'greeting';
+  styleSample?: string;
+  previousPrompt?: string;
+  templateVersion?: number;
   id?: string;
   name?: string;
   prompt?: string;
