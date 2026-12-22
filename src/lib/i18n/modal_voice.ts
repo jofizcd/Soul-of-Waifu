@@ -76,6 +76,15 @@ export interface ModalVoiceTranslations {
       consentNote: string;
     };
     kokoro: {
+      version: string;
+      original: string;
+      russian: string;
+      sveta: string;
+      masha: string;
+      dima: string;
+      ruNote: string;
+      ruSample: string;
+      enSample: string;
       label: string;
       speakerLabel: string;
       weightsHint: string;
@@ -109,6 +118,13 @@ export interface ModalVoiceTranslations {
     custom: {
       label: string;
       baseUrlLabel: string;
+      useDefault: string;
+      makeDefault: string;
+      replaceDefault: string;
+      removeDefault: string;
+      sharedHint: string;
+      keyHint: string;
+      invalidShared: string;
       baseUrlPlaceholder: string;
       apiKeyLabel: string;
       modelLabel: string;
@@ -239,8 +255,17 @@ export const ruModalVoice: ModalVoiceTranslations = {
       consentNote: 'Не используйте синтез речи для обмана и клонирования чужих голосов без согласия владельцев.',
     },
     kokoro: {
+      version: 'Версия Kokoro',
+      original: 'Оригинальная · EN / ZH',
+      russian: 'Русская · RU',
+      sveta: 'Света',
+      masha: 'Маша',
+      dima: 'Дима',
+      ruNote: 'Света и Маша используют общую модель, Дима — отдельную. Обе входят в пакет. Для произношения используется eSpeak NG. В Windows программа распакует его рядом с моделью. В Linux и macOS установите espeak-ng перед загрузкой.',
+      ruSample: 'Привет! Это пример звучания моего голоса.',
+      enSample: 'Hello! This is a preview of my voice.',
       label: 'Kokoro (локально)',
-      speakerLabel: 'ВЫБОР СПИКЕРА KOKORO (21 МОДЕЛЬ)',
+      speakerLabel: 'Голос',
       weightsHint: 'Нужен пакет kokoro-en из вкладки «Модели». После загрузки вы можете пользоваться моделью полностью оффлайн.',
       englishNote: 'Kokoro multi-lang знает только английский и китайский.',
     },
@@ -272,6 +297,13 @@ export const ruModalVoice: ModalVoiceTranslations = {
     custom: {
       label: 'Свой API (Custom)',
       baseUrlLabel: 'BASE URL',
+      useDefault: 'Использовать общий адрес',
+      makeDefault: 'Сделать общим',
+      replaceDefault: 'Заменить общий адрес',
+      removeDefault: 'Убрать общий адрес',
+      sharedHint: 'Общий адрес действует на этом устройстве для всех персонажей без своего URL. Голос и модель остаются индивидуальными.',
+      keyHint: 'При вводе API-ключа адрес закрепляется за персонажем. Чтобы перейти на общий адрес, очистите ключ.',
+      invalidShared: 'Не удалось сохранить адрес. Укажите HTTP(S) URL без логина, пароля, параметров и фрагмента.',
       baseUrlPlaceholder: 'https://api.openai.com/v1',
       apiKeyLabel: 'API-КЛЮЧ (ЕСЛИ НУЖЕН)',
       modelLabel: 'МОДЕЛЬ',
@@ -403,8 +435,17 @@ export const enModalVoice: ModalVoiceTranslations = {
       consentNote: 'Do not use synthesis for deception or cloning voices without consent.',
     },
     kokoro: {
+      version: 'Kokoro version',
+      original: 'Original · EN / ZH',
+      russian: 'Russian · RU',
+      sveta: 'Sveta',
+      masha: 'Masha',
+      dima: 'Dima',
+      ruNote: 'Sveta and Masha share a model. Dima uses a separate one. Both are included. On Windows eSpeak NG is extracted beside the models. On Linux and macOS install espeak-ng before downloading.',
+      ruSample: 'Привет! Это пример звучания моего голоса.',
+      enSample: 'Hello! This is a preview of my voice.',
       label: 'Kokoro (local)',
-      speakerLabel: 'SELECT KOKORO SPEAKER (21 VOICES)',
+      speakerLabel: 'Voice',
       weightsHint: 'Needs the kokoro-en pack from the "Models" tab. Fully offline afterwards.',
       englishNote: 'Kokoro multi-lang knows only English and Chinese.',
     },
@@ -436,6 +477,13 @@ export const enModalVoice: ModalVoiceTranslations = {
     custom: {
       label: 'Custom API',
       baseUrlLabel: 'BASE URL',
+      useDefault: 'Use shared URL',
+      makeDefault: 'Set as default',
+      replaceDefault: 'Replace shared URL',
+      removeDefault: 'Remove default',
+      sharedHint: 'All characters without their own URL use this address on this device. Voices and models stay individual.',
+      keyHint: 'Adding an API key pins the URL to this character. Clear the key to use the shared URL.',
+      invalidShared: 'Could not save this URL. Use an HTTP(S) URL without credentials, query or fragment.',
       baseUrlPlaceholder: 'https://api.openai.com/v1',
       apiKeyLabel: 'API KEY (IF NEEDED)',
       modelLabel: 'MODEL',

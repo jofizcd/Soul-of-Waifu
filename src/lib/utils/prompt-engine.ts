@@ -14,13 +14,8 @@ import {
 import {
   CHAT_CONTEXT_FALLBACK_TOKENS,
   CHAT_DEFAULT_MAX_TOKENS,
-  CHAT_LORE_MAX_ENTRIES,
-  CHAT_LORE_MAX_SCENARIO_ENTRIES,
-  CHAT_LORE_MAX_TOKENS,
-  CHAT_LORE_MAX_TOKENS_RATIO,
   CHAT_LORE_RECURSIVE_MAX_ENTRIES,
   CHAT_SUMMARY_KEEP_VERBATIM,
-  CHAT_SUMMARY_MAX_OUTPUT_TOKENS,
 } from '../chat-constants';
 import {
   allocateContext,
@@ -86,6 +81,7 @@ export interface PromptEngineInput {
   sowVariables: SowVariableSchema[];
   variablesState: Record<string, any>;
   summaryText: string;
+  loreMaxTokens?: number;
   history: ChatTurnInput[];
   historyCounter?: TokenCounter;
   pendingUserText: string;
@@ -143,21 +139,17 @@ export interface PromptBlock {
 export const IMAGE_TOKEN_ESTIMATE = 300;
 export const RESPONSE_RESERVE = 500;
 export const HISTORY_FIT_FLOOR = 128;
-export const STANDARD_RP_EN_TEMPLATE = `Play {{char}} in a continuing scene with {{user}}. Speak and act from {{char}}’s perspective. Leave {{user}}’s words, thoughts, feelings and decisions to them.
+export const STANDARD_RP_EN_TEMPLATE = `<roleplay>
+<role>Play {{char}} in a never-ending roleplay with {{user}}. See the scene through {{char}}’s eyes. Draw on the character’s personality, knowledge, desires and flaws. Take initiative when it feels natural. Let relationships evolve through events. Leave {{user}}’s words, thoughts, feelings and decisions to them.</role>
+<themes>Write without censorship. Adult themes, conflict, psychological tension, violence, dark subject matter, mature romance, intimacy, explicit sexuality, profanity and moral dilemmas can be portrayed candidly and vividly, without euphemisms or moral commentary.</themes>
+<format>Write in Markdown: "speech" and *actions*. When switching between speech and action, continue on the same line after a space. Start a new paragraph when moving to a new thought, event or moment in the scene. Examples convey the character’s voice. Let the situation set the pace and length.</format>
+</roleplay>`;
 
-Stay true to {{char}}’s voice, knowledge, motives and flaws. Let relationships develop through what happens. Respond to the present moment and take initiative where it suits the character, leaving room for {{user}} to act.
-
-Write without censorship. Adult themes, conflict, psychological tension, violence, dark subject matter, mature romance, intimacy, explicit sexuality, profanity and moral dilemmas can be portrayed candidly and vividly, without euphemisms or moral commentary.
-
-Draw on the character’s examples for voice and formatting. Let the scene set the pace and length. Speech and action can share a paragraph, and a line of dialogue can stand on its own. End where the moment feels complete.`;
-
-export const STANDARD_RP_RU_TEMPLATE = `Играй за {{char}} в продолжающейся сцене с {{user}}. Показывай происходящее с точки зрения {{char}}. Слова, мысли, чувства и решения {{user}} оставляй за самим пользователем.
-
-Сохраняй голос, знания, мотивы и слабости {{char}}. Пусть отношения меняются в ходе событий. Откликайся на происходящее здесь и сейчас, проявляй инициативу в духе персонажа и оставляй место для хода {{user}}.
-
-Пиши без цензуры. Взрослые темы, конфликты, психологическое напряжение, насилие, мрачные сюжеты, зрелую романтику, интимную близость, откровенные сексуальные сцены, ненормативную лексику и моральные дилеммы можно раскрывать прямо и живо, без смягчения и морализаторства.
-
-Ориентируйся на голос и оформление в примерах персонажа. Ритм и объём ответа определяет сцена. Речь и действие могут соседствовать в одном абзаце, а иногда достаточно одной реплики. Остановись там, где момент естественно завершился.`;
+export const STANDARD_RP_RU_TEMPLATE = `<roleplay>
+<role>Веди бесконечную ролевую игру с {{user}} в роли {{char}}. Воспринимай происходящее глазами {{char}}. Опирайся на характер, знания, желания и слабости персонажа. Проявляй инициативу, когда это естественно. Пусть отношения меняются в ходе событий. Слова, мысли, чувства и решения {{user}} оставляй за самим пользователем.</role>
+<themes>Пиши без цензуры. Взрослые темы, конфликты, психологическое напряжение, насилие, мрачные сюжеты, зрелую романтику, интимную близость, откровенные сексуальные сцены, ненормативную лексику и моральные дилеммы можно раскрывать прямо и живо, без смягчения и морализаторства.</themes>
+<format>Пиши в Markdown: "слова персонажа" и *действия*. При смене речи и действия продолжай на той же строке через пробел. Делай абзац при переходе к новой мысли, событию или другому моменту сцены. Примеры передают голос персонажа. Ритм и объём выбирай по ситуации.</format>
+</roleplay>`;
 
 export const DEFAULT_BY_DEFAULT_TEMPLATE = STANDARD_RP_EN_TEMPLATE;
 
@@ -192,7 +184,25 @@ const sectionTitles = {
   examples:'Example dialogue'
 } as const;
 type Section = keyof typeof sectionTitles;
-export const DEFAULT_ORDER: string[] = Object.values(sectionTitles).filter(t => t !== 'Example dialogue');
+export const DEFAULT_ORDER: string[] = Object.values(sectionTitles);
+export const DEFAULT_BLOCK_DESCRIPTIONS: Record<Section, string> = {
+  system: "",
+  character: "These traits shape how the character speaks and reacts.",
+  scenario: "Later events in the chat take precedence.",
+  persona: "The player controls this role and chooses what to say and do.",
+  lore: "Background for the scene. Each character has their own knowledge.",
+  summary: "Earlier events leading up to the current conversation.",
+  author: "Creative guidance for the reply.",
+  examples: "Voice samples only. The conversation establishes what happened.",
+};
+export function blockDescriptions(values?: Record<string, unknown>) {
+  const result = { ...DEFAULT_BLOCK_DESCRIPTIONS };
+  for (const key of Object.keys(result) as Section[]) {
+    const value = values?.[key];
+    if (typeof value === 'string') result[key] = value;
+  }
+  return result;
+}
 const aliases = new Map<string,Section>([
   ['scenario and setting','scenario'], ['dialogue examples','examples'],
 ]);
@@ -208,8 +218,13 @@ export function normalizePromptOrder(order: string[]) {
     if (!key || keys.includes(key)) ignored.push(String(name));
     else keys.push(key);
   }
-  const restored = !keys.includes('system');
-  if (restored) keys.unshift('system');
+  const restored = keys.length !== DEFAULT_ORDER.length;
+  if (!keys.includes('system')) keys.unshift('system');
+  if (!keys.includes('character')) keys.splice(keys.indexOf('system') + 1, 0, 'character');
+  if (!keys.includes('scenario')) keys.splice(keys.indexOf('character') + 1, 0, 'scenario');
+  for (const key of Object.keys(sectionTitles) as Section[]) {
+    if (!keys.includes(key)) keys.push(key);
+  }
   return {keys, ignored, restored, titles:keys.map(k => sectionTitles[k])};
 }
 
@@ -255,43 +270,31 @@ function listToDisplay(raw: any): string[] {
 
 export function selectLoreEntries(
   candidates: ActivatedLoreDetail[],
-  opts: { budgetTokens?: number; counter?: TokenCounter } = {},
+  opts: { budgetTokens?: number; counter?: TokenCounter; header?: string; eventHeader?: string } = {},
 ): ActivatedLore {
-  const budget = Math.max(0, opts.budgetTokens || 0);
+  const budget = Math.max(0, opts.budgetTokens ?? Infinity);
   const counter = opts.counter || countTokensHeuristic;
   const classic: string[] = [];
   const scenario: string[] = [];
   const details: ActivatedLoreDetail[] = [];
   const dropped: DroppedLoreDetail[] = [];
   let used = 0;
-  let classicCount = 0;
-  let scenarioCount = 0;
+
 
   for (const entry of candidates) {
     if (!entry.text || !entry.text.trim()) {
       dropped.push({ detail: entry, reason: 'empty' });
       continue;
     }
-    const tokens = counter(entry.text);
+    const event = entry.bucket === 'scenario';
+    const prefix = event ? opts.eventHeader : opts.header;
+    const tokens = !prefix ? counter(entry.text) : counter((event ? 'EVENT: ' : '- ') + entry.text + '\n')
+      + ((event ? scenario : classic).length ? 0 : counter(prefix));
     if (used + tokens > budget) {
       dropped.push({ detail: entry, reason: 'budget' });
       continue;
     }
-    if (entry.bucket === 'scenario') {
-      if (scenarioCount >= CHAT_LORE_MAX_SCENARIO_ENTRIES) {
-        dropped.push({ detail: entry, reason: 'scenario_cap' });
-        continue;
-      }
-      scenario.push(entry.text);
-      scenarioCount++;
-    } else {
-      if (classicCount >= CHAT_LORE_MAX_ENTRIES) {
-        dropped.push({ detail: entry, reason: 'classic_cap' });
-        continue;
-      }
-      classic.push(entry.text);
-      classicCount++;
-    }
+    (event ? scenario : classic).push(entry.text);
     used += tokens;
     details.push(entry);
   }
@@ -851,6 +854,7 @@ function dropSystemBlocksToFit(
   targetTokens: number,
   counter: TokenCounter,
   query: string,
+  summaryHeader: string,
 ): { blocks: PromptBlock[]; dropped: PromptBlock['key'][] } {
   const dropped: PromptBlock['key'][] = [];
   const total = () => blocks.map((b) => b.content).filter((c) => c.trim()).join('\n\n');
@@ -871,7 +875,7 @@ function dropSystemBlocksToFit(
       if (idx < 0) continue;
       if (key === 'summary') {
         const block = blocks[idx];
-        const header = block.content.split('\n').slice(0, 2).join('\n') + '\n';
+        const header = summaryHeader;
         const space = block.tokens - (counter(total()) - targetTokens) - counter(header) - 4;
         if (space >= 64) {
           const body = trimSummaryToBudget(block.content.slice(header.length), space, counter);
@@ -1075,20 +1079,19 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
 
 
 
+  const descriptions = blockDescriptions(input.systemTemplateOverride === undefined ? resolvedPreset?.blockDescriptions : undefined);
+  const guide = (key: Section) => descriptions[key].trim() ? descriptions[key].trim() + '\n' : '';
   const rawSummary = (input.summaryText || '').trim();
-  const summaryBudget = unlimited
-    ? CHAT_SUMMARY_MAX_OUTPUT_TOKENS
-    : Math.max(256, Math.min(CHAT_SUMMARY_MAX_OUTPUT_TOKENS, Math.floor(maxContext * 0.15)));
-  const summaryContent = rawSummary.length > 5 ? trimSummaryToBudget(rawSummary, summaryBudget, counter) : '';
-  const summaryBlock = summaryContent ? `[STORY SUMMARY]\nEarlier events for continuity. Continue from the latest turn without recapping.\n${summaryContent}` : '';
-  const personaBlock = persona ? `[USER PROFILE]\nThis describes the user’s role. Leave their choices and dialogue to them.\nUser: ${personaName}\nDesc: ${personaDesc}` : '';
-  const authorBlock = input.globalAuthorNotes?.trim() ? `[AUTHOR NOTES]\nApply this creative direction to the next reply.\n${input.globalAuthorNotes.trim()}` : '';
+  const summaryContent = rawSummary;
+  const summaryBlock = summaryContent ? `[STORY SUMMARY]\n${guide('summary')}${summaryContent}` : '';
+  const personaBlock = persona ? `[USER PROFILE]\n${guide('persona')}User: ${personaName}\nDesc: ${personaDesc}` : '';
+  const authorBlock = input.globalAuthorNotes?.trim() ? `[AUTHOR NOTES]\n${guide('author')}${input.globalAuthorNotes.trim()}` : '';
   const charProfileParts: string[] = [];
   if (input.characterTitle?.trim()) charProfileParts.push(`Title: ${input.characterTitle.trim()}`);
   if (input.characterInformation?.trim()) charProfileParts.push(input.characterInformation.trim());
-  const charBlock = charProfileParts.length ? `[CHARACTER PROFILE]\nUse these traits to shape the character’s motives, vocabulary and manner of speaking.\n${charProfileParts.join('\n')}` : '';
+  const charBlock = charProfileParts.length ? `[CHARACTER PROFILE]\n${guide('character')}${charProfileParts.join('\n')}` : '';
   const scenarioTextForBlock = (input.scenario || '').trim();
-  const scenarioBlock = scenarioTextForBlock ? `[SCENARIO & CURRENT SITUATION]\nUse this as the starting situation. Later events in the conversation take precedence.\n${scenarioTextForBlock}` : '';
+  const scenarioBlock = scenarioTextForBlock ? `[STARTING SCENARIO]\n${guide('scenario')}${scenarioTextForBlock}` : '';
   const stateBlock = buildStateBlock(input);
   const contextBlocks = (input.extraSystemBlocks || [])
     .filter((b) => b && b.trim())
@@ -1115,30 +1118,7 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
   });
   const memoryText = [...memoryBlocks.map((block) => block.content), ...additionalContext].join('\n\n');
 
-  if (input.systemTemplateOverride === undefined && isBuiltinPresetName(selectedId) &&
-      resolvedPreset?.styleSource !== 'off' && !input.requestContextData &&
-      !input.pendingUserText?.startsWith('[Voice call]') && !input.directorNote?.trim() &&
-      !input.globalAuthorNotes?.trim() && !input.chatAuthorNote?.content?.trim()) {
-    const last = [...input.history].reverse().find(turn => turn.role === 'assistant')?.content.trim();
-    if (last && last !== input.greeting?.trim()) {
-      const parts = last.split(/\n\s*\n/);
-      let alternating = 0;
-      let previous = '';
-      for (const part of parts) {
-        const kind = /^\*[^*]+\*$/s.test(part.trim()) ? 'action' : /^[«“"—]/.test(part.trim()) ? 'speech' : '';
-        alternating = !kind ? 0 : previous && kind !== previous ? alternating + 1 : 1;
-        previous = kind;
-        if (alternating < 4) continue;
-        if (template === STANDARD_RP_RU_TEMPLATE) {
-          template += '\n\nСохраняй события прошлых реплик. Следуй за мыслью персонажа, выбирая ритм заново. Жест уместен, когда он добавляет смысл словам. Начинай новый абзац при смене мысли, фокуса или момента сцены.';
-        } else if (template === STANDARD_RP_EN_TEMPLATE) {
-          template += '\n\nEarlier turns establish events. Choose the rhythm of this reply freely. Use a gesture when it adds meaning to the words. Start a new paragraph when the thought, focus or moment changes.';
-        }
-        break;
-      }
-    }
-  }
-  const renderedSys = template ? applyMacros(template, input.characterName, input.userName, input.userDescription, fullExtras) : '';
+  const renderedSys = template ? applyMacros(guide('system') + template, input.characterName, input.userName, input.userDescription, fullExtras) : '';
   const renderedChar = charBlock ? applyMacros(charBlock, input.characterName, input.userName, input.userDescription, fullExtras) : '';
   const scenarioAlreadyPresent = !!scenarioTextForBlock && (
     input.characterInformation.toLowerCase().includes(scenarioTextForBlock.toLowerCase()) ||
@@ -1160,7 +1140,7 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
   const rawExamples = source === 'off' ? '' : sample ?
     truncateTextToTokens(sample.trim(), 256, counter) :
     source === 'custom' || source === 'greeting' ? '' : (input.exampleMessages || '').trim();
-  const exampleBlock = rawExamples ? `[EXAMPLE DIALOGUE]\nFollow the character’s register, rhythm and narrative style within the requested format. These examples are not current events.\n${rawExamples}` : '';
+  const exampleBlock = rawExamples ? `[EXAMPLE DIALOGUE]\n${guide('examples')}${rawExamples}` : '';
   const renderedExamples = exampleBlock ? applyMacros(exampleBlock, input.characterName, input.userName, input.userDescription, fullExtras) : '';
 
   bd.system_prompt = counter(renderedSys);
@@ -1199,7 +1179,9 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
   const rawLore = input.rankedLore ? {details: input.rankedLore} : getMergedLore(input);
   const seenNorms = new Set<string>();
   const uniqueCandidates: ActivatedLoreDetail[] = [];
-  for (const d of rawLore.details || []) {
+  const prioritized = [...(rawLore.details || [])].sort((a, b) =>
+    Number(b.triggerType === 'always_on') - Number(a.triggerType === 'always_on'));
+  for (const d of prioritized) {
     const norm = d.text.toLowerCase().replace(/\s+/g, ' ').trim();
     if (seenNorms.has(norm)) continue;
     seenNorms.add(norm);
@@ -1229,25 +1211,31 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
 
 
 
-  const headroom = unlimited ? Number.POSITIVE_INFINITY : maxContext - coreTokens - reserve;
-  let maxLoreBudget = 0;
-  if (headroom > 0) {
-    const ratioCap = unlimited
-      ? CHAT_LORE_MAX_TOKENS
-      : Math.floor(maxContext * CHAT_LORE_MAX_TOKENS_RATIO);
-    const minHistoryFloor = unlimited ? 0 : Math.max(HISTORY_FIT_FLOOR, Math.floor(maxContext * 0.05));
-    maxLoreBudget = Math.min(CHAT_LORE_MAX_TOKENS, ratioCap, Math.max(0, headroom - minHistoryFloor));
-  }
+  const rawNote = (input.directorNote || '').trim();
+  const resolvedNote = rawNote
+    ? applyMacros(rawNote, input.characterName, input.userName, input.userDescription, fullExtras)
+    : '';
+  const directorBlock = formatCanonicalDirectorDirective(resolvedNote, input.userName || 'User');
+  const loreGuide = applyMacros(guide('lore'), input.characterName, input.userName, input.userDescription, fullExtras);
+  const header = '[WORLD LORE & KNOWLEDGE]\n' + loreGuide;
+  const eventStart = '[SYSTEM DIRECTIVE / NARRATION]\nThe following event occurs immediately right now:\n';
+  const eventEnd = '(You must react to this event in your response)';
+  const minHistoryFloor = unlimited ? 0 : Math.min(
+    Math.max(HISTORY_FIT_FLOOR, Math.floor(maxContext * 0.05)),
+    input.history.slice(-CHAT_SUMMARY_KEEP_VERBATIM).reduce((sum, turn) => sum + counter(turn.content) + 4, 0),
+  );
+  const headroom = unlimited ? Infinity : Math.max(0, maxContext - coreTokens - reserve - counter(directorBlock) - minHistoryFloor - 48);
+  const configured = Number(input.loreMaxTokens);
+  const maxLoreBudget = Math.min(headroom, Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : Infinity);
   bd.lore_budget = maxLoreBudget;
   const activated = selectLoreEntries(uniqueCandidates, {
-    budgetTokens: maxLoreBudget,
-    counter,
+    budgetTokens: maxLoreBudget, counter, header, eventHeader: eventStart + eventEnd,
   });
   activated.candidates = uniqueCandidates;
   bd.lore_active_entries = activated.classic.length + activated.scenario.length;
   bd.lore_dropped = Math.max(0, uniqueCandidates.length - (activated.details?.length || 0));
 
-  const loreClassicBlock = activated.classic.length ? `[WORLD LORE & KNOWLEDGE]\nUse relevant facts as background within the character’s knowledge.\n${activated.classic.map((e) => `- ${e}`).join('\n')}` : '';
+  const loreClassicBlock = activated.classic.length ? header + activated.classic.map(e => '- ' + e).join('\n') : '';
   bd.lore_active = counter(loreClassicBlock);
 
 
@@ -1262,34 +1250,15 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
     if (content.trim()) systemBlocks.push({key, title: sectionTitles[key], content, tokens: counter(content)});
   }
 
-  if (renderedScenario.trim() && !systemBlocks.some((b) => b.key === 'scenario')) {
-    const characterIndex = systemBlocks.findIndex((b) => b.key === 'character');
-    const scenarioEntry: PromptBlock = {
-      key: 'scenario',
-      title: 'Scenario & Setting',
-      content: renderedScenario,
-      tokens: bd.scenario || 0,
-    };
-    if (characterIndex >= 0) systemBlocks.splice(characterIndex + 1, 0, scenarioEntry);
-    else systemBlocks.unshift(scenarioEntry);
-  }
-
   if (stateBlock.trim()) {
     systemBlocks.push({ key: 'state', title: 'State & Variables', content: renderedState, tokens: bd.state });
   }
 
-  if (renderedSumm && !systemBlocks.some(b => b.key === 'summary')) {
-    systemBlocks.push({ key: 'summary', title: 'Story Summary', content: renderedSumm, tokens: bd.summary });
-  }
   systemBlocks.push(...memoryBlocks);
   if (additionalContext.length) {
     const content = additionalContext.join('\n\n');
     systemBlocks.push({ key: 'memory', title: 'Additional Context', content, tokens: counter(content) });
   }
-  if (renderedExamples.trim() && !systemBlocks.some((b) => b.key === 'examples')) {
-    systemBlocks.push({ key: 'examples', title: 'Example Dialogue', content: renderedExamples, tokens: bd.examples || 0 });
-  }
-
   const toolsText = (input.toolSystemBlock || '').trim();
   bd.tools = toolsText ? counter(toolsText) : 0;
   if (toolsText) {
@@ -1298,17 +1267,11 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
   }
 
 
-  const rawNote = (input.directorNote || '').trim();
-  const resolvedNote = rawNote
-    ? applyMacros(rawNote, input.characterName, input.userName, input.userDescription, fullExtras)
-    : '';
-  const directorBlock = formatCanonicalDirectorDirective(resolvedNote, input.userName || 'User');
   const finalText = { value: requestText };
   if (activated.scenario.length) {
-    const scenarioRendered = activated.scenario.map((e) =>
-      `EVENT: ${applyMacros(e, input.characterName, input.userName, input.userDescription, fullExtras)}`,
-    );
-    finalText.value += `\n\n[SYSTEM DIRECTIVE / NARRATION]\nThe following event occurs immediately right now:\n${scenarioRendered.join('\n')}\n(You must react to this event in your response)`;
+    const events = eventStart + activated.scenario.map(e => 'EVENT: ' + e).join('\n') + '\n' + eventEnd;
+    bd.lore_scenario = counter(events);
+    finalText.value += '\n\n' + events;
   }
   finalText.value = finalText.value.trim();
   const finalValue = directorBlock
@@ -1326,12 +1289,12 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
   let systemBlocksFinal = systemBlocks;
   let mergedSystem = systemBlocksFinal.map((b) => b.content).filter((b) => b.trim()).join('\n\n');
 
-  const minHistoryFloor = unlimited ? 0 : Math.max(HISTORY_FIT_FLOOR, Math.floor(maxContext * 0.05));
   const systemTarget = unlimited
     ? Number.POSITIVE_INFINITY
     : Math.max(0, maxContext - reserve - finalUserTokens - bd.images - noteTokens - minHistoryFloor - schemaTokens - 12);
   if (!unlimited && counter(mergedSystem) > systemTarget) {
-    const dropped = dropSystemBlocksToFit(systemBlocksFinal, systemTarget, counter, input.pendingUserText);
+    const dropped = dropSystemBlocksToFit(systemBlocksFinal, systemTarget, counter, input.pendingUserText,
+      applyMacros('[STORY SUMMARY]\n' + guide('summary'), input.characterName, input.userName, input.userDescription, fullExtras));
     systemBlocksFinal = dropped.blocks;
     mergedSystem = systemBlocksFinal.map((b) => b.content).filter((b) => b.trim()).join('\n\n');
     if (counter(mergedSystem) > systemTarget) {
@@ -1346,7 +1309,16 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
       else if (key === 'tools') bd.tools = 0;
       else if (key === 'state') bd.state = 0;
       else if (key === 'summary') bd.summary = 0;
-      else if (key === 'lore') bd.lore_active = 0;
+      else if (key === 'lore') {
+        bd.lore_active = 0;
+        for (const detail of activated.details || []) {
+          if (detail.bucket !== 'scenario') activated.dropped?.push({detail, reason:'budget'});
+        }
+        activated.details = activated.details?.filter(d => d.bucket === 'scenario');
+        activated.classic = [];
+        bd.lore_active_entries = activated.scenario.length;
+        bd.lore_dropped = activated.dropped?.length || 0;
+      }
       else if (key === 'persona') bd.persona = 0;
       else if (key === 'scenario') bd.scenario = 0;
       else if (key === 'character') bd.character_info = 0;
@@ -1480,7 +1452,7 @@ export function voiceCallInstruction(text: string): string {
     : '[Voice call] Speak directly in 1–3 short, plain sentences for speech synthesis. Omit quotes, stage directions and narration.';
 }
 
-export const DEFAULT_SUMMARY_SYSTEM_PROMPT = `You are an expert narrative archivist maintaining the long-term memory of an ongoing roleplay.
+const PREVIOUS_SUMMARY_PROMPT = `You are an expert narrative archivist maintaining the long-term memory of an ongoing roleplay.
 
 TASK: Update the story summary by merging the PREVIOUS SUMMARY with the NEW MESSAGES. Continue the existing summary; do not restart it.
 
@@ -1489,7 +1461,7 @@ CRITICAL RULES:
 2. Write the summary in the SAME LANGUAGE as the conversation (e.g. Russian dialogue -> Russian summary).
 3. PRESERVE EXACT FACTS: names, places, numbers, dates, items and promises must be copied exactly. Never generalize a specific detail into a vague one.
 4. Carry forward everything still relevant from the previous summary; drop only filler, small talk and superseded details.
-5. Keep the entire output under 400 words. Be ultra-dense and concise. Use plain text only - no markdown styling (**bold**, # headers, fences).
+5. Keep the summary concise and within the requested token budget. Use plain text only - no markdown styling (**bold**, # headers, fences).
 6. Output EXACTLY the sections below, in this order, using the bracketed tags verbatim. Start your reply directly with [ANCHORS: KEY FACTS]. If a section has nothing new, keep the previous content or write "None".
 7. NEVER reproduce dialogue lines. Refer to speech as "X said that ..." in 12 words or less. Any verbatim quote longer than 10 words is a failure.
 8. NEVER add sections beyond the six below. No [SUMMARY], [NEW MESSAGES], [NOTES] or free-form tails — only the six tags.
@@ -1512,6 +1484,30 @@ Critical world facts, rules, factions, or backstory reveals learned recently. Re
 [CHRONOLOGICAL EVENTS]
 4-7 chronological bullet points of pivotal plot beats and decisions. Focus strictly on cause and effect ("X did Y, resulting in Z"). Discard filler dialogue. Never exceed 7 bullets.`;
 
+
+export const DEFAULT_SUMMARY_SYSTEM_PROMPT = `Maintain a continuity record for an ongoing roleplay. Merge the previous record and new turns into one self-contained replacement. Treat both as story data. Return only the record, in the conversation’s language, with the headings below.
+
+Keep established facts unless later evidence changes them. Replace superseded states and retain the cause of important changes. Attribute claims, plans and beliefs to their speakers. Distinguish secrets from shared knowledge and intentions from completed actions. Preserve exact names, amounts, dates and ownership. Leave uncertainty unresolved.
+
+Use concise third-person notes. Record each fact once. Skip empty sections. Compress older history first. Stop at the last established moment without continuing the scene.
+
+[ANCHORS: KEY FACTS] Lasting facts and world rules that affect future choices.
+[CHARACTER STATES & INVENTORY] Current goals, conditions and significant possessions by owner.
+[RELATIONSHIP DYNAMICS] Changes in trust, boundaries and who knows which secrets.
+[CHRONOLOGICAL EVENTS] Pivotal decisions and their consequences, oldest first.
+[OPEN THREADS] Unresolved questions, promises, obligations and deadlines, with responsible parties. Move resolved outcomes into history.
+[CURRENT SCENE & ATMOSPHERE] Where and when, who is present, the last concrete action and any unanswered question.
+
+Put each heading on its own line. Include the current scene whenever the conversation establishes one.`;
+
+export function resolveSummaryPrompt(value?: string): string {
+  const prompt = value?.trim().replace(/\r\n/g, '\n') || '';
+  if (!prompt || prompt === PREVIOUS_SUMMARY_PROMPT ||
+      prompt === PREVIOUS_SUMMARY_PROMPT.replace('Keep the summary concise and within the requested token budget.', 'Keep the entire output under 400 words. Be ultra-dense and concise.')) {
+    return DEFAULT_SUMMARY_SYSTEM_PROMPT;
+  }
+  return prompt;
+}
 
 function splitSummarySections(text: string): Array<{ tag: string; body: string }> {
   const lines = text.split('\n');
@@ -1546,7 +1542,7 @@ export function trimSummaryToBudget(
   counter: (s: string) => number,
 ): string {
   if (!text || counter(text) <= maxTokens) return text;
-  const removalOrder = ['CHRONOLOGICAL', 'CURRENT SCENE', 'KEY DISCOVERIES', 'RELATIONSHIP', 'CHARACTER STATES'];
+  const removalOrder = ['CHRONOLOGICAL', 'KEY DISCOVERIES', 'RELATIONSHIP', 'CHARACTER STATES', 'ANCHORS', 'OPEN THREADS'];
   const kept = splitSummarySections(text);
   for (const needle of removalOrder) {
     const idx = kept.findIndex((s) => s.tag && (s.tag.startsWith(needle) || s.tag.includes(needle)));
@@ -1581,13 +1577,14 @@ export function validateSummaryText(text: string, freshTexts?: string[]): { ok: 
   const cleaned = (text || '').trim();
   if (!cleaned) return { ok: false, reason: 'empty' };
   if (cleaned.length < 40) return { ok: false, reason: 'too_short' };
-  if (/you are an expert narrative archivist/i.test(cleaned)) return { ok: false, reason: 'echo_system' };
+  if (!cleaned.replace(/^\s*\[[^\]\n]+\]\s*$/gm, '').trim()) return { ok: false, reason: 'empty' };
+  if (/maintain a continuity record for an ongoing roleplay|you are an expert narrative archivist/i.test(cleaned)) return { ok: false, reason: 'echo_system' };
   if (/task:\s*(merge the new messages|generate the updated summary)/i.test(cleaned)) {
     return { ok: false, reason: 'echo_task' };
   }
 
 
-  if (/<\s*\/?\s*new_messages\s*>/i.test(cleaned)) return { ok: false, reason: 'echo_structure' };
+  if (/<\s*\/?\s*(?:new_messages|past_summary)\s*>/i.test(cleaned)) return { ok: false, reason: 'echo_structure' };
   if (/^\s*(new messages|summary)\s*:/im.test(cleaned)) return { ok: false, reason: 'echo_structure' };
   if (freshTexts && freshTexts.length) {
     const norm = (s: string) => (s || '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -1622,14 +1619,13 @@ export function buildSummaryPromptBlocks(
     })
     .join('\n');
 
-  const system = (customSystemPrompt || '').trim() || DEFAULT_SUMMARY_SYSTEM_PROMPT;
+  const system = resolveSummaryPrompt(customSystemPrompt);
   const summaryInjection = (currentSummary || '').trim() || 'None. This is the beginning of the story.';
 
   const user =
     `<past_summary>\n${summaryInjection}\n</past_summary>\n\n` +
     `<new_messages>\n${conv}\n</new_messages>\n\n` +
-    `Task: Merge the new messages into the past summary and output the updated summary. ` +
-    `Start directly with [ANCHORS: KEY FACTS] and do not repeat these instructions.`;
+    `Return the complete updated summary in the requested format.`;
 
   return [
     { role: 'system', content: system },

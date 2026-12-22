@@ -18,7 +18,7 @@ import {
   evaluateDiceRoll,
 } from '../utils/chat-parsers';
 import { stripReasoningForPrompt, mergeFinalThought } from '../utils/reasoning-tags';
-import { buildAssembledPrompt, type PromptEngineInput, type ChatTurnInput, type AssembledPrompt, buildSummaryPromptBlocks, validateSummaryText, trimSummaryToBudget, applyMacros, resolveMacrosForDisplay, getLastMacroResolution, type LoreRuntimeState, DEFAULT_SUMMARY_SYSTEM_PROMPT } from '../utils/prompt-engine';
+import { buildAssembledPrompt, type PromptEngineInput, type ChatTurnInput, type AssembledPrompt, buildSummaryPromptBlocks, validateSummaryText, applyMacros, resolveMacrosForDisplay, getLastMacroResolution, type LoreRuntimeState, resolveSummaryPrompt } from '../utils/prompt-engine';
 import { contextFromChatMessages } from '../utils/time-context';
 import {
   computeResponseReserve,
@@ -78,7 +78,6 @@ import {
   CHAT_DEFAULT_MAX_TOKENS,
   CHAT_DEFAULT_TEMPERATURE,
   CHAT_DEFAULT_TOP_P,
-  CHAT_LORE_MAX_TOKENS,
   CHAT_MEMORY_TRUNC_CHARS,
   CHAT_RAG_CONTEXT_CHARS,
   CHAT_RAG_QUERY_CHARS,
@@ -87,7 +86,6 @@ import {
   CHAT_SUMMARY_SOFT_RATIO,
   CHAT_SUMMARY_CHUNK_MESSAGES,
   CHAT_SUMMARY_CHUNK_TOKENS,
-  CHAT_SUMMARY_MAX_OUTPUT_TOKENS,
   CHAT_SUMMARY_MIN_OUTPUT_TOKENS,
   CHAT_SUMMARY_MIN_CHUNK_TOKENS,
   CHAT_SUMMARY_TURNS,
@@ -198,6 +196,7 @@ export interface CharacterItem {
   expression_images_folder?: string;
   sowlive_model?: string;
   vrm_model_file?: string;
+  vrm_motion_style?: string;
 }
 export interface UserPersona {
   id: string;
@@ -2516,6 +2515,7 @@ class ChatStore {
         : null,
       sowVariables: shard?.sow_variables || [],
       variablesState: session?.variables_state || {},
+      loreMaxTokens: settingsStore.modules.loreMaxTokens,
       summaryText: excludeDerivedMemory && Number(session?.last_summarized_sequence) >=
         Number(session?.chat_content?.[excludeId]?.sequence_number ?? 0) ? '' : session?.summary_text || '',
       history: this.buildPromptHistory(excludeId, excludeUserId),
@@ -3401,15 +3401,18 @@ class ChatStore {
     const counter = (s: string) => tokenStore.count(s);
 
 
-    const outputTokens = Math.min(
-      CHAT_SUMMARY_MAX_OUTPUT_TOKENS,
-      Math.max(this.chatMaxOutputTokens || 0, CHAT_SUMMARY_MIN_OUTPUT_TOKENS),
-    );
-
+    const maxContext = this.contextMaxTokens;
+    const configured = Number(settingsStore.modules.summaryOutputTokens);
+    const desired = Number.isFinite(configured) && configured >= 1 ? Math.floor(configured)
+      : Math.max(CHAT_SUMMARY_MIN_OUTPUT_TOKENS, Math.min(8192, Math.floor((maxContext || 16384) / 8)));
+    const systemTokens = counter(resolveSummaryPrompt(settingsStore.userData.prompt_summary)) + 128;
+    const previousSummaryTokens = counter(summaryText || '');
+    const room = maxContext - Math.floor(maxContext * 0.1) - systemTokens - CHAT_SUMMARY_MIN_CHUNK_TOKENS;
+    const outputTokens = maxContext > 0
+      ? Math.max(Math.min(desired, 128), Math.min(desired, Math.floor(room / 2), room - previousSummaryTokens))
+      : desired;
     const budget = computeSummaryChunkBudget({
-      maxContext: this.contextMaxTokens,
-      systemTokens: counter(DEFAULT_SUMMARY_SYSTEM_PROMPT) + 64,
-      previousSummaryTokens: counter(summaryText || ''),
+      maxContext, systemTokens, previousSummaryTokens,
       outputTokens,
       maxChunkTokens: CHAT_SUMMARY_CHUNK_TOKENS,
       minChunkTokens: CHAT_SUMMARY_MIN_CHUNK_TOKENS,
@@ -3463,6 +3466,7 @@ class ChatStore {
     let idx = 0;
 
     const flushPartial = () => {
+      if (mode === 'full') return null;
       if (summary.trim() && coveredUntil > lastCovered) {
         return { text: summary.trim(), coveredUntil };
       }
@@ -3490,7 +3494,7 @@ class ChatStore {
       let chunkTokens = 0;
       while (idx < delta.length && chunk.length < CHAT_SUMMARY_CHUNK_MESSAGES) {
         const m = delta[idx];
-        const t = counter(m.text);
+        const t = counter(m.text) + counter(m.isUser ? userName : charName) + 3;
         if (chunk.length > 0 && chunkTokens + t > budget.chunkTokens) break;
         chunk.push(m);
         chunkTokens += t;
@@ -3501,42 +3505,6 @@ class ChatStore {
 
 
 
-      if (counter(summary) > Math.floor(budget.outputTokens * 0.7)) {
-        try {
-          const target = Math.floor(budget.outputTokens * 0.6);
-          const compressMsgs = [
-            {
-              role: 'system' as const,
-              content:
-                'You compress roleplay summaries. Keep all six [BRACKETED] sections in order, ' +
-                'ultra-dense, no dialogue quotes, no new sections.',
-            },
-            {
-              role: 'user' as const,
-              content:
-                `Compress the summary below to fit ${target} tokens. Drop filler first, never drop ` +
-                `[ANCHORS: KEY FACTS]. Start directly with [ANCHORS: KEY FACTS].\n\n${summary}`,
-            },
-          ];
-          const cc = await sendSummaryDetailed(compressMsgs as any, snapshot as any, summaryCtrl.signal, {
-            maxTokens: budget.outputTokens,
-            temperature: 0.3,
-          });
-          if (cc.ok && cc.text?.trim()) {
-            const cand = (cc.text || '').replace(/^```[a-z]*\s*|\s*```$/gim, '').trim();
-            if (validateSummaryText(cand).ok) {
-              summary = trimSummaryToBudget(cand, target, counter);
-            } else {
-              summary = trimSummaryToBudget(summary, target, counter);
-            }
-          } else {
-            summary = trimSummaryToBudget(summary, target, counter);
-          }
-        } catch {
-          summary = trimSummaryToBudget(summary, Math.floor(budget.outputTokens * 0.7), counter);
-        }
-      }
-
       const fresh = chunk.map((m) => ({
         role: (m.isUser ? 'user' : 'assistant') as 'user' | 'assistant',
         content: m.text,
@@ -3546,37 +3514,26 @@ class ChatStore {
       const cleanCandidate = (raw: string): string =>
         (raw || '').replace(/^```[a-z]*\s*|\s*```$/gim, '').trim();
 
+      baseMsgs[1].content += '\nFinish the complete summary within ' + Math.floor(budget.outputTokens * 0.85) + ' tokens.';
       let call = await sendSummaryDetailed(baseMsgs as any, snapshot as any, summaryCtrl.signal, {
         maxTokens: budget.outputTokens,
         temperature: 0.3,
       });
-      if (!call.ok) {
-
-
-        if (summaryCtrl.signal.aborted) return null;
-
-
-
-
-
-        if (call.reason === 'length' && (call.text || '').trim()) {
-          const partialCandidate = cleanCandidate(call.text);
-          const partialCheck = validateSummaryText(partialCandidate, chunk.map((m) => m.text));
-          if (partialCheck.ok) {
-            summary = trimSummaryToBudget(partialCandidate, budget.outputTokens, counter);
-            coveredUntil = chunk[chunk.length - 1].seq;
-            continue;
-          }
-        }
-        throw new Error(call.error || `Summary request failed (${call.reason || 'unknown error'})`);
+      if (!call.ok && (call.reason === 'length' || call.reason === 'empty') && !summaryCtrl.signal.aborted) {
+        const compact = buildSummaryPromptBlocks(summary, fresh, charName, userName, customPrompt);
+        compact[1].content += '\nCondense older events first. Finish within ' + Math.floor(budget.outputTokens * 0.65) + ' tokens.';
+        call = await sendSummaryDetailed(compact as any, snapshot as any, summaryCtrl.signal, {
+          maxTokens: budget.outputTokens, temperature: 0.2,
+        });
+      }
+      if (summaryCtrl.signal.aborted) return null;
+      if (!call.ok && call.reason !== 'context') {
+        throw new Error(call.reason === 'length' ? promptText[i18n.localeCode].summaryCutoff : call.error || 'Summary request failed');
       }
       let candidate = cleanCandidate(call.text);
       let check = validateSummaryText(candidate, chunk.map((m) => m.text));
-      if (!check.ok) {
+      if (!check.ok || !call.ok) {
         if (call.reason === 'context') {
-
-
-
           appLogger.warn('chat', 'summarization request hit the context limit — retrying message by message');
           const chunkStart = idx - chunk.length;
           const trimmed = chunk.slice(0, 1);
@@ -3585,6 +3542,7 @@ class ChatStore {
             content: m.text,
           }));
           const retryMsgs = buildSummaryPromptBlocks(summary, trimmedFresh, charName, userName, customPrompt);
+          retryMsgs[1].content += '\nFinish within ' + Math.max(1, Math.floor(budget.outputTokens * 0.85)) + ' tokens.';
           const retry = await sendSummaryDetailed(retryMsgs as any, snapshot as any, summaryCtrl.signal, {
             maxTokens: budget.outputTokens,
             temperature: 0.3,
@@ -3596,7 +3554,7 @@ class ChatStore {
           const retryCandidate = cleanCandidate(retry.text);
           const retryCheck = validateSummaryText(retryCandidate, trimmed.map((m) => m.text));
           if (retryCheck.ok) {
-            summary = trimSummaryToBudget(retryCandidate, budget.outputTokens, counter);
+            summary = retryCandidate;
             coveredUntil = trimmed[trimmed.length - 1].seq;
 
             idx = chunkStart + trimmed.length;
@@ -3610,15 +3568,8 @@ class ChatStore {
           );
         }
 
-        const retryMsgs = [
-          ...baseMsgs,
-          {
-            role: 'user' as const,
-            content:
-              `Your previous answer was rejected (${check.reason}). ` +
-              `Reply with ONLY the updated summary sections, starting with [ANCHORS: KEY FACTS].`,
-          },
-        ];
+        const retryMsgs = buildSummaryPromptBlocks(summary, fresh, charName, userName, customPrompt);
+        retryMsgs[1].content += '\nReturn only the updated record. Paraphrase the dialogue and omit the instructions. Finish within ' + Math.max(1, Math.floor(budget.outputTokens * 0.85)) + ' tokens.';
         call = await sendSummaryDetailed(retryMsgs as any, snapshot as any, summaryCtrl.signal, {
           maxTokens: budget.outputTokens,
           temperature: 0.3,
@@ -3639,7 +3590,7 @@ class ChatStore {
         );
       }
 
-      summary = trimSummaryToBudget(candidate, budget.outputTokens, counter);
+      summary = candidate;
       coveredUntil = chunk[chunk.length - 1].seq;
     }
     } catch (err) {
@@ -3652,13 +3603,12 @@ class ChatStore {
         try {
           appLogger.warn('chat', `summarize partial save at seq ${partial.coveredUntil} after chunk error: ${shortErr(err)}`);
         } catch {}
-        if (this.summaryAbortController === summaryCtrl) this.summaryAbortController = null;
         return partial;
       }
       throw err;
+    } finally {
+      if (this.summaryAbortController === summaryCtrl) this.summaryAbortController = null;
     }
-
-    if (this.summaryAbortController === summaryCtrl) this.summaryAbortController = null;
     if (!summary.trim() || coveredUntil <= lastCovered) return null;
     return { text: summary.trim(), coveredUntil };
   }

@@ -1493,7 +1493,8 @@ export class CallingStore {
         lorebooks: userData?.lorebooks || {},
         directorNote: (chatStore as any).directorNote || '',
         extraSystemBlocks: callMemoryBlocks,
-        contextSize: callContext.tokens,
+        loreMaxTokens: settingsStore.modules.loreMaxTokens,
+      contextSize: callContext.tokens,
         responseReserve: computeResponseReserve(
           callContext.tokens,
           callMaxOutput,

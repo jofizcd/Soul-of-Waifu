@@ -24,6 +24,7 @@
     sowliveSource = '',
     stageBackground = '',
     emotion = 'neutral',
+    motionStyle = 'natural',
     mouthOpen = 0,
     mouthVowel = 0,
     targetFps = 60,
@@ -40,6 +41,7 @@
     sowliveSource?: string;
     stageBackground?: string;
     emotion?: string;
+    motionStyle?: string;
     mouthOpen?: number;
     mouthVowel?: number;
     targetFps?: number;
@@ -143,12 +145,16 @@
   let directorRuntime = createDirectorRuntime();
   export function direct(messages: Array<{ sender: string; emotion?: string; text?: string; timestamp?: number }>): DirectorDecision | null {
     try {
-      if (!showSowlive || !sowliveRef) return null;
+      if (!vrmRef && (!showSowlive || !sowliveRef)) return null;
       const input = buildDirectorInput(messages, Date.now(), lastPokeAt);
       if (!input) return null;
       const planned = planScene(input as DirectorInput, directorRuntime);
       directorRuntime = planned.runtime;
       const decision = planned.plan;
+      if (showVrm && vrmRef) {
+        void vrmRef.directText(messages.at(-1)?.text || '',decision.motion);
+        return decision;
+      }
       if (decision.poke) lastPokeAt = Date.now();
       void sowliveRef.setEmotion?.(decision.expression);
       const motionName = (decision as { motion?: string | null }).motion;
@@ -221,9 +227,11 @@
 {#if showVrm && vrmPath}
   <VrmViewer
     bind:this={vrmRef}
+    {motionStyle}
     modelPath={vrmPath}
     emotion={emotion}
     {mouthOpen}
+    {mouthVowel}
     {targetFps}
     {transformScope}
     {showHints}

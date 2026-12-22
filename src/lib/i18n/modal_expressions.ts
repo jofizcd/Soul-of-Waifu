@@ -1,5 +1,15 @@
 export interface ModalExpressionsTranslations {
   sidebarTitle: string;
+  motionTitle: string;
+  motionStyle: string;
+  motionProfiles: string;
+  motionHelp: string;
+  motionHint: string;
+  motionLoad: string;
+  motionDelete: string;
+  motionError: string;
+  motionNames: string;
+  vowels: string;
   characterLabel: string;
   characterDefault: string;
   headerTitle: string;
@@ -57,6 +67,16 @@ export interface ModalExpressionsTranslations {
 }
 export const ruModalExpressions: ModalExpressionsTranslations = {
   sidebarTitle: 'ДВИЖОК ВИЗУАЛИЗАЦИИ',
+  motionTitle: 'Библиотека движений VRMA',
+  motionStyle: 'Манера движений',
+  motionProfiles: 'Естественная|Спокойная|Застенчивая|Энергичная|Горделивая|Выключено',
+  motionHelp: 'Свободная поза и плавные жесты обеими руками.|Руки ниже, движения медленнее, повороты корпуса сдержанные.|Плечи слегка сведены, кисти ближе друг к другу. Персонаж чаще отводит взгляд.|Широкие жесты, быстрые переходы и выразительные кивки.|Подбородок приподнят, плечи расправлены. Акцент на ведущей руке.|Отключает процедурные движения. Мимика, артикуляция и клипы сохраняются.',
+  motionHint: 'Назначения общие для всех VRM на этом устройстве. После удаления снова используется встроенная анимация, если она есть.',
+  motionLoad: 'Назначить .vrma',
+  motionDelete: 'Убрать',
+  motionError: 'Не удалось прочитать или сохранить VRMA',
+  motionNames: 'Кивок|Приветствие|Отрицание|Пожать плечами|Скрестить руки|Наклон головы|Поклон',
+  vowels: 'Формы рта',
   characterLabel: 'Персонаж',
   characterDefault: 'Персонаж',
   headerTitle: 'Настройки отображения персонажа',
@@ -114,6 +134,16 @@ export const ruModalExpressions: ModalExpressionsTranslations = {
 };
 export const enModalExpressions: ModalExpressionsTranslations = {
   sidebarTitle: 'VISUALIZATION ENGINE',
+  motionTitle: 'VRMA motion library',
+  motionStyle: 'Movement style',
+  motionProfiles: 'Natural|Calm|Shy|Energetic|Proud|Off',
+  motionHelp: 'Relaxed posture and flowing two-handed gestures.|Lower hands, slower movements and subtle turns.|Shoulders drawn in, hands close together and more frequent glances away.|Broad gestures, quicker transitions and expressive nods.|Chin up, shoulders back and an emphasis on the leading hand.|Disables procedural motion. Expressions, lip sync and clips stay active.',
+  motionHint: 'Assignments apply to all VRMs on this device. Removing a clip restores the built-in animation when available.',
+  motionLoad: 'Assign .vrma',
+  motionDelete: 'Remove',
+  motionError: 'Could not read or store VRMA',
+  motionNames: 'Nod|Wave|Shake head|Shrug|Cross arms|Head tilt|Bow',
+  vowels: 'Mouth shapes',
   characterLabel: 'Character',
   characterDefault: 'Character',
   headerTitle: 'Character Visualization Settings',

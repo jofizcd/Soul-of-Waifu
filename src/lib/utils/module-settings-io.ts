@@ -17,6 +17,8 @@ export interface ModulesDiskShape {
   soulMemoryOutputTokens?: MemoryLimits;
   soulMemoryDiaryMode: string;
   enableSummary: boolean;
+  summaryOutputTokens?: number;
+  loreMaxTokens?: number;
   summaryInterval: number;
   enableLounge: boolean;
   loungeVoice: boolean;
@@ -111,6 +113,8 @@ export function serializeModulesForDisk(m: ModulesDiskShape): Record<string, unk
       soulMemoryOutputTokens: normalizeLimits(m.soulMemoryOutputTokens),
       soulMemoryDiaryMode: m.soulMemoryDiaryMode === 'meaningful' ? 'meaningful' : 'always',
       enableSummary: !!m.enableSummary,
+      summaryOutputTokens: num(m.summaryOutputTokens, 0),
+      loreMaxTokens: num(m.loreMaxTokens, 0),
       summaryInterval: num(m.summaryInterval, 20),
       enableLounge: !!m.enableLounge,
       loungeVoice: !!m.loungeVoice,
@@ -166,6 +170,8 @@ export function applyModulesFromDisk<T extends ModulesDiskShape>(
       applied++;
     }
     if (f.enableSummary !== undefined) { m.enableSummary = bool(f.enableSummary, m.enableSummary); applied++; }
+    if (f.summaryOutputTokens !== undefined) { m.summaryOutputTokens = Math.max(0, Math.floor(num(f.summaryOutputTokens, 0))); applied++; }
+    if (f.loreMaxTokens !== undefined) { m.loreMaxTokens = Math.max(0, Math.floor(num(f.loreMaxTokens, 0))); applied++; }
     if (f.summaryInterval !== undefined) { m.summaryInterval = num(f.summaryInterval, m.summaryInterval); applied++; }
     if (f.enableLounge !== undefined) { m.enableLounge = bool(f.enableLounge, m.enableLounge); applied++; }
     if (f.emotionBodyEnabled !== undefined) { m.emotionBodyEnabled = bool(f.emotionBodyEnabled, m.emotionBodyEnabled); applied++; }

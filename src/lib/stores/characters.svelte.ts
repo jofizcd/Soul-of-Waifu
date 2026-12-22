@@ -196,6 +196,7 @@ class CharactersStore {
       expression_images_folder: shard?.expression_images_folder,
       sowlive_model: shard?.sowlive_model,
       vrm_model_file: shard?.vrm_model_file,
+      vrm_motion_style: shard?.vrm_motion_style,
     };
   }
 

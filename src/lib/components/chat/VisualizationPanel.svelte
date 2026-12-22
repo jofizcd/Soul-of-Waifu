@@ -30,7 +30,7 @@
   let lastDirectedId: string | null = null;
   let stageStatus: 'idle' | 'loading' | 'ready' | 'error' = $state('idle');
   $effect(() => {
-    if (visual.kind !== 'sowlive' || !stageRef || stageStatus !== 'ready') return;
+    if (!show3d || !stageRef || stageStatus !== 'ready') return;
     const msgs = chatStore.messages;
     const last = msgs[msgs.length - 1] as any;
     if (!last || last.isStreaming || last.sender === 'user' || (last.id && last.id === lastDirectedId)) return;
@@ -124,6 +124,7 @@
       {/if}
       <div class="absolute inset-0">
         <ModelStage
+          motionStyle={(char as any)?.vrm_motion_style || 'natural'}
           bind:this={stageRef}
           mode={visual.mode}
           {vrmFile}

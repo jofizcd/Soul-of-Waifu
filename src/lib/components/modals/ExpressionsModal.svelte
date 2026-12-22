@@ -57,6 +57,10 @@
   let activeMode = $state<VisualMode>('Nothing');
   let expressionImagesFolder = $state('');
   let sowliveModel = $state('');
+  import SowSelect from '../ui/SowSelect.svelte';
+  import { styles } from '../visualization/vrm-motion';
+  let motionStyle = $state('natural');
+  const motionOptions=$derived(styles.map((value,i)=>({value,label:t.motionProfiles.split('|')[i]})));
   let vrmModelFile = $state('');
   let vrmOptions = $state<VisualModelEntry[]>([]);
   let sowliveOptions = $state<VisualModelEntry[]>([]);
@@ -102,6 +106,7 @@
       activeMode = (charData.current_sow_system_mode || 'Nothing') as VisualMode;
       expressionImagesFolder = charData.expression_images_folder || '';
       sowliveModel = charData.sowlive_model || '';
+      motionStyle = charData.vrm_motion_style || 'natural';
       vrmModelFile = charData.vrm_model_file || '';
       void loadBundledModelLists();
     }
@@ -153,6 +158,7 @@
       current_sow_system_mode: activeMode,
       expression_images_folder: expressionImagesFolder,
       sowlive_model: sowliveModel,
+      vrm_motion_style: motionStyle,
       vrm_model_file: vrmModelFile
     };
     if (charId) chatStore.updateCharacter(charId, patch);
@@ -178,6 +184,35 @@
   }
   function handleKeydown(e: KeyboardEvent) {
     if (e.key === 'Escape') close();
+  }
+  import { gestures, library, parseMotion } from '../visualization/vrm-library';
+  import { resolveVrmModelPath } from '../visualization/model-paths';
+  let clips=$state<Record<string,string>>({});
+  let caps=$state<number[]>([]);
+  let motionError=$state(false);
+  let busy=$state(false);
+  const slots=$derived([...gestures,...EMOTION_SPECS.map(e=>e.id)]);
+  $effect(()=>{
+    if(activeMode!=='VRM') return;
+    let active=true;
+    caps=[];
+    void resolveVrmModelPath(vrmModelFile).then(path=>{
+      if(active && path) caps=JSON.parse(localStorage.getItem('vrm.cap.'+path)||'[]');
+    }).catch(()=>{});
+    for(const slot of slots) void library(slot).then(file=>{
+      if(active && file) clips[slot]=file.name;
+    }).catch(()=>motionError=true);
+    return ()=>{active=false};
+  });
+  async function assign(slot:string,file?:File){
+    motionError=false;
+    busy=true;
+    try{
+      const data=await file?.arrayBuffer();
+      if(data) await parseMotion(data);
+      await library(slot,file && data?{name:file.name,data}:null);
+      clips[slot]=file?.name||'';
+    }catch{motionError=true}finally{busy=false}
   }
 </script>
 {#snippet cards(kind: 'images' | 'sowlive' | 'vrm', options: VisualModelEntry[], selected: string, choose: (path: string) => void)}
@@ -415,6 +450,33 @@
                 </div>
               </div>
 
+              <div class="space-y-2">
+                <label for="vrm-motion" class="text-xs font-bold">{t.motionStyle}</label>
+                <SowSelect id="vrm-motion" bind:value={motionStyle} options={motionOptions} />
+                <p class="text-[11px] text-white/60">{t.motionHelp.split('|')[Math.max(0,motionOptions.findIndex(o=>o.value===motionStyle))]}</p>
+              </div>
+              {#if caps.length}
+                <div class="text-xs text-[var(--accent)]">{'ARKit'} {caps[0]}/52 · {t.vowels} {caps[1]}/5</div>
+              {/if}
+              <details class="rounded-xl border border-white/10 bg-black/20 p-3 text-xs">
+                <summary class="cursor-pointer font-bold">{t.motionTitle}</summary>
+                <p class="my-2 text-white/60">{t.motionHint}</p>
+                {#if motionError}<p role="alert" class="text-red-400">{t.motionError}</p>{/if}
+                <div class="max-h-52 overflow-y-auto">
+                  {#each slots as slot,i}
+                    {@const spec=EMOTION_SPECS[i-gestures.length]}
+                    <div class="flex items-center gap-2 py-2 border-t border-white/5">
+                      <span class="flex-1">{spec?i18n.pick(spec.ru,spec.en):t.motionNames.split('|')[i]}</span>
+                      <label class="relative cursor-pointer text-[var(--accent)] max-w-[45%] truncate focus-within:underline">
+                        {clips[slot] || t.motionLoad}
+                        <input type="file" accept=".vrma" class="absolute inset-0 w-full opacity-0 cursor-pointer" disabled={busy}
+                          onchange={e=>{const el=e.currentTarget;if(el.files?.[0]) void assign(slot,el.files[0]);el.value=''}} />
+                      </label>
+                      {#if clips[slot]}<button type="button" class="text-white/60 hover:text-red-300" disabled={busy} onclick={()=>assign(slot)}>{t.motionDelete}</button>{/if}
+                    </div>
+                  {/each}
+                </div>
+              </details>
               <div class="p-3.5 rounded-xl bg-black/30 border border-white/5 flex flex-col gap-2">
                 <span class="font-bold text-white text-xs flex items-center gap-1.5 text-sky-400">
                   <Layers class="w-4 h-4" />

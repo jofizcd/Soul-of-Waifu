@@ -24,6 +24,16 @@ export interface EditorPromptsTranslations {
   promptPh: string;
   compSystemLabel: string;
   compSystemDesc: string;
+  compScenarioLabel: string;
+  compScenarioDesc: string;
+  compExamplesLabel: string;
+  compExamplesDesc: string;
+  guideTitle: string;
+  guideHint: string;
+  resetGuides: string;
+  resetGuide: string;
+  resetPrompt: string;
+  modified: string;
   compCharLabel: string;
   compCharDesc: string;
   compPersonaLabel: string;
@@ -88,9 +98,9 @@ export const ruEditorPrompts: EditorPromptsTranslations = {
   presetSave: 'Сохранить пресет',
   presetSaved: 'Сохранено!',
   orderTitle: 'Порядок сборки контекста',
-  orderReset: 'Сбросить',
+  orderReset: 'Сбросить порядок',
   orderResetTitle: 'Сбросить порядок компонентов к стандартному',
-  orderHint: 'Компоненты соединяются в указанной последовательности перед отправкой в нейросеть:',
+  orderHint: 'Перетащите блок или используйте стрелки ↑ и ↓. Раскройте инструкцию, чтобы изменить текст для модели. Изменения и сброс применяются после сохранения.',
   orderNote: 'Компоненты со статусом пустого значения (например, если лорбук не привязан) автоматически пропускаются пайплайном без образования лишних пустых строк.',
   promptTitle: 'Инструкции системного промпта',
   promptHint: 'Этот текст подается в роли системного сообщения модели (System Instruction)',
@@ -100,6 +110,16 @@ export const ruEditorPrompts: EditorPromptsTranslations = {
   promptPh: 'Введите системные инструкции для ИИ... Поддерживаются переменные {{char}}, {{user}}, {{scenario}} и др.',
   compSystemLabel: 'Системный промпт',
   compSystemDesc: 'Базовые системные инструкции, стиль и формат ответов модели',
+  compScenarioLabel: 'Сценарий и обстановка',
+  compScenarioDesc: 'Исходная сцена из поля «Сценарий» в карточке персонажа. Задаёт место, время и обстоятельства встречи. События переписки имеют приоритет.',
+  compExamplesLabel: 'Примеры диалогов',
+  compExamplesDesc: 'Образец речи из карточки, приветствия или своего текста, в зависимости от источника стиля. При отключённом источнике блок пропускается.',
+  guideTitle: 'Инструкция для модели',
+  guideHint: 'Текст перед содержимым блока. Можно использовать {{char}} и {{user}}. Оставьте поле пустым, чтобы убрать инструкцию.',
+  resetGuides: 'Сбросить все инструкции',
+  resetGuide: 'Сбросить инструкцию',
+  resetPrompt: 'Сбросить текст промпта',
+  modified: 'Изменено',
   compCharLabel: 'Информация о персонаже',
   compCharDesc: 'Имя, внешность, характер, биография и манера речи персонажа',
   compPersonaLabel: 'Информация о персоне',
@@ -109,7 +129,7 @@ export const ruEditorPrompts: EditorPromptsTranslations = {
   compSummaryLabel: 'Краткое содержание',
   compSummaryDesc: 'Сжатая память о прошедших событиях и ключевых поворотах сюжета',
   compNotesLabel: 'Заметки автора',
-  compNotesDesc: 'Контекстные директивы высокого приоритета в конце контекста',
+  compNotesDesc: 'Глобальные пожелания автора к следующему ответу. Заметка конкретного чата вставляется отдельно.',
   compCustomDesc: 'Пользовательский компонент',
   newPresetPrompt: 'Ты находишься в роли {{char}}. Отвечай живо и выразительно, обращаясь к {{user}}.',
   macroCharDesc: 'Имя активного персонажа',
@@ -164,9 +184,9 @@ export const enEditorPrompts: EditorPromptsTranslations = {
   presetSave: 'Save preset',
   presetSaved: 'Saved!',
   orderTitle: 'Context assembly order',
-  orderReset: 'Reset',
+  orderReset: 'Reset order',
   orderResetTitle: 'Reset component order to default',
-  orderHint: 'Components are joined in the specified sequence before being sent to the neural network:',
+  orderHint: 'Drag a block or use ↑ and ↓ to reorder. Expand its instruction to edit what the model sees. Save to apply edits and resets.',
   orderNote: 'Components with an empty value (e.g. when no lorebook is attached) are automatically skipped by the pipeline without leaving stray blank lines.',
   promptTitle: 'System prompt instructions',
   promptHint: 'This text is supplied as the model system message (System Instruction)',
@@ -176,6 +196,16 @@ export const enEditorPrompts: EditorPromptsTranslations = {
   promptPh: 'Enter system instructions for the AI... Variables {{char}}, {{user}}, {{scenario}} and others are supported.',
   compSystemLabel: 'System prompt',
   compSystemDesc: 'Base system instructions, style and model response format',
+  compScenarioLabel: 'Scenario and setting',
+  compScenarioDesc: 'The Scenario field from the character card sets the initial time, place and circumstances. Later chat events take priority.',
+  compExamplesLabel: 'Example dialogue',
+  compExamplesDesc: 'A voice sample from the card, greeting or custom text, depending on the style source. Omitted when the source is off.',
+  guideTitle: 'Model instruction',
+  guideHint: 'Appears before the block content. Supports {{char}} and {{user}}. Leave blank to omit the instruction.',
+  resetGuides: 'Reset all instructions',
+  resetGuide: 'Reset instruction',
+  resetPrompt: 'Reset prompt text',
+  modified: 'Edited',
   compCharLabel: 'Character info',
   compCharDesc: 'Character name, appearance, personality, biography and speech manner',
   compPersonaLabel: 'Persona info',
@@ -185,7 +215,7 @@ export const enEditorPrompts: EditorPromptsTranslations = {
   compSummaryLabel: 'Story summary',
   compSummaryDesc: 'Condensed memory of past events and key plot twists',
   compNotesLabel: "Author's notes",
-  compNotesDesc: 'High-priority contextual directives at the end of context',
+  compNotesDesc: 'Global directions for the next reply. Chat-specific notes are inserted separately.',
   compCustomDesc: 'Custom component',
   newPresetPrompt: 'You are roleplaying as {{char}}. Respond vividly and expressively, addressing {{user}}.',
   macroCharDesc: 'Active character name',

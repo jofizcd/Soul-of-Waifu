@@ -10,7 +10,7 @@
     emotionFbxUrl,
     VRM_PRESETS,
     PRESET_ALIASES,
-    MOUTH_ALIASES,
+
     type VrmPreset,
   } from './vrm-emotions';
   import {
@@ -35,7 +35,9 @@
   let {
     modelPath = null,
     emotion = 'neutral',
+    motionStyle = 'natural',
     mouthOpen = 0,
+    mouthVowel = 0,
     targetFps = 60,
     transformScope = '',
     showHints = true,
@@ -44,7 +46,9 @@
   }: {
     modelPath?: string | null;
     emotion?: string;
+    motionStyle?: string;
     mouthOpen?: number;
+    mouthVowel?: number;
     targetFps?: number;
     transformScope?: string;
     showHints?: boolean;
@@ -56,7 +60,52 @@
   const t = $derived(i18n.pick(ruVisualization, enVisualization));
   let liveEmotion: string = $state('neutral');
   let liveMouth = $state(0);
+  let liveVowel = $state(0);
+  $effect(()=>{liveVowel=mouthVowel});
+  import { createMotion } from './vrm-motion';
+  let movement: ReturnType<typeof createMotion> | undefined;
+  import { createFace } from './vrm-face';
+  import { clearMotion, customMotion, gestures, gestureFor } from './vrm-library';
+  let face: ReturnType<typeof createFace> | undefined;
   let smoothMouth = 0;
+  let finish: ((event:any)=>void) | undefined;
+  let gestureUntil = 0;
+  let headCue = '';
+  let headStart = 0;
+  onMount(()=>{
+    const invalidate=(event:Event)=>{
+      if(!vrm) return;
+      const slot=(event as CustomEvent).detail;
+      const clip=clearMotion(vrm,slot);
+      if(clip && clip!==currentAction?.getClip() && clip!==idleAction?.getClip()) mixer?.uncacheClip(clip);
+      if(slot==='neutral'){
+        pendingIdle=undefined;
+        if(!currentAction && !blend?.transitioningToIdle) void startIdleLoop();
+      }
+    };
+    window.addEventListener('sow-vrma',invalidate);
+    return ()=>window.removeEventListener('sow-vrma',invalidate);
+  });
+
+  export async function directText(text:string, suggested?:string|null){
+    const gesture = gestureFor(text) || suggested;
+    if(!gesture || !gestures.includes(gesture) || performance.now()<gestureUntil) return;
+    const target=vrm;
+    const messageEmotion=liveEmotion;
+    const clip=await customMotion(gesture,target).catch(()=>null);
+    if(target!==vrm || messageEmotion!==liveEmotion || disposed) return;
+    if(!clip){
+      if(['nod','shake_head','curious_tilt','bow'].includes(gesture)){
+        headCue=gesture;
+        headStart=performance.now();
+        gestureUntil=headStart+2600;
+      }
+      return;
+    }
+    gestureUntil=performance.now()+Math.min(8000,clip.duration*1000+1200);
+
+    await playEmotionAnimation(gesture,clip);
+  }
   let jawNode: any = null;
   let jawForVrm: any = null;
   $effect(() => {
@@ -80,6 +129,9 @@
   let rafId = 0;
   let disposed = false;
   let currentAction: any = null;
+  import { createBlend } from './vrm-blend';
+  let blend: ReturnType<typeof createBlend> | undefined;
+  let pendingIdle: Promise<void> | undefined;
   let idleAction: any = null;
   let currentPreset: VrmPreset = 'neutral';
   let nextBlinkAt = 0;
@@ -191,6 +243,7 @@
       scheduleEye(0);
     } else {
       stopEyeLoop();
+      if(vrm) attachLookTarget();
     }
   });
   function persistTransform() {
@@ -211,11 +264,15 @@
     currentPreset = preset;
   }
   export function setExpression(nextEmotion: string) {
-    setExpressionManager(emotionToVrmPreset(nextEmotion));
-    void playEmotionAnimation(nextEmotion);
+    liveEmotion = (nextEmotion || 'neutral').toLowerCase();
   }
   async function loadEmotionClip(nextEmotion: string): Promise<any | null> {
     if (!vrm || !mixer || !THREE) return null;
+    const owner=vrm;
+    const custom=await customMotion(nextEmotion,owner).catch(()=>null);
+    if(owner!==vrm || disposed) return null;
+    if(custom) return custom;
+    if(gestures.includes(nextEmotion)) return null;
     const cached = emotionClipCache.get(nextEmotion);
     if (cached) return cached;
     try {
@@ -238,8 +295,9 @@
         return null;
       }
       const { retargetMixamoTracks } = await import('./mixamo-retarget');
-      const clip = retargetMixamoTracks(asset, raw, vrm as any);
-      if (clip) emotionClipCache.set(nextEmotion, clip);
+      if(owner!==vrm || disposed) return null;
+      const clip = retargetMixamoTracks(asset, raw, owner as any);
+      if (clip && owner===vrm) emotionClipCache.set(nextEmotion, clip);
       return clip;
     } catch (e) {
       console.warn('[VRM] emotion clip failed:', e);
@@ -248,38 +306,44 @@
   }
 
 
-  async function startIdleLoop(): Promise<void> {
-    if (!vrm || !mixer || !THREE) return;
-    const my = ++fbxInFlight;
-    const clip = await loadEmotionClip('neutral');
-    if (!clip || my !== fbxInFlight || !mixer) return;
-    try {
-      try {
-        const jawName = String(
-          (vrm as any)?.humanoid?.getNormalizedBoneNode?.('jaw')?.name || 'jaw',
-        ).toLowerCase();
-        const kept = (clip as any).tracks?.filter?.((tr: any) => {
-          const node = String(tr?.name || '').split('.')[0].toLowerCase();
-          return node !== jawName && node !== 'jaw' && !node.endsWith('_jaw');
-        });
-        if (Array.isArray(kept)) (clip as any).tracks = kept;
-      } catch {}
-      const action = mixer.clipAction(clip);
-      action.setLoop(THREE.LoopRepeat, Infinity);
-      action.reset().fadeIn(0.5).play();
-      idleAction = action;
-    } catch (e) {
-      console.warn('[VRM] idle loop failed:', e);
-    }
+  function startIdleLoop():Promise<void>{
+    if(pendingIdle) return pendingIdle;
+    const owner=mixer;
+    const job=loadEmotionClip('neutral').then(clip=>{
+      if(!clip || !THREE || !owner || owner!==mixer || disposed || pendingIdle!==job) return;
+      const jaw=vrm?.humanoid.getNormalizedBoneNode('jaw')?.name;
+      clip.tracks=clip.tracks.filter((track:any)=>track.name.split('.')[0]!==jaw);
+      if(idleAction?.getClip()===clip) return;
+      owner.stopAllAction();
+      idleAction=owner.clipAction(clip);
+      idleAction.setLoop(THREE.LoopRepeat,Infinity);
+      blend=createBlend(owner,idleAction);
+    }).catch(err=>console.warn('[VRM] idle loop failed:',err));
+    pendingIdle=job;
+    return job;
   }
 
+  function returnToIdle(){
+    if(finish) mixer.removeEventListener('finished',finish);
+    finish=undefined;
+    currentAction=null;
+    blend?.rest();
+    if(!pendingIdle && !blend) void startIdleLoop();
+  }
 
-  export async function playEmotionAnimation(nextEmotion: string): Promise<void> {
+  export async function playEmotionAnimation(nextEmotion: string, supplied?: any): Promise<void> {
     if (!vrm || !mixer || !THREE) return;
+    if(nextEmotion==='neutral' && !supplied){
+      ++fbxInFlight;
+      returnToIdle();
+      return;
+    }
+    const ready=startIdleLoop();
     const my = ++fbxInFlight;
-    const clip = await loadEmotionClip(nextEmotion);
-    if (!clip || my !== fbxInFlight || !mixer) {
-      if (!idleAction && mixer) void startIdleLoop();
+    const clip = supplied || await loadEmotionClip(nextEmotion);
+    await ready;
+    if (!clip || my !== fbxInFlight || !mixer || disposed) {
+      if (!idleAction && !currentAction && mixer && my === fbxInFlight) void startIdleLoop();
       return;
     }
     try {
@@ -293,36 +357,36 @@
         });
         if (Array.isArray(kept)) (clip as any).tracks = kept;
       } catch {}
-      if (currentAction) currentAction.fadeOut(0.3);
-      if (idleAction) idleAction.fadeOut(0.3);
-      const action = mixer.clipAction(clip);
-      action.setLoop(THREE.LoopOnce, 1);
-      action.clampWhenFinished = true;
-      action.reset().fadeIn(0.25).play();
-      currentAction = action;
-      const onDone = (e: any) => {
-        if (e.action === action) {
-          mixer?.removeEventListener('finished', onDone);
-          if (currentAction === action) currentAction = null;
-
-          try {
-            if (idleAction && mixer) {
-              idleAction.reset().fadeIn(0.4).play();
-            } else if (mixer) {
-              void startIdleLoop();
-            }
-          } catch {}
-        }
+      if (finish) mixer.removeEventListener('finished',finish);
+      const idle=idleAction?.getClip();
+      const driven=new Set(clip.tracks.map((track:any)=>track.name));
+      const free=idle?.tracks.filter((track:any)=>!driven.has(track.name));
+      const support=free?.length && free.length!==idle.tracks.length
+        ? mixer.clipAction(new THREE.AnimationClip('idle-support',idle.duration,free))
+        : undefined;
+      const action=mixer.clipAction(mixer.existingAction(clip)?.isScheduled()?clip.clone():clip);
+      action.setLoop(THREE.LoopOnce,1);
+      action.clampWhenFinished=true;
+      if(blend) blend.play(action,support,!!idle && free.length===idle.tracks.length);
+      else {
+        currentAction?.stop();
+        action.reset().play();
+      }
+      currentAction=action;
+      const onDone=(event:any)=>{
+        if(event.action===action && currentAction===action) returnToIdle();
       };
+      finish=onDone;
       mixer.addEventListener('finished', onDone);
     } catch {
 
-      if (!idleAction && mixer) void startIdleLoop();
+      if (!idleAction && !currentAction && mixer && my === fbxInFlight) void startIdleLoop();
     }
   }
 
 
-  export function setMouthOpen(v: number) {
+  export function setMouthOpen(v: number, form = mouthVowel) {
+    liveVowel = form;
     liveMouth = Math.max(0, Math.min(1, Number(v) || 0));
   }
 
@@ -366,14 +430,26 @@
 
   function applyExpressionBlend(dt: number) {
     const mgr = (vrm as any)?.expressionManager;
-    if (!mgr) return;
+    if (!face) return;
 
+    const animated = new Map<string,number>();
+    const source = currentAction || idleAction;
+    if(source?.enabled && mgr){
+      for(const track of source.getClip().tracks){
+        const id = /^VRMExpression_(.+)\.weight$/.exec(track.name)?.[1];
+        if(!id || (liveMouth>0.02 && /^(aa|ih|ou|ee|oh|jawOpen|mouth.*)$/i.test(id))) continue;
+        const value = mgr.getValue(id);
+        if(value!=null) animated.set(id,value);
+      }
+    }
     for (const preset of VRM_PRESETS) {
       const aliases = PRESET_ALIASES[preset] || [preset];
-      const goal = preset === currentPreset ? 0.85 : 0;
+      const strength = /curiosity|nervousness|embarrassment|relief|approval|confusion/.test(liveEmotion)?0.38:0.82;
+      const goal = preset === currentPreset ? strength*(face.count>=20?0.48:1)*(1-smoothMouth*0.32) : 0;
       for (const alias of aliases) {
+        if (preset==='happy' && /fun/i.test(alias)) continue;
         try {
-          const cur = mgr.getValue?.(alias);
+          const cur = mgr?.getValue?.(alias);
           if (cur == null || isNaN(cur)) continue;
           if (Math.abs(cur - goal) < 1e-4) {
             if (cur !== goal) mgr.setValue?.(alias, goal);
@@ -388,46 +464,21 @@
 
     try {
       smoothMouth += (liveMouth - smoothMouth) * Math.min(1, dt * 22);
-      if (smoothMouth > 0.02) {
-        for (const m of MOUTH_ALIASES) {
-          try {
-            if (mgr.getValue?.(m) != null) {
-              mgr.setValue?.(m, smoothMouth);
-            }
-          } catch {}
-        }
-        for (const p of ['ih', 'ou', 'ee', 'oh', 'i', 'u', 'e', 'o']) {
-          try {
-            if (mgr.getValue?.(p) != null) {
-              mgr.setValue?.(p, 0);
-            }
-          } catch {}
-        }
-      } else {
-        for (const m of MOUTH_ALIASES) {
-          try {
-            const cur = mgr.getValue?.(m);
-            if (cur != null && cur > 0) {
-              mgr.setValue?.(m, Math.max(0, cur - EXPRESSION_BLEND_SPEED * dt));
-            }
-          } catch {}
-        }
-      }
-
-
       const now = performance.now() / 1000;
       if (now >= nextBlinkAt) {
-        blinkUntil = now + 0.12;
+        blinkUntil = now + 0.19;
         nextBlinkAt = now + 2.5 + Math.random() * 2;
       }
-      const blinkVal = now < blinkUntil ? 1 : 0;
-      for (const b of ['blink', 'Blink', 'blink_l', 'blink_r']) {
+      const blinkVal = now < blinkUntil ? Math.sin(Math.PI*(blinkUntil-now)/0.19)**2 : 0;
+      face.update(dt,liveEmotion,smoothMouth,liveVowel,blinkVal);
+      for (const b of (mgr?.getValue('blink')!=null ? ['blink'] : ['Blink','blinkLeft','blinkRight','blink_l','blink_r'])) {
         try {
           if (mgr.getValue?.(b) != null) {
             mgr.setValue?.(b, blinkVal);
           }
         } catch {}
       }
+      for(const [id,value] of animated) mgr.setValue(id,value);
     } catch {}
   }
 
@@ -446,8 +497,13 @@
     const steps = Math.max(1, Math.min(6, Math.ceil(dt / (1 / 60))));
     const h = dt / steps;
     try {
+      face?.reset();
       if (mixer) {
-        for (let i = 0; i < steps; i++) mixer.update(h);
+        for (let i = 0; i < steps; i++) {
+          blend?.update(h);
+          if(blend && !pendingIdle && !currentAction && !blend.transitioningToIdle) void startIdleLoop();
+          mixer.update(h);
+        }
       }
       applyExpressionBlend(dt);
       try {
@@ -455,7 +511,7 @@
           jawForVrm = vrm;
           jawNode = (vrm as any)?.humanoid?.getNormalizedBoneNode?.('jaw') ?? null;
         }
-        if (jawNode) jawNode.rotation.x = smoothMouth * 0.32;
+        if (jawNode && !face?.jaw) jawNode.rotation.x = smoothMouth * 0.32;
       } catch {}
       if (vrm) {
         const s = (vrm as any).scene;
@@ -479,12 +535,29 @@
         }
         const maybeUpdate = (vrm as any).update;
         if (typeof maybeUpdate === 'function') {
+          const phase=(performance.now()-headStart)/1250;
+          const head=headCue && phase<1 ? (vrm as any).humanoid?.getNormalizedBoneNode('head') : null;
+          movement?.apply(dt,motionStyle,liveEmotion,smoothMouth,eyeTracking,!!currentAction || !!blend?.transitioningToIdle,!!head);
+          if(!eyeTracking && lookTarget && vrm.lookAt?.target===lookTarget){
+            const glance=movement?.glance || 0;
+            setLookTarget(glance*.26,-Math.abs(glance)*.14);
+          }
+          const before=head?.quaternion.clone();
+          if(head){
+            const envelope=Math.sin(phase*Math.PI)**2;
+            if(headCue==='shake_head') head.rotateY(Math.sin(phase*4*Math.PI)*envelope*0.32);
+            else if(headCue==='curious_tilt') head.rotateZ(envelope*0.18);
+            else head.rotateX(envelope*(headCue==='bow'?0.38:0.22*Math.sin(phase*3*Math.PI)));
+          }
+          try {
           for (let i = 0; i < steps; i++) {
             const r = maybeUpdate.call(vrm, h);
             if (r && typeof r.catch === 'function') r.catch(() => {});
           }
+          } finally { if(head) head.quaternion.copy(before); movement?.restore(); }
         }
       }
+      face?.apply();
       if (renderer && scene && camera) {
         controlsRef?.update?.();
         renderer.render(scene, camera);
@@ -522,7 +595,7 @@
       });
       const next = gltf.userData.vrm as VRM_TYPE | undefined;
       if (!next) throw new Error('No VRM extension in model');
-      if (loadToken !== modelLoadToken) {
+      if (disposed || loadToken !== modelLoadToken) {
         try {
           const { VRMUtils } = await import('@pixiv/three-vrm');
           (VRMUtils as any)?.deepDispose?.(next.scene);
@@ -554,7 +627,17 @@
       try {
         (VRMUtils as any)?.removeUnnecessaryVertices?.(gltf.scene);
       } catch {}
+      ++fbxInFlight;
+      finish=undefined;
+      pendingIdle=undefined;
+      blend=undefined;
+      gestureUntil=0;
+      headCue='';
+      smoothMouth=0;
       vrm = next;
+      face=createFace(next);
+      movement=createMotion(next);
+      try {localStorage.setItem('vrm.cap.'+path,JSON.stringify([face.count,face.vowels]))}catch{}
       const vrmAny = vrm as any;
       if (vrmAny?.meta?.metaVersion === '0') {
         vrmAny.scene.rotation.y = Math.PI;
@@ -568,13 +651,15 @@
       const saved = loadTransform(path, transformScope);
       tOffset = { x: saved.x, y: saved.y };
       tScale = saved.scale;
+      vrmAny.scene.visible=false;
+      await startIdleLoop();
+      if(disposed || loadToken!==modelLoadToken) return;
+      vrmAny.scene.visible=true;
       status = 'ready';
       const emo = (liveEmotion || 'neutral').toLowerCase();
       lastEmotion = emo;
       if (emo && emo !== 'neutral') {
         void playEmotionAnimation(emo);
-      } else {
-        void startIdleLoop();
       }
     } catch (e) {
       status = 'error';

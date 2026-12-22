@@ -32,10 +32,12 @@
   } from 'lucide-svelte';
   import { ttsStore } from '../../stores/tts.svelte';
   import {
-    normalizeTtsEngine,
+    normalizeTtsEngine, KOKORO_RU_VOICES, packForVoice,
     PIPER_RU_VOICES,
     PIPER_EN_VOICES,
     buildSpeakParams,
+    getDefaultCustomUrl,
+    setDefaultCustomUrl,
     type TtsEngineId,
   } from '../../utils/tts-model-registry';
   import FishVoiceSearch from './FishVoiceSearch.svelte';
@@ -162,9 +164,34 @@
     } catch(e){pocketError=String(e);}
   }
   let kokoroVoice = $state('af_heart');
+  let originalVoice = $state('af_heart');
+  let russianVoice = $state('ru_sveta');
+  const kokoroPack = $derived(packForVoice('Kokoro', kokoroVoice)!);
+  const russianKokoro = $derived(kokoroPack === 'kokoro-ru');
+  function switchKokoro(pack: string) {
+    if (russianKokoro) russianVoice = kokoroVoice;
+    else originalVoice = kokoroVoice;
+    kokoroVoice = pack === 'kokoro-ru' ? russianVoice : originalVoice;
+  }
   let piperVoice = $state('irina');
   let customBaseUrl = $state('');
   let customApiKey = $state('');
+  let sharedUrl = $state(getDefaultCustomUrl());
+  let usingShared = $state(false);
+
+  function changeDefaultUrl(value: string) {
+    const previous = sharedUrl;
+    const inherited = usingShared;
+    try {
+      setDefaultCustomUrl(value);
+      sharedUrl = getDefaultCustomUrl();
+      if (!sharedUrl && inherited) customBaseUrl = previous;
+      usingShared = Boolean(sharedUrl && !customApiKey);
+      if (usingShared) customBaseUrl = '';
+    } catch {
+      sow_toast(t.engines.custom.invalidShared, t.toasts.ttsSettingsTitle, 'error');
+    }
+  }
   let customModel = $state('tts-1');
   let customVoice = $state('alloy');
   let customFormat = $state('wav');
@@ -194,6 +221,7 @@
     for (const p of packs) m.set(p.id, p);
     return m;
   });
+  const kokoroReady = $derived(packById.get(kokoroPack)?.ready === true && (russianKokoro || espeakFound));
   let packsLoaded = $state(false);
   const isPackReady = (id: string | null) => {
     if (!id) return true;
@@ -285,14 +313,18 @@
       superLang = charData.supertonic_lang || 'en';
       superSid = Number(charData.supertonic_sid ?? 0);
       superSpeed = Number(charData.supertonic_speed ?? 1.0);
-      if (charData.voice_type && /^[a-z]{2}_[a-z]+$/i.test(charData.voice_type)) {
-        kokoroVoice = charData.voice_type;
-      }
+      const saved = activeEngine === 'Kokoro' ? charData.voice_type || '' : '';
+      const ru = KOKORO_RU_VOICES.includes(saved);
+      russianVoice = ru ? saved : 'ru_sveta';
+      originalVoice = !ru && /^[a-z]{2}_[a-z]+$/i.test(saved) ? saved : 'af_heart';
+      kokoroVoice = ru ? russianVoice : originalVoice;
       if (charData.voice_type && PIPER_RU_VOICES.concat(PIPER_EN_VOICES).some((o) => o.id === charData.voice_type.toLowerCase())) {
         piperVoice = charData.voice_type.toLowerCase();
       }
+      sharedUrl = getDefaultCustomUrl();
       customBaseUrl = charData.custom_base_url || '';
       customApiKey = charData.custom_api_key || '';
+      usingShared = Boolean(sharedUrl && !customBaseUrl.trim() && !customApiKey);
       customModel = charData.custom_model || 'tts-1';
       customVoice = charData.custom_voice || 'alloy';
       customFormat = charData.custom_response_format || 'wav';
@@ -409,7 +441,11 @@
     label: String(sid),
   }));
   const kokoroOptions = $derived(
-    kokoroSpeakers.map((v) => ({ value: v.id, label: v.name }))
+    russianKokoro ? [
+      { value: 'ru_sveta', label: t.engines.kokoro.sveta },
+      { value: 'ru_masha', label: t.engines.kokoro.masha },
+      { value: 'ru_dima', label: t.engines.kokoro.dima },
+    ] : kokoroSpeakers.map((v) => ({ value: v.id, label: v.name }))
   );
   const piperOptions = $derived([
     ...piperEnSpeakers.map((v) => ({
@@ -509,7 +545,7 @@
   function selectPack(id: string) {
     if (id === 'pocket-en') activeEngine='Pocket TTS';
     else if (id === 'supertonic-3') activeEngine = 'Supertonic';
-    else if (id === 'kokoro-en') activeEngine = 'Kokoro';
+    else if (id === 'kokoro-en' || id === 'kokoro-ru') { activeEngine = 'Kokoro'; switchKokoro(id); }
     else if (id.startsWith('piper-')) {
       activeEngine = 'Piper';
       piperVoice = id.replace(/^piper-(ru|en)-/, '');
@@ -561,11 +597,8 @@
       return;
     }
     const sampleChar = collectFields();
-    const isRu = (activeEngine === 'Piper' && ['irina', 'denis', 'dmitri', 'ruslan'].includes(piperVoice.toLowerCase())) ||
-      (activeEngine === 'Edge-TTS' && edgeLanguage === 'Russian') ||
-      (activeEngine === 'Supertonic' && superLang === 'ru') ||
-      (activeEngine === 'AllTalk-Server' && alltalkLang === 'ru');
-    const sampleText = activeEngine === 'Pocket TTS' ? 'Hello! It is good to hear your voice today.' : t.previewSample;
+    const sampleText = activeEngine === 'Kokoro' ? (russianKokoro ? t.engines.kokoro.ruSample : t.engines.kokoro.enSample)
+      : activeEngine === 'Pocket TTS' ? 'Hello! It is good to hear your voice today.' : t.previewSample;
     isPreviewing = true;
     try {
       await ttsStore.speakMessage(charData?.name || 'preview', `preview_${Date.now()}`, sampleText, {
@@ -594,7 +627,7 @@
       supertonic_lang: superLang,
       supertonic_sid: Number(superSid) || 0,
       supertonic_speed: Number(superSpeed) || 1.0,
-      custom_base_url: customBaseUrl,
+      custom_base_url: customBaseUrl.trim(),
       custom_api_key: customApiKey,
       custom_model: customModel,
       custom_voice: customVoice,
@@ -773,7 +806,9 @@
                     <span class="text-emerald-300/80">{pack.haveFiles}/{pack.totalFiles}</span>
                   {/if}
                 </div>
-                {#if pack.id==='voice-cuda'}
+                {#if pack.id==='kokoro-ru'}
+                  <p class="text-white/60 text-[11px] leading-relaxed">{t.engines.kokoro.ruNote}</p>
+                {:else if pack.id==='voice-cuda'}
                   <p class="text-white/50 text-[11px] leading-relaxed">{i18n.t.voiceTools.cudaHelp}</p>
                 {:else if pack.kind==='component'}
                   <p class="text-white/50 text-[11px] leading-relaxed">{i18n.t.voiceTools.rvcHelp}</p>
@@ -946,6 +981,11 @@
             </div>
           {:else if activeEngine === 'Kokoro'}
             <div class="p-4 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-2">
+              <label for="kokoro-version" class="font-bold text-white/60 uppercase tracking-wider text-[10px]">{t.engines.kokoro.version}</label>
+              <SowSelect id="kokoro-version" value={kokoroPack} onchange={switchKokoro} options={[
+                {value:'kokoro-en', label:t.engines.kokoro.original},
+                {value:'kokoro-ru', label:t.engines.kokoro.russian}
+              ]}/>
               <label for="kokoro-speaker-select" class="block font-bold text-white/60 uppercase tracking-wider mb-1 text-[10px]">
                 {t.engines.kokoro.speakerLabel}
               </label>
@@ -955,10 +995,22 @@
                 options={kokoroOptions}
               />
             </div>
-            {#if !isPackReady('kokoro-en')}
-              <p class="text-amber-300/80 text-[11px] leading-relaxed">{t.engines.kokoro.weightsHint}</p>
+            <div class="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.025] p-3">
+              <span class="text-[11px] font-semibold {isPackReady(kokoroPack) ? 'text-emerald-300' : 'text-amber-300'}">
+                {kokoroPack} · {packsLoading ? '…' : isPackReady(kokoroPack) ? t.models.ready : t.models.missing}
+              </span>
+              {#if downloadingId === kokoroPack}
+                <button type="button" class="text-[var(--accent)]" onclick={cancelDownload}>{t.cancel} · {packProgress[kokoroPack] ?? 0}%</button>
+              {:else if !isPackReady(kokoroPack)}
+                <button type="button" class="text-[var(--accent)] disabled:opacity-40" disabled={!!downloadingId} onclick={() => downloadPack(kokoroPack)}>
+                  {t.models.download} · {packById.get(kokoroPack)?.sizeApproxMb} MB
+                </button>
+              {/if}
+            </div>
+            <p class="text-white/60 text-[11px] leading-relaxed">{russianKokoro ? t.engines.kokoro.ruNote : t.engines.kokoro.englishNote}</p>
+            {#if !russianKokoro && !espeakFound}
+              <button type="button" class="text-left text-[var(--accent)]" disabled={!!downloadingId} onclick={downloadEspeak}>{t.engines.piper.espeakDownload}</button>
             {/if}
-            <p class="text-white/40 text-[11px] leading-relaxed">{t.engines.kokoro.englishNote}</p>
           {:else if activeEngine === 'Piper'}
             <div class="p-4 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-2">
               <label for="piper-speaker-select" class="block font-bold text-white/60 uppercase tracking-wider mb-1 text-[10px]">
@@ -1016,10 +1068,38 @@
                 <input
                   id="custom-base-url"
                   type="text"
-                  bind:value={customBaseUrl}
+                  value={usingShared ? sharedUrl : customBaseUrl}
+                  readonly={usingShared}
+                  oninput={(e) => customBaseUrl = e.currentTarget.value}
                   placeholder={t.engines.custom.baseUrlPlaceholder}
                   class="w-full h-10 px-3 rounded-xl bg-black/40 border border-white/15 text-white outline-none focus:border-[var(--accent)]"
                 />
+                <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+                  {#if sharedUrl}
+                    <label class="flex items-center gap-2 text-white/85">
+                      <input type="checkbox" checked={usingShared} disabled={!!customApiKey}
+                        onchange={(e) => {
+                          usingShared = e.currentTarget.checked;
+                          customBaseUrl = usingShared ? '' : sharedUrl;
+                        }} />
+                      {t.engines.custom.useDefault}
+                    </label>
+                  {/if}
+                  {#if customBaseUrl.trim() && customBaseUrl.trim() !== sharedUrl}
+                    <button type="button" class="font-bold text-[var(--accent)] hover:underline"
+                      onclick={() => changeDefaultUrl(customBaseUrl)}>
+                      {sharedUrl ? t.engines.custom.replaceDefault : t.engines.custom.makeDefault}
+                    </button>
+                  {/if}
+                  {#if sharedUrl}
+                    <button type="button" class="ml-auto text-white/60 hover:text-red-300"
+                      onclick={() => changeDefaultUrl('')}>{t.engines.custom.removeDefault}</button>
+                  {/if}
+                </div>
+                {#if sharedUrl && !usingShared}
+                  <div class="mt-2 break-all text-xs text-[var(--accent)]">{sharedUrl}</div>
+                {/if}
+                <p class="mt-1.5 text-xs leading-relaxed text-white/55">{t.engines.custom.sharedHint}</p>
               </div>
               <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 <div>
@@ -1055,7 +1135,14 @@
                   <input
                     id="custom-key"
                     type={showCustomKey ? 'text' : 'password'}
-                    bind:value={customApiKey}
+                    value={customApiKey}
+                    oninput={(e) => {
+                      if (usingShared && e.currentTarget.value) {
+                        customBaseUrl = sharedUrl;
+                        usingShared = false;
+                      }
+                      customApiKey = e.currentTarget.value;
+                    }}
                     class="w-full h-10 px-3 pr-10 rounded-xl bg-black/40 border border-white/15 text-white outline-none focus:border-[var(--accent)]"
                   />
                   <button
@@ -1066,6 +1153,7 @@
                     {#if showCustomKey}<EyeOff class="w-4 h-4" />{:else}<Eye class="w-4 h-4" />{/if}
                   </button>
                 </div>
+                <p class="mt-1.5 text-xs text-white/55">{t.engines.custom.keyHint}</p>
               </div>
               <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 <div>
@@ -1184,6 +1272,8 @@
               </div>
               <button
                 type="button"
+                class:opacity-40={!isPreviewing && activeEngine === 'Kokoro' && !kokoroReady}
+                disabled={!isPreviewing && activeEngine === 'Kokoro' && !kokoroReady}
                 onclick={handlePreviewVoice}
                 class="h-9 px-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 font-bold flex items-center gap-1.5 cursor-pointer text-xs text-white transition-colors"
                 use:tooltip={{ text: t.previewTitle, position: 'top' }}

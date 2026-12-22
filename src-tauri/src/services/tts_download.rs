@@ -330,15 +330,43 @@ impl TtsDownloadService {
                 }
             }
             tts_engine::TtsPackSource::HfFiles { repo } => {
+                let ru = pack_id == "kokoro-ru";
+                #[cfg(windows)]
+                if ru && tts_engine::kokoro_ru::executable().is_none() {
+                    let installer = dir.join("espeak-ng.msi");
+                    if !tts_engine::kokoro_ru::valid(&installer, "espeak-ng.msi") {
+                        let part = dir.join("espeak-ng.msi.part");
+                        Self::fetch_url("https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-ng.msi", &part, pack_id, "espeak-ng.msi", &app, &cancel).await?;
+                        if !tts_engine::kokoro_ru::valid(&part, "espeak-ng.msi") {
+                            let _ = std::fs::remove_file(part);
+                            return Err("TTS_INVALID: espeak-ng.msi".into());
+                        }
+                        std::fs::rename(part, &installer).map_err(|e| e.to_string())?;
+                    }
+                    if cancel.load(Ordering::Relaxed) { return Err("TTS_CANCELLED".into()); }
+                    Self::emit(&app, pack_id, "espeak-ng.msi", "extracting", 0, 0, "Extracting eSpeak NG");
+                    tokio::task::spawn_blocking(tts_engine::kokoro_ru::extract).await.map_err(|e|e.to_string())??;
+                }
+                if ru && tts_engine::kokoro_ru::executable().is_none() {
+                    return Err("TTS_ESPEAK_MISSING: install espeak-ng".into());
+                }
                 for name in &allowed {
                     let url = crate::services::model_downloader::ModelDownloaderService::hf_download_url(repo,name);
                     let dest = dir.join(name);
                     if let Some(parent)=dest.parent(){std::fs::create_dir_all(parent).map_err(|e|e.to_string())?;}
                     let part = dir.join(format!("{}.part", name));
-                    if dest.is_file() && std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0) > 0 {
+                    if dest.is_file() && std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0) > 0 && (!ru || tts_engine::kokoro_ru::valid(&dest, name)) {
+                        continue;
+                    }
+                    if ru && tts_engine::kokoro_ru::valid(&part, name) {
+                        std::fs::rename(&part, &dest).map_err(|e| e.to_string())?;
                         continue;
                     }
                     Self::fetch_url(&url, &part, pack_id, name, &app, &cancel).await?;
+                    if ru && !tts_engine::kokoro_ru::valid(&part, name) {
+                        let _ = std::fs::remove_file(part);
+                        return Err(format!("TTS_INVALID: {name}"));
+                    }
                     std::fs::rename(&part, &dest).map_err(|e| format!("TTS_FINALIZE ({}): {}", name, e))?;
                 }
             }

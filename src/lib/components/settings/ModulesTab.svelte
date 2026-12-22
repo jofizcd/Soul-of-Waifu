@@ -757,18 +757,17 @@
           <p class="my-3 opacity-70">{promptText[i18n.localeCode].hint}</p>
           {#each memoryTasks as task, index}
             {@const limits = settingsStore.modules.soulMemoryOutputTokens}
-            <label class="flex items-center gap-2 my-2">
-              <span class="flex-1">{promptText[i18n.localeCode].tasks[index]}</span>
-              <input class="w-24 rounded-md bg-black/25 px-2 py-1.5 invalid:text-red-400" type="number" min="1" step="1"
-                placeholder={promptText[i18n.localeCode].auto} value={limits[task] ?? ''}
-                onchange={(e) => {
-                  const input = e.currentTarget;
-                  if (!input.reportValidity()) return;
-                  settingsStore.modules.soulMemoryOutputTokens = normalizeLimits({...limits, [task]:input.valueAsNumber});
+            <div class="flex items-center gap-2 my-2">
+              <label for={'limit-' + task} class="flex-1">{promptText[i18n.localeCode].tasks[index]}</label>
+              <SowSpinBox id={'limit-' + task} class="w-32 shrink-0" min={1} max={Number.MAX_SAFE_INTEGER} nullable
+                ariaLabel={promptText[i18n.localeCode].tasks[index]}
+                placeholder={promptText[i18n.localeCode].auto} value={limits[task]}
+                onchange={(value) => {
+                  settingsStore.modules.soulMemoryOutputTokens = normalizeLimits({...limits, [task]:value});
                   settingsStore.saveModules();
                 }} />
               <span class="w-16 text-right tabular-nums">≤ {memoryLimit(task, limits, Number(settingsStore.localLlm.maxTokens), Number(settingsStore.localLlm.contextSize))}</span>
-            </label>
+            </div>
           {/each}
           <button type="button" class="underline cursor-pointer" onclick={() => { settingsStore.modules.soulMemoryOutputTokens = normalizeLimits(); settingsStore.saveModules(); }}>
             {promptText[i18n.localeCode].reset}
@@ -816,6 +815,23 @@
           />
         </div>
       </div>
+      {#each ['summaryOutputTokens', 'loreMaxTokens'] as field}
+        {@const key = field === 'loreMaxTokens' ? 'loreMaxTokens' : 'summaryOutputTokens'}
+        {@const labels = promptText[i18n.localeCode]}
+        {@const title = key === 'loreMaxTokens' ? labels.loreLimit : labels.summaryLimit}
+        <div class="flex items-center gap-4 rounded-xl border border-white/10 bg-black/10 p-3">
+          <label for={key} class="flex-1 text-xs font-semibold">
+            {title}
+            <span class="block mt-1 text-[11px] leading-relaxed font-normal text-white/60">{key === 'loreMaxTokens' ? labels.loreHint : labels.summaryHint}</span>
+          </label>
+          <SowSpinBox id={key} min={1} max={Number.MAX_SAFE_INTEGER} nullable placeholder={labels.auto}
+            class="w-32 shrink-0" ariaLabel={title} value={settingsStore.modules[key] || null}
+            onchange={(value) => {
+              settingsStore.modules[key] = value ?? 0;
+              settingsStore.saveModules();
+            }}/>
+        </div>
+      {/each}
     </div>
     </div>
   </SettingsCard>

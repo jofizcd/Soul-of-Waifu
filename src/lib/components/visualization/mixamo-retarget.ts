@@ -58,6 +58,7 @@ export const mixamoVRMRigMap: Record<string, string> = {
 export interface RetargetVrm {
   humanoid?: {
     getNormalizedBoneNode?: (name: string) => { name: string } | null;
+    getRawBoneNode?: (name: string) => { name: string } | null;
     normalizedRestPose?: { hips?: { position?: number[] } };
   };
   meta?: { metaVersion?: string };
@@ -66,8 +67,7 @@ function vrmBoneNodeName(vrm: RetargetVrm, boneName: string): string | null {
   try {
     const node =
       vrm.humanoid?.getNormalizedBoneNode?.(boneName) ||
-      (vrm.humanoid as any)?.getRawBoneNode?.(boneName) ||
-      (vrm.humanoid as any)?.getBoneNode?.(boneName);
+      vrm.humanoid?.getRawBoneNode?.(boneName);
     if (!node) return null;
     if (!node.name || typeof node.name !== 'string') {
       node.name = `vrm_bone_${boneName}`;

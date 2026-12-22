@@ -4118,7 +4118,8 @@ export class CompanionStore {
         directorNote: '',
         extraSystemBlocks: memoryBlocks,
         toolSystemBlock: companionToolBlock,
-        contextSize: companionContext.tokens,
+        loreMaxTokens: settingsStore.modules.loreMaxTokens,
+      contextSize: companionContext.tokens,
         responseReserve: computeResponseReserve(
           companionContext.tokens,
           companionMaxOutput,
