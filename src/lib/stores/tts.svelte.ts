@@ -1,3 +1,4 @@
+import { speechForm } from '../sowlive/voice';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { ttsSpeak, ttsSpeakChunk, ttsConcatChunks, ttsStop, ttsDeleteMessageAudio, setMessageExtra, isTauri } from '../ipc';
 import { sow_toast } from './toast.svelte';
@@ -230,7 +231,7 @@ class TtsStore {
   }
 
   private pcmControl(action: string) {
-    return invoke<{active:boolean;level:number;played:number;queued_ms:number;gaps:number;first_ms:number}>(
+    return invoke<{active:boolean;level:number;voice_hz?:number;played:number;queued_ms:number;gaps:number;first_ms:number}>(
       'voice_control', { id:this.pcmId, action });
   }
 
@@ -264,7 +265,7 @@ class TtsStore {
           if (frame.played) this.livePlayDone = 1;
           this.lipSyncLive = frame.active;
           this.mouthLevel = frame.active ? Math.min(1, Math.sqrt(frame.level)*1.5) : 0;
-          this.mouthVowel = this.mouthLevel * 0.6;
+          this.mouthVowel = frame.active ? speechForm(frame.voice_hz ?? 900, this.mouthLevel) : 0;
         } catch { this.pcmAudible = false; }
         finally { pending = false; }
       }, 40);

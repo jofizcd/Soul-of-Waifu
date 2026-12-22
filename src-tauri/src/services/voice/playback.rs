@@ -98,14 +98,23 @@ impl Session {
     fn stats(&self)->Stats{
         let r=self.read.load(Acquire);
         let w=self.write.load(Acquire);
-        Stats{played:r,queued_ms:(w-r)*1000/self.rate as usize,level:f32::from_bits(self.level.load(Relaxed)),
+        let start = r.saturating_sub(self.rate as usize / 25).max(w.saturating_sub(self.ring.len()));
+        let mut crossings = 0;
+        let mut previous = 0.0;
+        for i in start..r {
+            let sample = f32::from_bits(self.ring[i % self.ring.len()].load(Relaxed));
+            if i > start && (sample < 0.0) != (previous < 0.0) { crossings += 1; }
+            previous = sample;
+        }
+        let hz = crossings as f32 * self.rate as f32 / (2 * (r - start).max(1)) as f32;
+        Stats{played:r,voice_hz:hz,queued_ms:(w-r)*1000/self.rate as usize,level:f32::from_bits(self.level.load(Relaxed)),
           gaps:self.underflows.load(Relaxed),first_ms:self.first.load(Relaxed).saturating_sub(1),
           paused:self.paused.load(Relaxed),active:self.running.load(Relaxed)&&!self.paused.load(Relaxed)}
     }
 }
 
 #[derive(serde::Serialize)]
-pub struct Stats{played:usize,queued_ms:usize,level:f32,gaps:usize,first_ms:usize,paused:bool,active:bool}
+pub struct Stats{played:usize,voice_hz:f32,queued_ms:usize,level:f32,gaps:usize,first_ms:usize,paused:bool,active:bool}
 
 fn open(id:String,device:String,volume:f32)->Result<(Arc<Session>,cpal::Stream),String>{
     let host=cpal::default_host();

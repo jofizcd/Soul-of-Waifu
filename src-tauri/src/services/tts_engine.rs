@@ -20,6 +20,8 @@ pub enum TtsPackSource {
     SherpaTarball { url: &'static str },
     HfFiles { repo: &'static str },
 }
+#[path = "kokoro_ru.rs"]
+pub mod kokoro_ru;
 pub const TTS_PACKS: &[TtsPackDef] = &[
     TtsPackDef {
         id:"pocket-en", kind:"pocket", label:"Pocket TTS · Voice cloning (EN)", lang:"en",
@@ -55,6 +57,23 @@ pub const TTS_PACKS: &[TtsPackDef] = &[
             TtsPackFile { name: "tts.json", required: true },
             TtsPackFile { name: "unicode_indexer.bin", required: true },
             TtsPackFile { name: "voice.bin", required: true },
+        ],
+    },
+    TtsPackDef {
+        id: "kokoro-ru",
+        kind: "kokoro-ru",
+        label: "Kokoro RU v2 · Sveta, Masha, Dima (Q8)",
+        lang: "ru",
+        size_approx_mb: if cfg!(windows) { 291 } else { 278 },
+        license: "OpenRAIL · zaakirio/kokoro-ru · eSpeak NG (GPL-3.0)",
+        source: TtsPackSource::HfFiles { repo: "zaakirio/kokoro-ru" },
+        files: &[
+            TtsPackFile { name: "kokoro-config.json", required: true },
+            TtsPackFile { name: "voices/sveta.bin", required: true },
+            TtsPackFile { name: "voices/masha.bin", required: true },
+            TtsPackFile { name: "voices/dima.bin", required: true },
+            TtsPackFile { name: "onnx/model_quantized.onnx", required: true },
+            TtsPackFile { name: "onnx/model_dima_quantized.onnx", required: true },
         ],
     },
     TtsPackDef {
@@ -352,7 +371,7 @@ pub fn pack_status(pack_id: &str) -> Option<(usize, usize, u64)> {
     for f in def.files.iter().filter(|f| f.required) {
         let p = dir.join(f.name);
         if let Ok(m) = std::fs::metadata(&p) {
-            if m.is_file() && m.len() > 0 {
+            if m.is_file() && m.len() > 0 && (pack_id != "kokoro-ru" || kokoro_ru::valid(&p, f.name)) {
                 have += 1;
                 bytes += m.len();
             }
@@ -362,6 +381,8 @@ pub fn pack_status(pack_id: &str) -> Option<(usize, usize, u64)> {
     Some((have, total, bytes))
 }
 pub fn pack_ready(pack_id: &str) -> bool {
+    if pack_id == "kokoro-en" && kokoro_pack_stale() { return false; }
+    if pack_id == "kokoro-ru" && kokoro_ru::executable().is_none() { return false; }
     matches!(pack_status(pack_id), Some((have, total, _)) if total > 0 && have >= total)
 }
 pub const TTS_CHUNK_LIMIT: usize = 450;
@@ -632,6 +653,7 @@ fn get_engine(pack_id: &str) -> Result<std::sync::Arc<Mutex<sherpa_onnx::Offline
     Ok(handle)
 }
 pub fn drop_engine(pack_id: &str) {
+    if pack_id == "kokoro-ru" { kokoro_ru::clear(); }
     if let Ok(mut map) = engines().lock() {
         map.remove(pack_id);
     }
@@ -650,6 +672,9 @@ pub fn synthesize_local(
     chunk: &ChunkOpts,
     cancel_token: u64,
 ) -> Result<(Vec<f32>, i32), String> {
+    if pack_id == "kokoro-ru" {
+        return kokoro_ru::synthesize(text, opts.sid, chunk, cancel_token);
+    }
     let handle = get_engine(pack_id)?;
     let eng = handle.lock().map_err(|e| format!("TTS_LOCK_POISONED: {}", e))?;
     crate::services::tts_cancel::set_thread_token(cancel_token);

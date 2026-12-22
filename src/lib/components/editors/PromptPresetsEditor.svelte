@@ -8,7 +8,7 @@
   import { i18n } from '../../i18n/translations.svelte';
   import SowSelect from '../ui/SowSelect.svelte';
   import type { SystemPromptPreset } from '../../types/contracts';
-  import { DEFAULT_ORDER, normalizePromptOrder, STANDARD_RP_EN_TEMPLATE, STANDARD_RP_RU_TEMPLATE } from '../../utils/prompt-engine';
+  import { blockDescriptions, DEFAULT_BLOCK_DESCRIPTIONS, DEFAULT_ORDER, normalizePromptOrder, STANDARD_RP_EN_TEMPLATE, STANDARD_RP_RU_TEMPLATE } from '../../utils/prompt-engine';
   import {
     Plus,
     Trash2,
@@ -36,6 +36,14 @@
     "Character's information": {
       label: i18n.t.editorPrompts.compCharLabel,
       desc: i18n.t.editorPrompts.compCharDesc,
+    },
+    "Scenario & Setting": {
+      label: i18n.t.editorPrompts.compScenarioLabel,
+      desc: i18n.t.editorPrompts.compScenarioDesc,
+    },
+    "Example dialogue": {
+      label: i18n.t.editorPrompts.compExamplesLabel,
+      desc: i18n.t.editorPrompts.compExamplesDesc,
     },
     "Persona information": {
       label: i18n.t.editorPrompts.compPersonaLabel,
@@ -75,6 +83,13 @@
   let styleSample = $state('');
   let presetPromptText = $state('');
   let presetOrder = $state<string[]>([...DEFAULT_ORDER]);
+  let instructions = $state(blockDescriptions());
+  const orderedKeys = $derived(normalizePromptOrder(presetOrder).keys);
+  function resetPrompt() {
+    presetPromptText = isNativePreset(selectedPresetKey)
+      ? selectedPresetKey.endsWith(' RU') ? STANDARD_RP_RU_TEMPLATE : STANDARD_RP_EN_TEMPLATE
+      : i18n.t.editorPrompts.newPresetPrompt;
+  }
   let isSaving = $state(false);
   let copiedMacro = $state<string | null>(null);
   const presetsMap = $derived(settingsStore.userData?.presets || {});
@@ -117,11 +132,12 @@
       currentKey === 'Standart RP RU' ? presetsMap['Standard RP RU'] : undefined
     );
 
+    instructions = blockDescriptions(p?.blockDescriptions);
+    presetOrder = normalizePromptOrder(Array.isArray(p?.order) ? p.order : []).titles;
     styleSource = p?.styleSource ?? (/^(Standar[dt] RP( RU)?|preset_rp)$/.test(currentKey) ? 'auto' : 'examples');
     styleSample = p?.styleSample || '';
     if (currentKey === 'Standart RP RU' || currentKey === 'Standard RP RU') {
       presetPromptText = p?.prompt || p?.content || STANDARD_RP_RU_TEMPLATE;
-      presetOrder = (Array.isArray(p?.order) && p.order.length > 0) ? [...p.order] : [...DEFAULT_ORDER];
     } else if (
       currentKey === 'Standart RP' ||
       currentKey === 'Standard RP' ||
@@ -130,10 +146,8 @@
       currentKey === 'preset_rp'
     ) {
       presetPromptText = p?.prompt || p?.content || STANDARD_RP_EN_TEMPLATE;
-      presetOrder = (Array.isArray(p?.order) && p.order.length > 0) ? [...p.order] : [...DEFAULT_ORDER];
     } else if (p) {
       presetPromptText = p.prompt || p.content || '';
-      presetOrder = (Array.isArray(p.order) && p.order.length > 0) ? [...p.order] : [...DEFAULT_ORDER];
     }
   });
   let dragIdx: number | null = $state(null);
@@ -183,10 +197,12 @@
     if (!selectedPresetKey.trim()) return;
     const presetData: SystemPromptPreset = {
       ...presetsMap[selectedPresetKey], styleSource, styleSample,
+      ...(isNativePreset(selectedPresetKey) ? { templateVersion: 3 } : {}),
       id: selectedPresetKey,
       name: selectedPresetKey,
       prompt: presetPromptText,
       content: presetPromptText,
+      blockDescriptions: Object.fromEntries(orderedKeys.filter(key => instructions[key] !== DEFAULT_BLOCK_DESCRIPTIONS[key]).map(key => [key, instructions[key]])),
       order: normalizePromptOrder(presetOrder).titles,
     };
     settingsStore.savePreset(presetData);
@@ -208,6 +224,7 @@
       selectedPresetKey = key;
       styleSource = 'examples';
       styleSample = '';
+      instructions = blockDescriptions();
       presetPromptText = i18n.t.editorPrompts.newPresetPrompt;
       presetOrder = [...DEFAULT_ORDER];
       handleSavePreset();
@@ -393,45 +410,65 @@
             <p class="text-[11px] text-white/45 leading-relaxed">
               {i18n.t.editorPrompts.orderHint}
             </p>
-            <div class="space-y-2.5" role="listbox" aria-label={i18n.t.editorPrompts.orderTitle}>
-              {#if normalizePromptOrder(presetOrder).restored || normalizePromptOrder(presetOrder).ignored.length}
-                <p class="text-amber-300 text-xs">{promptText[i18n.localeCode].orderWarning} {normalizePromptOrder(presetOrder).ignored.join(', ')}</p>
-              {/if}
-              {#each presetOrder as comp, idx}
+            <div class="space-y-2.5" role="group" aria-label={i18n.t.editorPrompts.orderTitle}>
+              {#each presetOrder as comp, idx (comp)}
+                {@const key = orderedKeys[idx]}
                 {@const details = COMPONENT_DETAILS[comp] || {
                   label: comp,
                   desc: i18n.t.editorPrompts.compCustomDesc
                 }}
-                <div
-                  role="option"
-                  aria-selected="false"
-                  aria-posinset={idx + 1}
-                  aria-setsize={presetOrder.length}
-                  tabindex="0"
-                  data-order-idx={idx}
-                  onpointerdown={(e) => onOrderPointerDown(idx, e)}
-                  onkeydown={(e) => onOrderKeyMove(idx, e)}
-                  class="p-3 rounded-xl bg-white/[0.025] hover:bg-white/[0.05] border border-white/5 hover:border-white/15 transition-all flex items-center justify-between gap-3 group cursor-grab active:cursor-grabbing touch-none select-none focus-visible:outline-none focus-visible:border-[var(--accent-glow)] {dragIdx === idx ? 'opacity-40 border-dashed' : ''}"
-                >
-                  <div class="flex items-center gap-3 min-w-0">
-                    <GripVertical class="w-4 h-4 text-white/25 group-hover:text-white/60 shrink-0 transition-colors" />
-                    <div
-                      class="w-6 h-6 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center font-mono text-[11px] font-bold text-white/60 shrink-0 group-hover:border-[var(--accent-glow)] group-hover:text-[var(--accent-bright)] transition-colors"
-                    >
-                      {idx + 1}
-                    </div>
-                    <div class="min-w-0">
-                      <span class="block text-xs font-bold text-white/90">
-                        {details.label}
-                      </span>
-                      <span class="block text-[10px] text-white/40 leading-snug break-words">
-                        {details.desc}
-                      </span>
+                <div data-order-idx={idx} class="rounded-xl border border-white/10 bg-white/[0.025]">
+                  <div
+                    role="button"
+                    tabindex="0"
+                    onpointerdown={(e) => onOrderPointerDown(idx, e)}
+                    onkeydown={(e) => onOrderKeyMove(idx, e)}
+                    class="p-3 rounded-xl bg-white/[0.025] hover:bg-white/[0.05] border border-white/5 hover:border-white/15 transition-all flex items-center justify-between gap-3 group cursor-grab active:cursor-grabbing touch-none select-none focus-visible:outline-none focus-visible:border-[var(--accent-glow)] {dragIdx === idx ? 'opacity-40 border-dashed' : ''}"
+                  >
+                    <div class="flex items-center gap-3 min-w-0">
+                      <GripVertical class="w-4 h-4 text-white/25 group-hover:text-white/60 shrink-0 transition-colors" />
+                      <div
+                        class="w-6 h-6 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center font-mono text-[11px] font-bold text-white/60 shrink-0 group-hover:border-[var(--accent-glow)] group-hover:text-[var(--accent-bright)] transition-colors"
+                      >
+                        {idx + 1}
+                      </div>
+                      <div class="min-w-0">
+                        <span class="block text-xs font-bold text-white/90">
+                          {details.label}
+                        </span>
+                        <span class="block text-[10px] text-white/40 leading-snug break-words">
+                          {details.desc}
+                        </span>
+                      </div>
                     </div>
                   </div>
+                  <details class="mx-3 mb-2 text-[11px]">
+                    <summary class="cursor-pointer text-[var(--accent-bright)] py-1">
+                      {i18n.t.editorPrompts.guideTitle}
+                      {#if instructions[key] !== DEFAULT_BLOCK_DESCRIPTIONS[key]}
+                        <span class="ml-1 text-white/60">· {i18n.t.editorPrompts.modified}</span>
+                      {/if}
+                    </summary>
+                    <p class="mb-1.5 leading-relaxed text-white/60">{i18n.t.editorPrompts.guideHint}</p>
+                    <textarea rows="3" bind:value={instructions[key]}
+                      aria-label={details.label + ' · ' + i18n.t.editorPrompts.guideTitle}
+                      class="w-full rounded-lg bg-black/15 border border-white/10 p-2 text-xs leading-relaxed text-white/90 focus:border-[var(--accent)] outline-none resize-y"></textarea>
+                    <div class="flex justify-between items-center py-1 gap-2 text-white/60">
+                      <span>{tokenStore.count(instructions[key])} {i18n.t.editorPrompts.tokens}</span>
+                      <button type="button" class="flex gap-1 items-center hover:text-white cursor-pointer disabled:opacity-40"
+                        disabled={instructions[key] === DEFAULT_BLOCK_DESCRIPTIONS[key]}
+                        onclick={() => instructions[key] = DEFAULT_BLOCK_DESCRIPTIONS[key]}>
+                        <RotateCcw class="w-3 h-3" />{i18n.t.editorPrompts.resetGuide}
+                      </button>
+                    </div>
+                  </details>
                 </div>
               {/each}
             </div>
+            <button type="button" class="flex items-center gap-1.5 text-xs text-white/70 hover:text-white cursor-pointer"
+              onclick={() => instructions = blockDescriptions()}>
+              <RotateCcw class="w-3 h-3" />{i18n.t.editorPrompts.resetGuides}
+            </button>
             <div
               class="p-3.5 rounded-xl bg-white/[0.02] border border-white/5 flex items-start gap-2.5 text-[11px] text-white/45 leading-relaxed"
             >
@@ -512,6 +549,9 @@
             {#if styleSource === 'custom'}
               <textarea aria-label="Style" rows="3" class="w-full bg-black/20 text-xs p-2" bind:value={styleSample}></textarea>
             {/if}
+            <button type="button" class="flex items-center gap-1.5 text-xs text-white/70 hover:text-white cursor-pointer" onclick={resetPrompt}>
+              <RotateCcw class="w-3 h-3" />{i18n.t.editorPrompts.resetPrompt}
+            </button>
             {#if presetsMap[selectedPresetKey]?.previousPrompt}
               <button type="button" class="text-xs underline" onclick={() => presetPromptText = presetsMap[selectedPresetKey].previousPrompt || ''}>{promptText[i18n.localeCode].previous}</button>
             {/if}

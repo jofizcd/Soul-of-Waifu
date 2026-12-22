@@ -7,7 +7,7 @@
   import { sow_toast } from '../../stores/toast.svelte';
   import { auto_grow } from '../../utils/autogrow';
   import { tooltip } from '../../utils/tooltip';
-  import { DEFAULT_SUMMARY_SYSTEM_PROMPT } from '../../utils/prompt-engine';
+  import { resolveSummaryPrompt, DEFAULT_SUMMARY_SYSTEM_PROMPT } from '../../utils/prompt-engine';
   import { countTokensHeuristic } from '../../utils/tokens';
   import { i18n } from '../../i18n/translations.svelte';
   import { ruModalSummary, enModalSummary } from '../../i18n/modal_summary';
@@ -77,7 +77,7 @@
     const saved = shard?.chats?.[meta.chatId]?.summary_text || '';
     if (loadedKey !== key) {
       const prompt = (settingsStore as any)?.userData?.prompt_summary;
-      promptSummaryText = prompt?.trim() ? prompt : DEFAULT_SUMMARY_SYSTEM_PROMPT;
+      promptSummaryText = resolveSummaryPrompt(prompt);
       viewMode = saved.trim() ? 'read' : 'edit';
       summaryText = saved;
       loadedKey = key;
@@ -88,7 +88,7 @@
   });
 
   function persistPromptSummary() {
-    (settingsStore as any).userData.prompt_summary = promptSummaryText.trim();
+    (settingsStore as any).userData.prompt_summary = promptSummaryText.trim() === DEFAULT_SUMMARY_SYSTEM_PROMPT ? '' : promptSummaryText.trim();
     settingsStore.saveSoon();
   }
 

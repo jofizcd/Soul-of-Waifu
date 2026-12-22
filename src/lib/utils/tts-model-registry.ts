@@ -49,7 +49,9 @@ export const PIPER_EN_VOICES: TtsVoiceOption[] = [
   { id: 'glados', name: 'GLaDOS (робот, фан)', packId: 'piper-en-glados' },
 ];
 export const PIPER_VOICES: TtsVoiceOption[] = [...PIPER_RU_VOICES, ...PIPER_EN_VOICES];
+export const KOKORO_RU_VOICES = ['ru_sveta', 'ru_masha', 'ru_dima'];
 export const KOKORO_VOICES = [
+  ...KOKORO_RU_VOICES,
   'af_heart', 'af_bella', 'af_nicole', 'af_aoede', 'af_kore', 'af_sarah',
   'af_nova', 'am_fenrir', 'am_michael', 'am_puck', 'bf_emma', 'bf_isabella',
   'bm_fable', 'bm_george', 'jf_alpha', 'jf_gongitsune', 'jm_kumo',
@@ -92,6 +94,25 @@ function chunkExtra(char: any): Record<string, unknown> {
     max_chunks: 60,
   };
 }
+const customUrlKey = 'sow.tts.custom.defaultBaseUrl';
+
+export function getDefaultCustomUrl(): string {
+  return typeof window === 'undefined' ? '' : window.localStorage.getItem(customUrlKey) || '';
+}
+
+export function setDefaultCustomUrl(value: string) {
+  const url = value.trim();
+  if (!url) {
+    window.localStorage.removeItem(customUrlKey);
+    return;
+  }
+  const parsed = new URL(url);
+  if (!/^https?:\/\//.test(url) || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error('Invalid shared TTS URL');
+  }
+  window.localStorage.setItem(customUrlKey, url);
+}
+
 export function buildSpeakParams(char: any): SpeakParams {
   const engine = normalizeTtsEngine(char?.current_text_to_speech);
   const voiceType = String(char?.voice_type || '').trim();
@@ -122,7 +143,7 @@ export function buildSpeakParams(char: any): SpeakParams {
         engine,
         voice: String(char?.custom_voice || '').trim() || 'alloy',
         extra: {
-          base_url: String(char?.custom_base_url || ''),
+          base_url: String(char?.custom_base_url || '').trim() || (char?.custom_api_key ? '' : getDefaultCustomUrl()),
           api_key: String(char?.custom_api_key || ''),
           model: String(char?.custom_model || '').trim() || 'tts-1',
           response_format: String((char as any)?.custom_response_format || '').trim() || 'wav',
@@ -154,7 +175,7 @@ export function buildSpeakParams(char: any): SpeakParams {
 export function packForVoice(engine: TtsEngineId, voice: string): string | null {
   if (engine === 'Supertonic') return 'supertonic-3';
   if (engine === 'Pocket TTS') return 'pocket-en';
-  if (engine === 'Kokoro') return 'kokoro-en';
+  if (engine === 'Kokoro') return KOKORO_RU_VOICES.includes(voice) ? 'kokoro-ru' : 'kokoro-en';
   if (engine === 'Piper') {
     const v = (voice || 'irina').toLowerCase();
     const hit = PIPER_VOICES.find((o) => o.id === v);

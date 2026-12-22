@@ -90,6 +90,7 @@ export interface LoungePromptInput {
   memoryText: string;
   relationLine: string;
   lorebooks: Record<string, any>;
+  loreMaxTokens?: number;
   summaryText: string;
   messages: LoungeMessage[];
   pendingUserText?: string;
@@ -281,6 +282,7 @@ export function buildLoungePrompt(input: LoungePromptInput): AssembledPrompt {
     chatAuthorNote: null,
     sowVariables: [],
     variablesState: {},
+    loreMaxTokens: input.loreMaxTokens,
     summaryText: input.summaryText || '',
     history,
     historyCounter: text => tokenStore.count(text),

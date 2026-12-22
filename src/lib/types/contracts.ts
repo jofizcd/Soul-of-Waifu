@@ -96,6 +96,7 @@ export interface UserPersona {
 export interface SystemPromptPreset {
   styleSource?: 'examples' | 'auto' | 'custom' | 'off' | 'greeting';
   styleSample?: string;
+  blockDescriptions?: Record<string, string>;
   previousPrompt?: string;
   templateVersion?: number;
   id?: string;
@@ -312,6 +313,7 @@ export interface CharacterShard {
   expression_images_folder?: string;
   sowlive_model?: string;
   vrm_model_file?: string;
+  vrm_motion_style?: string;
   conversation_method: string;
   character_information: string;
   sow_variables: SowVariableSchema[];

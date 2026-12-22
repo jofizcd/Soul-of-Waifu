@@ -399,17 +399,18 @@ async fn synthesize(
             .map_err(|e| format!("TTS_TASK: {}", e))??
         }
         "Kokoro" => {
-            let sid = tts_engine::kokoro_voice_sid(voice).ok_or_else(|| {
-                format!(
-                    "TTS_VOICE_UNKNOWN: Kokoro voice \"{}\". Pick one of the 21 voices in the Voice dialog (e.g. af_heart, af_bella, zm_yunxi).",
-                    voice
-                )
-            })?;
+            let (pack, sid) = match voice {
+                "ru_sveta" => ("kokoro-ru", 0),
+                "ru_masha" => ("kokoro-ru", 1),
+                "ru_dima" => ("kokoro-ru", 2),
+                _ => ("kokoro-en", tts_engine::kokoro_voice_sid(voice)
+                    .ok_or_else(|| format!("TTS_VOICE_UNKNOWN: Kokoro {voice}"))?),
+            };
             let text = text.to_string();
             let chunk = *chunk_ref;
             tokio::task::spawn_blocking(move || {
                 tts_engine::synthesize_local(
-                    "kokoro-en",
+                    pack,
                     &text,
                     &LocalSynthOpts { output:None, reference:None,sid, speed: 1.0, lang: "en".to_string() },
                     &chunk,
@@ -665,8 +666,8 @@ pub fn tts_list_rvc_models() -> Result<Vec<RvcModelInfo>, String> {
     Ok(TtsSttService::list_rvc_models())
 }
 #[tauri::command]
-pub fn tts_list_local_models() -> Result<Vec<TtsPackStatus>, String> {
-    Ok(TtsDownloadService::list_packs())
+pub async fn tts_list_local_models() -> Result<Vec<TtsPackStatus>, String> {
+    tokio::task::spawn_blocking(TtsDownloadService::list_packs).await.map_err(|e| e.to_string())
 }
 #[tauri::command]
 pub async fn tts_download_pack(app: tauri::AppHandle, pack_id: String) -> Result<String, String> {

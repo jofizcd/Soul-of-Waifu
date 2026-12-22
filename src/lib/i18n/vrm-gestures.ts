@@ -1,0 +1,1 @@
+export const gestureRules = [/кивнул|кивает|\bnods?\b|\bnodded/i,/помах|машет рукой|\bwav(?:es|ed|ing)\b/i,/покачал[аи]? голов|shakes? (?:his|her|their) head/i,/пожал[аи]? плеч|shrugg?ed|shrugs/i,/скрестил[аи]? руки|cross(?:es|ed) (?:his|her|their) arms/i,/наклонил[аи]? голов|tilt(?:s|ed) (?:his|her|their) head/i,/поклонил|\bbow(?:s|ed)\b/i];

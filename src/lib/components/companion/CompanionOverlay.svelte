@@ -1530,6 +1530,7 @@
     {#if char && show3d}
       <div class="absolute inset-0 pointer-events-none">
         <ModelStage
+          motionStyle={(char as any)?.vrm_motion_style || 'natural'}
           bind:this={stageRef}
           mode={visual.mode}
           vrmFile={(char as any)?.vrm_model_file || ''}

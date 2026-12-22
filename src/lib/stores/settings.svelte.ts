@@ -17,7 +17,7 @@ import {
   serializeUiStateForDisk, applyUiStateFromDisk,
   DEFAULT_UI_STATE, type UiStateShape,
 } from '../utils/preset-ui-settings-io';
-import { STANDARD_RP_EN_TEMPLATE, STANDARD_RP_RU_TEMPLATE, resolvePresetSelection } from '../utils/prompt-engine';
+import { DEFAULT_ORDER, STANDARD_RP_EN_TEMPLATE, STANDARD_RP_RU_TEMPLATE, resolvePresetSelection } from '../utils/prompt-engine';
 import { isMainWindow } from '../window-role';
 import { requestToolState } from '../settings-bridge';
 import {
@@ -180,6 +180,8 @@ export interface SowModulesSettings {
   soulMemoryOutputTokens: MemoryLimits;
   soulMemoryDiaryMode: string;
   enableSummary: boolean;
+  summaryOutputTokens: number;
+  loreMaxTokens: number;
   summaryInterval: number;
   enableLounge: boolean;
   loungeVoice: boolean;
@@ -218,6 +220,8 @@ export const DEFAULT_MODULES_SETTINGS: SowModulesSettings = {
   soulMemoryOutputTokens: normalizeLimits(),
   soulMemoryDiaryMode: 'always',
   enableSummary: true,
+  summaryOutputTokens: 0,
+  loreMaxTokens: 0,
   summaryInterval: 20,
   enableLounge: true,
   loungeVoice: true,
@@ -640,70 +644,35 @@ class SettingsStore {
         name: 'Standard RP',
         content: STANDARD_RP_EN_TEMPLATE,
         prompt: STANDARD_RP_EN_TEMPLATE,
-        order: [
-          'System prompt',
-          "Character's information",
-          'Persona information',
-          'Lorebook',
-          'Story Summary',
-          "Author's notes",
-        ],
+        order: [...DEFAULT_ORDER],
       },
       'Standard RP RU': {
         id: 'Standard RP RU',
         name: 'Standard RP RU',
         content: STANDARD_RP_RU_TEMPLATE,
         prompt: STANDARD_RP_RU_TEMPLATE,
-        order: [
-          'System prompt',
-          "Character's information",
-          'Persona information',
-          'Lorebook',
-          'Story Summary',
-          "Author's notes",
-        ],
+        order: [...DEFAULT_ORDER],
       },
       'Standart RP': {
         id: 'Standart RP',
         name: 'Standart RP',
         content: STANDARD_RP_EN_TEMPLATE,
         prompt: STANDARD_RP_EN_TEMPLATE,
-        order: [
-          'System prompt',
-          "Character's information",
-          'Persona information',
-          'Lorebook',
-          'Story Summary',
-          "Author's notes",
-        ],
+        order: [...DEFAULT_ORDER],
       },
       'Standart RP RU': {
         id: 'Standart RP RU',
         name: 'Standart RP RU',
         content: STANDARD_RP_RU_TEMPLATE,
         prompt: STANDARD_RP_RU_TEMPLATE,
-        order: [
-          'System prompt',
-          "Character's information",
-          'Persona information',
-          'Lorebook',
-          'Story Summary',
-          "Author's notes",
-        ],
+        order: [...DEFAULT_ORDER],
       },
       preset_rp: {
         id: 'preset_rp',
         name: 'Standard RP',
         content: STANDARD_RP_EN_TEMPLATE,
         prompt: STANDARD_RP_EN_TEMPLATE,
-        order: [
-          'System prompt',
-          "Character's information",
-          'Persona information',
-          'Lorebook',
-          'Story Summary',
-          "Author's notes",
-        ],
+        order: [...DEFAULT_ORDER],
       },
     },
     current_character_image: '',

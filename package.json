@@ -1,7 +1,7 @@
 {
   "name": "soul-of-waifu",
   "private": true,
-  "version": "3.0.6",
+  "version": "3.0.7",
   "license": "SEE LICENSE IN docs/EULA.txt",
   "type": "module",
   "scripts": {
@@ -33,6 +33,7 @@
   "dependencies": {
     "@mediapipe/tasks-vision": "^1.2.2",
     "@pixiv/three-vrm": "3.4.1",
+    "@pixiv/three-vrm-animation": "3.4.1",
     "@tauri-apps/api": "^2.12.3",
     "@tauri-apps/plugin-clipboard-manager": "^2.5.0",
     "@tauri-apps/plugin-dialog": "^2.7.3",

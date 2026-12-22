@@ -14,6 +14,9 @@ importers:
       '@pixiv/three-vrm':
         specifier: 3.4.1
         version: 3.4.1(three@0.177.0)
+      '@pixiv/three-vrm-animation':
+        specifier: 3.4.1
+        version: 3.4.1(three@0.177.0)
       '@tauri-apps/api':
         specifier: ^2.12.3
         version: 2.12.3
@@ -356,6 +359,11 @@ packages:
     os: [linux]
     libc: [glibc]
 
+  '@pixiv/three-vrm-animation@3.4.1':
+    resolution: {integrity: sha512-phBoHZv34HpuVbuTSw5WYei2kqSuNzllIEJCRH7H5+k/2kZD7YwJMmEHdOuinQ2humcchX5DY9wWPUZkmLQi4g==}
+    peerDependencies:
+      three: '>=0.137'
+
   '@pixiv/three-vrm-core@3.4.1':
     resolution: {integrity: sha512-EiV26eSrUPuDssFvOK55cLgJDS87r+M1Sn/u3CFo3soeoOzgDz9h1ctV9bvN3UUDjg02FfaGzZTHPTKvkq4rFw==}
     peerDependencies:
@@ -409,8 +417,14 @@ packages:
   '@pixiv/types-vrmc-springbone-extended-collider-1.0@3.4.1':
     resolution: {integrity: sha512-J6sbq9Tn7gL/R1zeco1v10HlngaEgdPnemZz38R91oqp7806bZOosu+8rl3klP9v04PKAGRq98fMAU+7XGfZtw==}
 
+  '@pixiv/types-vrmc-vrm-1.0@2.0.3':
+    resolution: {integrity: sha512-RMP34Bk1qLFQv/CRB1Zqvn2qMFfWQfP2Hms5QrrfoBsW9XroZdEe0zPLNbGmUPYh4F7VtBb+B7+RCuymRtpehA==}
+
   '@pixiv/types-vrmc-vrm-1.0@3.4.1':
     resolution: {integrity: sha512-nKc0vyi76YuQizpUtIuhnjuv3Z15ylhoHiUpBpaWF2kbt0v0ozAAKYNCof6kW0cngA52ERCbC3E6xlvdwYlhMA==}
+
+  '@pixiv/types-vrmc-vrm-animation-1.0@3.4.1':
+    resolution: {integrity: sha512-EBdK0xVAR6K3d5OfkgSM92MH5Nt3+qM6fIYpfbUhcDcNTsAQSyhjxDmQCI0mO2rx49OcEEln8kzqK97TFTeSyg==}
 
   '@rollup/rollup-android-arm-eabi@4.63.1':
     resolution: {integrity: sha512-UZ8sUxPTiHWYX9QNdJedb1kDZSpS1t/VPWBWGSgqHNi9w3Cu6IXvu2mzbhiTiPvtrqgTQJ+zqiAq2iPIPilpaQ==}
@@ -1457,6 +1471,13 @@ snapshots:
   '@napi-rs/lzma-linux-x64-gnu@1.5.1':
     optional: true
 
+  '@pixiv/three-vrm-animation@3.4.1(three@0.177.0)':
+    dependencies:
+      '@pixiv/three-vrm-core': 3.4.1(three@0.177.0)
+      '@pixiv/types-vrmc-vrm-1.0': 3.4.1
+      '@pixiv/types-vrmc-vrm-animation-1.0': 3.4.1
+      three: 0.177.0
+
   '@pixiv/three-vrm-core@3.4.1(three@0.177.0)':
     dependencies:
       '@pixiv/types-vrm-0.0': 3.4.1
@@ -1514,7 +1535,13 @@ snapshots:
 
   '@pixiv/types-vrmc-springbone-extended-collider-1.0@3.4.1': {}
 
+  '@pixiv/types-vrmc-vrm-1.0@2.0.3': {}
+
   '@pixiv/types-vrmc-vrm-1.0@3.4.1': {}
+
+  '@pixiv/types-vrmc-vrm-animation-1.0@3.4.1':
+    dependencies:
+      '@pixiv/types-vrmc-vrm-1.0': 2.0.3
 
   '@rollup/rollup-android-arm-eabi@4.63.1':
     optional: true

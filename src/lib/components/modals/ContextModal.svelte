@@ -69,7 +69,7 @@
   const isTruncated = $derived(bd?.history_truncated ?? false);
   const sysTok = $derived((bd?.system_prompt ?? 0) + (bd?.character_info ?? 0) + (bd?.scenario ?? 0));
   const personaTok = $derived(bd?.persona ?? chatStore.memoryTokens);
-  const loreTok = $derived((bd?.lore_active ?? 0) + (bd?.lore_scenario ?? 0) || chatStore.loreTokens);
+  const loreTok = $derived(bd ? bd.lore_active + (bd.lore_scenario ?? 0) : chatStore.loreTokens);
   const summaryTok = $derived(bd?.summary ?? 0);
   const memoryTok = $derived(bd?.memory ?? 0);
   const toolsTok = $derived(bd?.tools ?? 0);
@@ -477,6 +477,9 @@
               <BookOpen class="w-4 h-4 text-emerald-400/80" />
               {t.modulesTab.loreTitle.replace('{count}', String((activated?.classic?.length ?? 0) + (activated?.scenario?.length ?? 0)))}
             </span>
+            {#if bd?.lore_budget != null}
+              <p class="mb-3 text-xs text-white/60">{t.overviewCards.loreBudget.replace('{used}', String(loreTok)).replace('{budget}', Number.isFinite(bd.lore_budget) ? String(bd.lore_budget) : '∞').replace('{dropped}', String(droppedLore.length))}</p>
+            {/if}
             <div class="flex flex-col gap-2">
               {#if loreDetails.length > 0}
                 {#each loreDetails.filter((d) => d.bucket === 'classic') as detail}
