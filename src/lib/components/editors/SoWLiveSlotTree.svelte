@@ -58,40 +58,31 @@
 </script>
 
 <div class="space-y-3">
-  <div class="rounded-xl bg-black/30 border border-white/10 p-2.5 space-y-2">
-    <div class="flex items-center justify-between text-[11px]">
-      <span class="font-bold text-white/85">{t.sowliveReadinessTitle}</span>
-      <span class="font-mono font-bold text-[var(--accent-bright)]">{readiness.score}%</span>
-    </div>
-    <div class="h-1.5 rounded-full bg-white/10 overflow-hidden">
-      <div
-        class="h-full rounded-full bg-[var(--accent)] transition-all duration-300"
-        style="width: {readiness.score}%"
-      ></div>
-    </div>
+  <details class="rounded-xl border border-[var(--glass-border)] p-2.5 space-y-2">
+    <summary class="cursor-pointer text-xs text-white/75">{t.sowliveReadinessTitle}</summary>
     <div class="grid grid-cols-2 gap-1 text-[10px]">
-      <div class="flex items-center gap-1.5 {readiness.hasBase ? 'text-emerald-300' : 'text-white/45'}">
+      <div class="flex items-center gap-1.5 {readiness.hasBase ? 'text-white/80' : 'text-white/45'}">
         {#if readiness.hasBase}<CheckCircle2 class="w-3 h-3 shrink-0" />{:else}<Circle class="w-3 h-3 shrink-0" />{/if}
         <span class="truncate">{t.sowliveReadyBase}</span>
       </div>
-      <div class="flex items-center gap-1.5 {readiness.hasEyes ? 'text-emerald-300' : 'text-white/45'}">
+      <div class="flex items-center gap-1.5 {readiness.hasEyes ? 'text-white/80' : 'text-white/45'}">
         {#if readiness.hasEyes}<CheckCircle2 class="w-3 h-3 shrink-0" />{:else}<Circle class="w-3 h-3 shrink-0" />{/if}
         <span class="truncate">{t.sowliveReadyEyes}</span>
       </div>
-      <div class="flex items-center gap-1.5 {readiness.hasMouth ? 'text-emerald-300' : 'text-white/45'}">
+      <div class="flex items-center gap-1.5 {readiness.hasMouth ? 'text-white/80' : 'text-white/45'}">
         {#if readiness.hasMouth}<CheckCircle2 class="w-3 h-3 shrink-0" />{:else}<Circle class="w-3 h-3 shrink-0" />{/if}
         <span class="truncate">{t.sowliveReadyMouth}</span>
       </div>
-      <div class="flex items-center gap-1.5 {readiness.hasNeckAndChin ? 'text-emerald-300' : 'text-white/45'}">
+      <div class="flex items-center gap-1.5 {readiness.hasNeckAndChin ? 'text-white/80' : 'text-white/45'}">
         {#if readiness.hasNeckAndChin}<CheckCircle2 class="w-3 h-3 shrink-0" />{:else}<Circle class="w-3 h-3 shrink-0" />{/if}
         <span class="truncate">{t.sowliveReadyAnchors}</span>
       </div>
-      <div class="flex items-center gap-1.5 col-span-2 {readiness.hasHairLayers ? 'text-emerald-300' : 'text-white/45'}">
+      <div class="flex items-center gap-1.5 col-span-2 {readiness.hasHairLayers ? 'text-white/80' : 'text-white/45'}">
         {#if readiness.hasHairLayers}<CheckCircle2 class="w-3 h-3 shrink-0" />{:else}<Circle class="w-3 h-3 shrink-0" />{/if}
         <span class="truncate">{t.sowliveReadyHair}</span>
       </div>
     </div>
-  </div>
+  </details>
 
   {#each categories as cat (cat.id)}
     {@const catSlots = SOW_ANATOMY_SLOTS.filter((s) => s.category === cat.id)}
@@ -106,13 +97,6 @@
             <div class="rounded-lg border {matched.length > 0 ? 'border-white/10 bg-white/[0.03]' : 'border-dashed border-white/10 bg-black/20'} p-1.5 space-y-1">
               <div class="flex items-center justify-between gap-1.5">
                 <div class="min-w-0 flex items-center gap-1.5">
-                  <span
-                    class="w-1.5 h-1.5 rounded-full shrink-0 {matched.length > 0
-                      ? 'bg-emerald-400'
-                      : slot.priority === 'core'
-                        ? 'bg-amber-400/80'
-                        : 'bg-white/20'}"
-                  ></span>
                   <span class="text-[11px] font-semibold truncate {matched.length > 0 ? 'text-white/90' : 'text-white/55'}">
                     {slotLabel(slot.labelKey)}
                   </span>

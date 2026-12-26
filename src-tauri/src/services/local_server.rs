@@ -9,6 +9,7 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::{Child, Command};
 use crate::models::{LocalGgufModelItem, LocalServerStatus, LocalServerLaunchConfig, SystemGpuInfo, SystemHardwareInfo, LOCAL_SERVER_DEFAULT_PORT};
 use crate::services::app_logger::AppLogger;
+use crate::services::gguf;
 use crate::services::path_resolver::PathResolver;
 pub const LOCAL_SERVER_STAGE_EVENT: &str = "local-server://stage";
 const STDERR_TAIL_LIMIT: usize = 50;
@@ -31,6 +32,8 @@ struct LocalServerInternalState {
     prompt_progress: Option<f32>,
     processed_tokens: Option<u32>,
     last_log_at: Option<Instant>,
+    slot_isolation_active: Option<bool>,
+    slot_count: Option<u32>,
     child: Option<Child>,
 }
 fn get_server_state() -> &'static RwLock<LocalServerInternalState> {
@@ -54,6 +57,8 @@ fn get_server_state() -> &'static RwLock<LocalServerInternalState> {
             prompt_progress: None,
             processed_tokens: None,
             last_log_at: None,
+            slot_isolation_active: None,
+            slot_count: None,
             child: None,
         })
     })
@@ -61,6 +66,68 @@ fn get_server_state() -> &'static RwLock<LocalServerInternalState> {
 static GPU_INFO_CACHE: OnceLock<SystemGpuInfo> = OnceLock::new();
 static GPU_LIST_CACHE: OnceLock<Vec<SystemGpuInfo>> = OnceLock::new();
 static DEVICE_PROBE_CACHE: OnceLock<Mutex<HashMap<String, Vec<String>>>> = OnceLock::new();
+static VULKAN_ICD_CACHE: OnceLock<Option<PathBuf>> = OnceLock::new();
+const VULKAN_ICD_MANIFESTS: [&str; 6] = [
+    "nv-vk64.json",
+    "nv-vk32.json",
+    "amd-vulkan64.json",
+    "amd-vulkan32.json",
+    "igvk64.json",
+    "igvk32.json",
+];
+fn find_vulkan_icd_in(dir: &Path) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        for manifest in VULKAN_ICD_MANIFESTS {
+            let candidate = path.join(manifest);
+            if !candidate.is_file() {
+                continue;
+            }
+            let modified = std::fs::metadata(&candidate)
+                .and_then(|meta| meta.modified())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            let replace = best
+                .as_ref()
+                .map(|(best_time, _)| modified > *best_time)
+                .unwrap_or(true);
+            if replace {
+                best = Some((modified, candidate));
+            }
+        }
+    }
+    best.map(|(_, path)| path)
+}
+fn vulkan_icd_manifest() -> Option<PathBuf> {
+    VULKAN_ICD_CACHE
+        .get_or_init(|| {
+            if std::env::var_os("VK_ICD_FILENAMES").is_some()
+                || std::env::var_os("VK_DRIVER_FILES").is_some()
+            {
+                return None;
+            }
+            #[cfg(target_os = "windows")]
+            {
+                find_vulkan_icd_in(Path::new(r"C:\Windows\System32\DriverStore\FileRepository"))
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                None
+            }
+        })
+        .clone()
+}
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ServerHelpCapabilities {
+    pub supports_parallel: bool,
+    pub supports_kv_unified: bool,
+}
+static SERVER_HELP_CACHE: OnceLock<Mutex<HashMap<String, ((u64, Option<std::time::SystemTime>), ServerHelpCapabilities)>>> =
+    OnceLock::new();
 pub struct LocalServerService;
 impl LocalServerService {
     pub fn format_size(bytes: u64) -> String {
@@ -177,6 +244,7 @@ impl LocalServerService {
             "--host" => Some("host"),
             "--port" => Some("port"),
             "-np" | "--parallel" => Some("parallel"),
+            "-kvu" | "--kv-unified" | "-no-kvu" | "--no-kv-unified" => Some("kv-unified"),
             "-ngl" | "--gpu-layers" | "--n-gpu-layers" => Some("ngl"),
             "-fa" | "--flash-attn" => Some("fa"),
             "-ctk" | "--cache-type-k" => Some("ctk"),
@@ -207,7 +275,64 @@ impl LocalServerService {
         }
     }
     fn managed_flag_takes_value(key: &str) -> bool {
-        !matches!(key, "jinja")
+        !matches!(key, "jinja" | "kv-unified")
+    }
+    pub fn custom_args_conflict_slot_isolation(raw: &str) -> bool {
+        Self::split_custom_args(raw).iter().any(|part| {
+            let name = part.split('=').next().unwrap_or(part).to_lowercase();
+            matches!(
+                name.as_str(),
+                "-np" | "--parallel" | "-kvu" | "--kv-unified" | "-no-kvu" | "--no-kv-unified"
+            )
+        })
+    }
+    pub fn parse_server_help_capabilities(help: &str) -> ServerHelpCapabilities {
+        let lower = help.to_lowercase();
+        ServerHelpCapabilities {
+            supports_parallel: lower.contains("--parallel"),
+            supports_kv_unified: lower.contains("--kv-unified") || lower.contains("-kvu"),
+        }
+    }
+    fn probe_server_help_capabilities(exe_path: &Path) -> ServerHelpCapabilities {
+        let key = exe_path.to_string_lossy().to_string();
+        let meta = std::fs::metadata(exe_path).ok();
+        let stamp = match meta {
+            Some(m) => (m.len(), m.modified().ok()),
+            None => return ServerHelpCapabilities::default(),
+        };
+        let cache = SERVER_HELP_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(guard) = cache.lock() {
+            if let Some((cached_stamp, caps)) = guard.get(&key) {
+                if *cached_stamp == stamp {
+                    return *caps;
+                }
+            }
+        }
+        let caps = (|| -> ServerHelpCapabilities {
+            let working_dir = exe_path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
+            let mut cmd = std::process::Command::new(exe_path);
+            cmd.arg("--help").current_dir(&working_dir);
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+            match cmd.output() {
+                Ok(out) => {
+                    let combined = format!(
+                        "{}\n{}",
+                        String::from_utf8_lossy(&out.stdout),
+                        String::from_utf8_lossy(&out.stderr)
+                    );
+                    Self::parse_server_help_capabilities(&combined)
+                }
+                Err(_) => ServerHelpCapabilities::default(),
+            }
+        })();
+        if let Ok(mut guard) = cache.lock() {
+            guard.insert(key, (stamp, caps));
+        }
+        caps
     }
     fn merge_custom_args(mut args: Vec<String>, parts: &[String]) -> Vec<String> {
         let mut i = 0;
@@ -265,13 +390,17 @@ impl LocalServerService {
         let device = Self::normalize_compute_device(&config.compute_device);
         let backend = Self::normalize_gpu_backend(&config.gpu_backend);
         let is_cpu = device == "CPU";
+        let isolate_slots = config.isolate_background_slots;
         let mut args = vec![
             "-m".to_string(), config.model_path.clone(),
             "-c".to_string(), ctx_arg,
             "--host".to_string(), "127.0.0.1".to_string(),
             "--port".to_string(), port.to_string(),
-            "--parallel".to_string(), "1".to_string(),
+            "--parallel".to_string(), if isolate_slots { "2".to_string() } else { "1".to_string() },
         ];
+        if isolate_slots {
+            args.push("--kv-unified".to_string());
+        }
         if !config.enable_reasoning_mode || config.reasoning_effort.trim().eq_ignore_ascii_case("none") {
             args.extend(["--reasoning-budget".to_string(), "0".to_string(), "--reasoning".to_string(), "off".to_string()]);
         } else {
@@ -569,7 +698,11 @@ impl LocalServerService {
                 n += 1;
             }
             seen_ids.insert(id.clone());
-            let quantization = Self::extract_quantization(&file_name);
+            let gguf_meta = gguf::read_metadata_cached(&path);
+            let quantization = gguf_meta
+                .as_ref()
+                .and_then(|m| m.quantization.clone())
+                .unwrap_or_else(|| Self::extract_quantization(&file_name));
             let is_loaded = active_norm.as_deref() == Some(full_path.as_str());
             models.push(LocalGgufModelItem {
                 id,
@@ -579,6 +712,7 @@ impl LocalServerService {
                 size_formatted: Self::format_size(size_bytes),
                 quantization,
                 is_loaded,
+                gguf: gguf_meta,
             });
         }
         models.sort_by(|a, b| a.file_name.cmp(&b.file_name));
@@ -872,6 +1006,11 @@ impl LocalServerService {
             let working_dir = exe.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
             let mut cmd = std::process::Command::new(&exe);
             cmd.arg("--list-devices").current_dir(&working_dir);
+            if key == "vulkan" {
+                if let Some(icd) = vulkan_icd_manifest() {
+                    cmd.env("VK_ICD_FILENAMES", &icd);
+                }
+            }
             #[cfg(target_os = "windows")]
             {
                 use std::os::windows::process::CommandExt;
@@ -1129,6 +1268,43 @@ impl LocalServerService {
         }
         false
     }
+    pub fn parse_slots_from_props(props: &serde_json::Value) -> Option<u32> {
+        let candidates = [
+            props.get("total_slots"),
+            props.get("n_slots"),
+            props.get("slot_count"),
+            props.get("slots_count"),
+        ];
+        for candidate in candidates.into_iter().flatten() {
+            if let Some(n) = candidate.as_u64() {
+                if n >= 1 {
+                    return Some((n.min(64)) as u32);
+                }
+            }
+        }
+        if let Some(arr) = props.get("slots").and_then(|v| v.as_array()) {
+            if !arr.is_empty() {
+                return Some((arr.len().min(64)) as u32);
+            }
+        }
+        None
+    }
+    pub async fn probe_server_slots(port: u16) -> Option<u32> {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_millis(1500))
+            .build()
+            .ok()?;
+        let resp = client
+            .get(format!("http://127.0.0.1:{}/props", port))
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let props: serde_json::Value = resp.json().await.ok()?;
+        Self::parse_slots_from_props(&props)
+    }
     pub async fn check_health(port: Option<u16>) -> bool {
         let p = port.unwrap_or_else(|| {
             get_server_state().read().map(|s| s.port).unwrap_or(LOCAL_SERVER_DEFAULT_PORT)
@@ -1361,7 +1537,41 @@ impl LocalServerService {
         if !config.enable_flash_attention && config.value_cache_type.starts_with('q') {
             return Err("Quantized V cache requires Flash Attention. Select Auto or F16.".into());
         }
-        let args = Self::build_llama_server_args(config, port);
+        let requested_slot_isolation = config.isolate_background_slots;
+        let custom_slot_conflict = requested_slot_isolation
+            && Self::custom_args_conflict_slot_isolation(&config.custom_args);
+        let mut slot_isolation_active = false;
+        if requested_slot_isolation && !custom_slot_conflict {
+            let probe_path = exe_path.clone();
+            let caps = if harness {
+                ServerHelpCapabilities { supports_parallel: true, supports_kv_unified: true }
+            } else {
+                match tokio::time::timeout(
+                    Duration::from_secs(6),
+                    tokio::task::spawn_blocking(move || Self::probe_server_help_capabilities(&probe_path)),
+                )
+                .await
+                {
+                    Ok(Ok(c)) => c,
+                    _ => ServerHelpCapabilities::default(),
+                }
+            };
+            slot_isolation_active = caps.supports_parallel && caps.supports_kv_unified;
+            if !slot_isolation_active {
+                AppLogger::warn(
+                    "Local Server",
+                    "Background slot isolation requested, but llama-server does not report both --parallel and --kv-unified in --help; using single-slot mode.",
+                );
+            }
+        } else if custom_slot_conflict {
+            AppLogger::warn(
+                "Local Server",
+                "Background slot isolation skipped: custom_args already configure --parallel/--kv-unified.",
+            );
+        }
+        let mut effective_config = config.clone();
+        effective_config.isolate_background_slots = slot_isolation_active;
+        let args = Self::build_llama_server_args(&effective_config, port);
         let display_args = Self::display_args(&args);
         if !harness && device == "GPU" {
             let devices = Self::probe_backend_devices(engine_key);
@@ -1408,6 +1618,8 @@ impl LocalServerService {
                 st.stderr_tail.clear();
                 st.prompt_progress = None;
                 st.processed_tokens = None;
+                st.slot_isolation_active = Some(slot_isolation_active);
+                st.slot_count = None;
             }
             Self::emit_stage(&app, "ONLINE", "test-harness fallback (no llama-server binary)");
             return Ok(LocalServerStatus {
@@ -1427,6 +1639,8 @@ impl LocalServerService {
                 prompt_progress: None,
                 processed_tokens: None,
                 stderr_tail: None,
+                slot_isolation_active: Some(slot_isolation_active),
+                slot_count: None,
             });
         }
         let working_dir = exe_path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
@@ -1440,6 +1654,15 @@ impl LocalServerService {
             .current_dir(&working_dir)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if engine_key == "vulkan" {
+            if let Some(icd) = vulkan_icd_manifest() {
+                spawn_cmd.env("VK_ICD_FILENAMES", &icd);
+                AppLogger::info(
+                    "Local Server",
+                    &format!("Vulkan ICD auto-detected: {}", icd.to_string_lossy()),
+                );
+            }
+        }
         #[cfg(target_os = "windows")]
         spawn_cmd.creation_flags(0x08000000);
         let mut child = match spawn_cmd.spawn()
@@ -1481,6 +1704,8 @@ impl LocalServerService {
             st.prompt_progress = None;
             st.processed_tokens = None;
             st.last_log_at = None;
+            st.slot_isolation_active = Some(slot_isolation_active);
+            st.slot_count = None;
         }
         Self::emit_stage(&app, "STARTING", &format!("llama-server starting on port {} (pid {})", port, pid));
         if let Some(stdout) = stdout {
@@ -1550,6 +1775,8 @@ impl LocalServerService {
             prompt_progress: st.prompt_progress,
             processed_tokens: st.processed_tokens,
             stderr_tail: None,
+            slot_isolation_active: Some(slot_isolation_active),
+            slot_count: None,
         })
     }
     pub async fn stop_server() -> Result<(), String> {
@@ -1568,6 +1795,8 @@ impl LocalServerService {
             st.stderr_tail.clear();
             st.prompt_progress = None;
             st.processed_tokens = None;
+            st.slot_isolation_active = None;
+            st.slot_count = None;
             st.child.take()
         };
         if let Some(mut child) = child_opt {
@@ -1596,14 +1825,24 @@ impl LocalServerService {
             prompt_progress: st.prompt_progress,
             processed_tokens: st.processed_tokens,
             stderr_tail: if st.stderr_tail.is_empty() { None } else { Some(Self::stderr_tail_string(&st, 20)) },
+            slot_isolation_active: st.slot_isolation_active,
+            slot_count: st.slot_count,
         })
     }
     pub async fn get_status_probed() -> Result<LocalServerStatus, String> {
         let snapshot = Self::get_status()?;
         if snapshot.status == "starting" || snapshot.status == "running" {
             let reachable = Self::probe_health(snapshot.port).await;
+            let slots = if reachable && snapshot.slot_count.is_none() {
+                Self::probe_server_slots(snapshot.port).await
+            } else {
+                None
+            };
             if let Ok(mut st) = get_server_state().write() {
                 st.reachable = Some(reachable);
+                if let Some(n) = slots {
+                    st.slot_count = Some(n);
+                }
                 if reachable && st.status == "starting" && st.child.is_some() {
                     st.status = "running".to_string();
                     st.loading_stage = Some("ONLINE".to_string());
@@ -1616,5 +1855,124 @@ impl LocalServerService {
             return Ok(out);
         }
         Ok(snapshot)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn has_pair(args: &[String], flag: &str, value: &str) -> bool {
+        args.windows(2).any(|w| w[0] == flag && w[1] == value)
+    }
+
+    #[test]
+    fn build_args_keep_single_slot_by_default() {
+        let config = LocalServerLaunchConfig::test_config("C:/models/test.gguf", 99, 8192);
+        let args = LocalServerService::build_llama_server_args(&config, 48596);
+        assert!(has_pair(&args, "--parallel", "1"));
+        assert!(!args.iter().any(|a| a == "--kv-unified"));
+    }
+
+    #[test]
+    fn build_args_enable_two_slots_with_unified_kv_when_requested() {
+        let mut config = LocalServerLaunchConfig::test_config("C:/models/test.gguf", 99, 8192);
+        config.isolate_background_slots = true;
+        let args = LocalServerService::build_llama_server_args(&config, 48596);
+        assert!(has_pair(&args, "--parallel", "2"));
+        assert_eq!(args.iter().filter(|a| a.as_str() == "--parallel").count(), 1);
+        assert_eq!(args.iter().filter(|a| a.as_str() == "--kv-unified").count(), 1);
+    }
+
+    #[test]
+    fn detects_slot_flags_in_help_output() {
+        let caps = LocalServerService::parse_server_help_capabilities(
+            "  -np, --parallel N   number of slots\n  -kvu, --kv-unified   unified kv buffer\n",
+        );
+        assert!(caps.supports_parallel);
+        assert!(caps.supports_kv_unified);
+        let old = LocalServerService::parse_server_help_capabilities("  -np, --parallel N\n");
+        assert!(old.supports_parallel);
+        assert!(!old.supports_kv_unified);
+    }
+
+    #[test]
+    fn parses_slots_from_props_payloads() {
+        let two = serde_json::json!({ "total_slots": 2 });
+        assert_eq!(LocalServerService::parse_slots_from_props(&two), Some(2));
+        let arr = serde_json::json!({ "slots": [{}, {}, {}] });
+        assert_eq!(LocalServerService::parse_slots_from_props(&arr), Some(3));
+        let legacy = serde_json::json!({ "n_slots": 4 });
+        assert_eq!(LocalServerService::parse_slots_from_props(&legacy), Some(4));
+        let none = serde_json::json!({});
+        assert_eq!(LocalServerService::parse_slots_from_props(&none), None);
+    }
+
+    #[test]
+    fn detects_custom_args_conflicts() {
+        assert!(LocalServerService::custom_args_conflict_slot_isolation("--temp 0.8 --parallel 4"));
+        assert!(LocalServerService::custom_args_conflict_slot_isolation("--no-kv-unified"));
+        assert!(!LocalServerService::custom_args_conflict_slot_isolation("--temp 0.8 --threads 4"));
+    }
+
+    #[test]
+    fn finds_vulkan_icd_manifest_in_driver_store_layout() {
+        let dir = std::env::temp_dir().join(format!("sow_vulkan_icd_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("nv_dispi.inf_amd64_test")).unwrap();
+        std::fs::create_dir_all(dir.join("unrelated_driver")).unwrap();
+        std::fs::write(dir.join("unrelated_driver").join("notes.txt"), "x").unwrap();
+        assert!(find_vulkan_icd_in(&dir).is_none());
+        let manifest = dir.join("nv_dispi.inf_amd64_test").join("nv-vk64.json");
+        std::fs::write(&manifest, "{}").unwrap();
+        let found = find_vulkan_icd_in(&dir).expect("icd manifest should be found");
+        assert_eq!(found, manifest);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(find_vulkan_icd_in(&dir).is_none());
+    }
+
+    #[test]
+    fn scan_handles_corrupt_gguf_without_failing() {
+        let dir = std::env::temp_dir().join(format!("sow_scan_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("broken-Q4_K_M.gguf");
+        std::fs::write(&path, b"not a gguf").unwrap();
+        let models = LocalServerService::scan_local_models_in(dir.to_str());
+        assert_eq!(models.len(), 1);
+        assert!(models[0].gguf.is_none());
+        assert_eq!(models[0].quantization, "Q4_K_M");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scan_attaches_gguf_metadata() {
+        let dir = std::env::temp_dir().join(format!("sow_scan_meta_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("model.gguf");
+        let push_str = |out: &mut Vec<u8>, value: &str| {
+            out.extend_from_slice(&(value.len() as u64).to_le_bytes());
+            out.extend_from_slice(value.as_bytes());
+        };
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"GGUF");
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        bytes.extend_from_slice(&2u64.to_le_bytes());
+        push_str(&mut bytes, "general.architecture");
+        bytes.extend_from_slice(&8u32.to_le_bytes());
+        push_str(&mut bytes, "llama");
+        push_str(&mut bytes, "llama.context_length");
+        bytes.extend_from_slice(&10u32.to_le_bytes());
+        bytes.extend_from_slice(&32768u64.to_le_bytes());
+        std::fs::write(&path, &bytes).unwrap();
+        let models = LocalServerService::scan_local_models_in(dir.to_str());
+        assert_eq!(models.len(), 1);
+        let meta = models[0].gguf.as_ref().expect("gguf metadata should be attached");
+        assert_eq!(meta.architecture.as_deref(), Some("llama"));
+        assert_eq!(meta.context_length, Some(32768));
+        assert_eq!(meta.gguf_version, 3);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,6 +1,7 @@
 export interface ModalContextTranslations {
   title: string;
   activeContext: string;
+  approxHint: string;
   reserveShort: string;
   reserveHint: string;
   unlimited: string;
@@ -209,6 +210,7 @@ export interface ModalContextTranslations {
 export const ruModalContext: ModalContextTranslations = {
   title: 'Инспектор контекста и сборки промпта',
   activeContext: 'Активный контекст:',
+  approxHint: 'Приблизительная оценка: блоки токенизируются отдельно и сумма может отличаться от размера полного запроса после применения шаблона чата.',
   unlimited: '∞ (Безлимит)',
   percentFilled: '{percent}% заполнено',
   freeTokens: 'Свободно: {count}',
@@ -417,6 +419,7 @@ export const ruModalContext: ModalContextTranslations = {
 export const enModalContext: ModalContextTranslations = {
   title: 'Context & Prompt Assembly Inspector',
   activeContext: 'Active Context:',
+  approxHint: 'Approximate estimate: blocks are tokenized separately and the sum may differ from the full formatted request size.',
   unlimited: '∞ (Unlimited)',
   percentFilled: '{percent}% filled',
   freeTokens: 'Free: {count}',

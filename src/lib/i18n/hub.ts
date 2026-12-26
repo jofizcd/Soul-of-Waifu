@@ -58,6 +58,7 @@ export interface HubTranslations {
     folder: string;
     detail: string;
     favorite: string;
+    edit: string;
     provider: string;
     call: string;
     voice: string;
@@ -144,6 +145,7 @@ export const ruHub: HubTranslations = {
     folder: 'Папка: переместить или убрать',
     detail: 'Карточка персонажа',
     favorite: 'В избранном',
+    edit: 'Редактировать персонажа',
     provider: 'Провайдер: {label}',
     call: 'Звонок / Soul Companion',
     voice: 'Настройки озвучки',
@@ -230,6 +232,7 @@ export const enHub: HubTranslations = {
     folder: 'Folder: move or remove',
     detail: 'Character card',
     favorite: 'Favorited',
+    edit: 'Edit character',
     provider: 'Provider: {label}',
     call: 'Call / Soul Companion',
     voice: 'Voice settings',

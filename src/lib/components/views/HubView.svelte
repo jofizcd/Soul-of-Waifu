@@ -277,6 +277,9 @@
   function handleDetail(char: CharacterCardData) {
     dialogStore.openModal('character_detail', { charId: char.id, charName: char.name });
   }
+  function handleEditCharacter(char: CharacterCardData) {
+    nav.openCharacterEditor(char.name || char.id);
+  }
   function handleProvider(char: CharacterCardData) {
     dialogStore.openModal('provider_picker', { charId: char.id, charName: char.name });
   }
@@ -698,6 +701,7 @@
             onDelete={handleDelete}
             onFolder={handleFolderMove}
             onToggleFavorite={(c) => { chatStore.toggleFavorite(c.id); }}
+            onEdit={handleEditCharacter}
             onDetail={handleDetail}
             onProvider={handleProvider}
           />

@@ -2188,7 +2188,7 @@
           <div class="flex items-center justify-between gap-2 mb-1">
             <span class="text-[11px] font-bold text-[var(--accent)]">{msg.role}</span>
             
-            <span class="text-[11px] font-mono text-[var(--text-muted)]">
+            <span class="text-[11px] font-mono text-[var(--text-muted)]" title={i18n.t.common.approxHint}>
               {i18n.t.stage.tokensUnit.replace('{count}', String(countTokensHeuristic(msg.content)))}
             </span>
           </div>

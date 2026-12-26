@@ -193,7 +193,6 @@ pub struct HardwareSpecs {
     pub os_name: String,
     pub os_version: String,
     pub arch: String,
-    pub host_name: String,
     pub cpu_brand: String,
     pub cpu_cores_logical: usize,
     pub cpu_cores_physical: Option<usize>,
@@ -210,7 +209,6 @@ pub async fn sys_hardware() -> Result<HardwareSpecs, String> {
     sys.refresh_memory_specifics(sysinfo::MemoryRefreshKind::everything());
     let os_name = sysinfo::System::name().unwrap_or_default();
     let os_version = sysinfo::System::os_version().unwrap_or_default();
-    let host_name = sysinfo::System::host_name().unwrap_or_default();
     let arch = sysinfo::System::cpu_arch();
     let cpus = sys.cpus();
     let cpu_brand_raw = cpus
@@ -262,7 +260,6 @@ pub async fn sys_hardware() -> Result<HardwareSpecs, String> {
         os_name: if os_name.is_empty() { std::env::consts::OS.to_string() } else { os_name },
         os_version,
         arch,
-        host_name,
         cpu_brand,
         cpu_cores_logical: cpus.len(),
         cpu_cores_physical: sysinfo::System::physical_core_count(),
@@ -714,12 +711,84 @@ pub async fn sys_screenshot_region(
         mime: "image/png".to_string(),
     })
 }
+#[cfg(target_os = "windows")]
+fn media_playback_playing() -> Option<bool> {
+    use windows::Media::Control::{
+        GlobalSystemMediaTransportControlsSessionManager,
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus,
+    };
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+    let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+    let result = (|| -> Option<bool> {
+        let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().ok()?.get().ok()?;
+        let session = manager.GetCurrentSession().ok()?;
+        let info = session.GetPlaybackInfo().ok()?;
+        let status = info.PlaybackStatus().ok()?;
+        if status == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing {
+            Some(true)
+        } else if status == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Paused
+            || status == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Stopped
+        {
+            Some(false)
+        } else {
+            None
+        }
+    })();
+    if initialized {
+        unsafe { CoUninitialize() };
+    }
+    result
+}
+#[cfg(target_os = "linux")]
+fn media_playback_playing() -> Option<bool> {
+    let out = std::process::Command::new("playerctl").arg("status").output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_ascii_lowercase();
+    if text.starts_with("playing") {
+        Some(true)
+    } else if text.starts_with("paused") || text.starts_with("stopped") {
+        Some(false)
+    } else {
+        None
+    }
+}
+#[cfg(target_os = "macos")]
+fn media_playback_playing() -> Option<bool> {
+    let out = std::process::Command::new("nowplaying-cli")
+        .args(["get", "playbackRate"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    match text.trim() {
+        "1" => Some(true),
+        "0" => Some(false),
+        _ => None,
+    }
+}
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+fn media_playback_playing() -> Option<bool> {
+    None
+}
 #[tauri::command]
 pub async fn sys_media_control(action: String) -> Result<(), String> {
     use enigo::{Direction, Enigo, Key, Keyboard, Settings};
-    let key = match action.trim().to_ascii_lowercase().as_str() {
-        "play" | "toggle" | "play_pause" => Key::MediaPlayPause,
-        "pause" => Key::MediaPlayPause,
+    let act = action.trim().to_ascii_lowercase();
+    if act == "play" || act == "pause" {
+        if let Some(playing) = media_playback_playing() {
+            let should_toggle = (act == "play" && !playing) || (act == "pause" && playing);
+            if !should_toggle {
+                AppLogger::info("tools", &format!("Media key skipped: already {}", if act == "play" { "playing" } else { "paused" }));
+                return Ok(());
+            }
+        }
+    }
+    let key = match act.as_str() {
+        "play" | "pause" | "toggle" | "play_pause" => Key::MediaPlayPause,
         "next" => Key::MediaNextTrack,
         "prev" | "previous" => Key::MediaPrevTrack,
         #[cfg(not(target_os = "macos"))]
@@ -1925,16 +1994,16 @@ fn list_from_os(act: &str, filter: &str) -> Result<AppControlResult, String> {
         pending_confirmation: false,
     };
     if act == "list_windows" {
-        #[cfg(not(windows))]
-        {
-            return Err(platform_unsupported_logged("window_list"));
+        let windows = list_visible_windows();
+        if windows.is_empty() {
+            #[cfg(not(windows))]
+            {
+                return Err(platform_unsupported_logged("window_list"));
+            }
         }
-        #[cfg(windows)]
-        {
-            result.matched_windows = list_visible_windows();
-            result.detail = format!("{} window(s) open", result.matched_windows.len());
-            return Ok(result);
-        }
+        result.matched_windows = windows;
+        result.detail = format!("{} window(s) open", result.matched_windows.len());
+        return Ok(result);
     }
     let cat = crate::services::app_catalog::catalog();
     let f = filter.trim();
@@ -1995,9 +2064,70 @@ fn list_visible_windows() -> Vec<String> {
     ctx.found
 }
 #[cfg(not(windows))]
-#[allow(dead_code)]
 fn list_visible_windows() -> Vec<String> {
-    Vec::new()
+    #[cfg(target_os = "linux")]
+    {
+        return linux_list_visible_windows();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return macos_list_visible_windows();
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        Vec::new()
+    }
+}
+#[cfg(target_os = "linux")]
+fn linux_list_visible_windows() -> Vec<String> {
+    let mut titles: Vec<String> = Vec::new();
+    if let Ok(out) = std::process::Command::new("wmctrl").arg("-l").output() {
+        if out.status.success() {
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                let title = line.split_whitespace().skip(3).collect::<Vec<_>>().join(" ");
+                if !title.is_empty() && !titles.contains(&title) && titles.len() < 60 {
+                    titles.push(title);
+                }
+            }
+        }
+    }
+    if titles.is_empty() {
+        if let Ok(out) = std::process::Command::new("xdotool")
+            .args(["search", "--onlyvisible", "--name", ".", "getwindowname", "%@"])
+            .output()
+        {
+            if out.status.success() {
+                for line in String::from_utf8_lossy(&out.stdout).lines() {
+                    let title = line.trim().to_string();
+                    if !title.is_empty() && !titles.contains(&title) && titles.len() < 60 {
+                        titles.push(title);
+                    }
+                }
+            }
+        }
+    }
+    titles
+}
+#[cfg(target_os = "macos")]
+fn macos_list_visible_windows() -> Vec<String> {
+    let out = match std::process::Command::new("osascript")
+        .args([
+            "-e",
+            "tell application \"System Events\" to get name of every process whose visible is true",
+        ])
+        .output()
+    {
+        Ok(out) if out.status.success() => out,
+        _ => return Vec::new(),
+    };
+    let mut titles: Vec<String> = Vec::new();
+    for part in String::from_utf8_lossy(&out.stdout).split(',') {
+        let title = part.trim().to_string();
+        if !title.is_empty() && !titles.contains(&title) && titles.len() < 60 {
+            titles.push(title);
+        }
+    }
+    titles
 }
 #[cfg(windows)]
 fn activate_app(aumid: &str) -> Result<(), String> {
@@ -2200,27 +2330,20 @@ pub async fn app_control(
             }
         }
         "focus" => {
-            #[cfg(not(windows))]
-            {
-                return Err(platform_unsupported_logged("window_focus"));
+            let matched = focus_window_by_title(&tgt);
+            if matched.is_empty() {
+                return Err(format!("APP_FOCUS_NO_WINDOW: no window title contains \"{tgt}\""));
             }
-            #[cfg(windows)]
-            {
-                let matched = focus_window_by_title(&tgt);
-                if matched.is_empty() {
-                    return Err(format!("APP_FOCUS_NO_WINDOW: no window title contains \"{tgt}\""));
-                }
-                if matched.len() > 1 {
-                    let top: Vec<String> = matched.iter().take(5).cloned().collect();
-                    return Err(format!(
-                        "APP_FOCUS_AMBIGUOUS: \"{tgt}\" matches {} windows: {}. Ask the user which one.",
-                        matched.len(),
-                        top.join("; ")
-                    ));
-                }
-                result.matched_windows = matched;
-                result.detail = format!("focused {}", result.matched_windows[0]);
+            if matched.len() > 1 {
+                let top: Vec<String> = matched.iter().take(5).cloned().collect();
+                return Err(format!(
+                    "APP_FOCUS_AMBIGUOUS: \"{tgt}\" matches {} windows: {}. Ask the user which one.",
+                    matched.len(),
+                    top.join("; ")
+                ));
             }
+            result.matched_windows = matched;
+            result.detail = format!("focused {}", result.matched_windows[0]);
         }
         "terminate" => {
             let img = tgt.trim();
@@ -2468,9 +2591,122 @@ fn focus_window_by_title(needle: &str) -> Vec<String> {
     found.into_iter().take(10).map(|(_, t)| t).collect()
 }
 #[cfg(not(target_os = "windows"))]
-#[allow(dead_code)]
-fn focus_window_by_title(_needle: &str) -> Vec<String> {
-    Vec::new()
+fn focus_window_by_title(needle: &str) -> Vec<String> {
+    #[cfg(target_os = "linux")]
+    {
+        return linux_focus_window_by_title(needle);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return macos_focus_window_by_title(needle);
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        Vec::new()
+    }
+}
+#[cfg(target_os = "linux")]
+fn linux_focus_window_by_title(needle: &str) -> Vec<String> {
+    let needle_low = needle.to_lowercase();
+    let mut found: Vec<(String, String)> = Vec::new();
+    if let Ok(out) = std::process::Command::new("wmctrl").arg("-l").output() {
+        if out.status.success() {
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                let mut parts = line.split_whitespace();
+                let Some(id) = parts.next() else { continue; };
+                let mut skipped = 0;
+                let mut title_parts: Vec<&str> = Vec::new();
+                for part in parts {
+                    if skipped < 2 {
+                        skipped += 1;
+                        continue;
+                    }
+                    title_parts.push(part);
+                }
+                let title = title_parts.join(" ");
+                if !title.is_empty() && title.to_lowercase().contains(&needle_low) {
+                    found.push((id.to_string(), title));
+                }
+            }
+        }
+    }
+    if found.is_empty() {
+        if let Ok(out) = std::process::Command::new("xdotool")
+            .args(["search", "--onlyvisible", "--name", needle])
+            .output()
+        {
+            if out.status.success() {
+                for id in String::from_utf8_lossy(&out.stdout).lines().map(str::trim).filter(|s| !s.is_empty()) {
+                    let title = std::process::Command::new("xdotool")
+                        .args(["getwindowname", id])
+                        .output()
+                        .ok()
+                        .filter(|o| o.status.success())
+                        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                        .filter(|t| !t.is_empty())
+                        .unwrap_or_else(|| id.to_string());
+                    found.push((id.to_string(), title));
+                }
+            }
+        }
+    }
+    if found.is_empty() {
+        return Vec::new();
+    }
+    found.sort_by(|a, b| {
+        let ae = a.1.to_lowercase() == needle_low;
+        let be = b.1.to_lowercase() == needle_low;
+        be.cmp(&ae).then_with(|| a.0.cmp(&b.0))
+    });
+    if found.len() == 1 {
+        let (id, title) = found[0].clone();
+        if let Ok(out) = std::process::Command::new("wmctrl").args(["-ia", id.as_str()]).status() {
+            if out.success() {
+                return vec![title];
+            }
+        }
+        if let Ok(out) = std::process::Command::new("xdotool").args(["windowactivate", id.as_str()]).status() {
+            if out.success() {
+                return vec![title];
+            }
+        }
+        return Vec::new();
+    }
+    found.into_iter().take(10).map(|(_, title)| title).collect()
+}
+#[cfg(target_os = "macos")]
+fn macos_focus_window_by_title(needle: &str) -> Vec<String> {
+    let escaped = needle.replace('\\', "\\\\").replace('"', "\\\"");
+    let script = format!(
+        "tell application \"System Events\"\nset hits to {{}}\nrepeat with p in (every process whose visible is true)\ntry\nrepeat with w in (every window of p)\nif (name of w as text) contains \"{escaped}\" then set end of hits to (name of p as text) & \"||\" & (name of w as text)\nend repeat\nend try\nend repeat\nreturn hits\nend tell"
+    );
+    let out = match std::process::Command::new("osascript").args(["-e", script.as_str()]).output() {
+        Ok(out) if out.status.success() => out,
+        _ => return Vec::new(),
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut found: Vec<(String, String)> = Vec::new();
+    for item in text.split(", ") {
+        let Some((app, title)) = item.trim().split_once("||") else { continue; };
+        if !title.trim().is_empty() {
+            found.push((app.trim().to_string(), title.trim().to_string()));
+        }
+    }
+    if found.is_empty() {
+        return Vec::new();
+    }
+    if found.len() == 1 {
+        let (app, title) = found[0].clone();
+        let escaped_app = app.replace('\\', "\\\\").replace('"', "\\\"");
+        let activate = format!("tell application \"System Events\" to set frontmost of process \"{escaped_app}\" to true");
+        if let Ok(out) = std::process::Command::new("osascript").args(["-e", activate.as_str()]).status() {
+            if out.success() {
+                return vec![title];
+            }
+        }
+        return Vec::new();
+    }
+    found.into_iter().take(10).map(|(_, title)| title).collect()
 }
 #[cfg(target_os = "windows")]
 fn terminate_process(needle: &str) -> usize {

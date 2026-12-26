@@ -170,7 +170,7 @@ Existing Summary: ${session.summary?.text || 'none'}`;
         onThought: () => {},
       },
       {
-
+        background: true,
         disableTools: true,
 
 
@@ -379,7 +379,7 @@ Respond ONLY with a JSON object in this exact schema:
         onThought: () => {},
       },
       {
-
+        background: true,
         disableTools: true,
       },
     );

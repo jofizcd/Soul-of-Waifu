@@ -133,7 +133,7 @@
       onpointerdown={() => startHold(-1)}
       onpointerup={stopHold}
       onpointerleave={stopHold}
-      class="flex-1 flex items-center justify-center text-white/50 hover:text-white hover:bg-white/10 active:bg-white/15 transition-colors cursor-pointer border-t border-white/10"
+      class="flex-1 flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-white/[0.06] active:bg-white/[0.1] transition-colors cursor-pointer border-t border-white/10"
     >
       <ChevronDown class="w-3.5 h-3.5" />
     </button>

@@ -136,6 +136,67 @@ function largestComponent(mask: Uint8Array, w: number, h: number): { box: Box; c
   return best;
 }
 
+function refinePortraitFeatures(bitmap: ImageBitmap, head: Box, left: Box, right: Box, mouth: Box, tall = false) {
+  const scale = Math.min(1, 420 / head.w);
+  const canvas = document.createElement('canvas');
+  const w = canvas.width = Math.round(head.w * scale);
+  const h = canvas.height = Math.round(head.h * scale);
+  if (w < 72 || h < 72 || h > 1024) return;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return;
+  ctx.drawImage(bitmap, head.x, head.y, head.w, head.h, 0, 0, w, h);
+  const data = ctx.getImageData(0, 0, w, h).data;
+  function feature(x0: number, x1: number, y0: number, y1: number, radius: number) {
+    const rows = new Float64Array(h);
+    const centers = new Float64Array(h);
+    const top = Math.floor(y0 * h);
+    const bottom = Math.ceil(y1 * h);
+    for (let y = top; y < bottom; y++) {
+      for (let x = Math.floor(x0 * w); x < x1 * w; x++) {
+        const i = (y * w + x) * 4;
+        const darkness = Math.max(0, 160 - (data[i] + 2 * data[i + 1] + data[i + 2]) / 4) * data[i + 3] / 255;
+        const below=i+Math.round(h*(radius > .01 ? .071 : .02))*w*4;
+        const contrast=Math.max(0,Math.min(1,(data[below+1]-data[i+1]-25)/105));
+        const score=darkness*contrast*(radius>.01?Math.max(.06,1-Math.abs(data[i]-data[i+2])/74):1);
+        rows[y] += score;
+        centers[y] += x * score;
+      }
+    }
+    const r = Math.max(1, Math.round(h * radius));
+    let best = 0, cx = 0, cy = 0;
+    for (let y = top; y < bottom; y++) {
+      let mass = 0, sx = 0, sy = 0;
+      for (let k = Math.max(top, y - r); k <= Math.min(bottom - 1, y + r); k++) {
+        mass += rows[k];
+        sx += centers[k];
+        sy += rows[k] * k;
+      }
+      if (mass > best) { best = mass; cx = sx / mass; cy = sy / mass; }
+    }
+    return { x: head.x + cx / scale, y: head.y + cy / scale, strength: best / (w * (2 * r + 1)) };
+  }
+  const a = feature(0.23, 0.46, tall ? 0.51 : 0.32, tall ? 0.68 : 0.59, 0.035);
+  const b = feature(0.54, 0.77, tall ? 0.51 : 0.32, tall ? 0.68 : 0.59, 0.035);
+  const distance = b.x - a.x;
+  if (Math.min(a.strength, b.strength) < 1.5 || Math.abs(a.y - b.y) > head.h * 0.065 ||
+      distance < head.w * 0.22 || distance > head.w * 0.51) return;
+  for (const [box, center] of [[left,a], [right,b]] as const) {
+    box.w = Math.min(box.w, distance * 0.59);
+    box.x = center.x - box.w / 2;
+    box.h = Math.min(box.h,distance*.36);
+    box.y = center.y - box.h * .34;
+  }
+  const midX = ((a.x + b.x) / 2 - head.x) / head.w;
+  const midY = ((a.y + b.y) / 2 - head.y) / head.h;
+  const lip = feature(midX - 0.065, midX + 0.065, midY + 0.15, Math.min(0.87, midY + 0.267), 0.007);
+  if (lip.strength > 0.15 && lip.y > Math.max(a.y,b.y) + head.h * 0.105) {
+    mouth.w = Math.min(mouth.w, distance * 0.52);
+    mouth.h = Math.min(mouth.h, head.h * 0.06);
+    mouth.x = lip.x - mouth.w / 2;
+    mouth.y = lip.y - mouth.h / 2;
+  }
+}
+
 function analyzeSkin(bmp: ImageBitmap): PortraitAnalysis | null {
   const { canvas, scale } = drawScaled(bmp, 192);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -171,7 +232,8 @@ function analyzeSkin(bmp: ImageBitmap): PortraitAnalysis | null {
     }
     rowWidth[ry] = maxX >= minX ? maxX - minX + 1 : 0;
   }
-  const band = Math.max(4, Math.round(raw.h * 0.32));
+  const tall = raw.h > raw.w * 2.4 && raw.h > h * 0.65;
+  const band = Math.min(raw.h, Math.max(4, Math.round(tall ? raw.w * 0.46 : raw.h * 0.32)));
   let faceW = 0;
   for (let ry = 0; ry < band; ry++) faceW = Math.max(faceW, rowWidth[ry]);
   if (faceW < raw.w * 0.35) faceW = raw.w * 0.72;
@@ -187,10 +249,11 @@ function analyzeSkin(bmp: ImageBitmap): PortraitAnalysis | null {
   const hb = clampBox(head, bmp.width, bmp.height);
   const eyeW = hb.w * 0.23;
   const eyeH = hb.h * 0.11;
-  const eyeY = hb.y + hb.h * 0.44;
+  const eyeY = hb.y + hb.h * (tall ? 0.53 : 0.44);
   const eyeL: Box = { x: hb.x + hb.w * 0.28 - eyeW / 2, y: eyeY, w: eyeW, h: eyeH };
   const eyeR: Box = { x: hb.x + hb.w * 0.72 - eyeW / 2, y: eyeY, w: eyeW, h: eyeH };
-  const mouth: Box = { x: hb.x + hb.w * 0.5 - hb.w * 0.13, y: hb.y + hb.h * 0.7, w: hb.w * 0.26, h: hb.h * 0.09 };
+  const mouth: Box = { x: hb.x + hb.w * 0.5 - hb.w * 0.13, y: hb.y + hb.h * (tall ? 0.76 : 0.7), w: hb.w * 0.26, h: hb.h * 0.09 };
+  refinePortraitFeatures(bmp, hb, eyeL, eyeR, mouth, tall);
   const aspect = hb.h / Math.max(1, hb.w);
   const aspectBonus = aspect > 0.9 && aspect < 1.9 ? 0.12 : 0;
   const confidence = Math.max(0.25, Math.min(0.82, 0.34 + (skin / Math.max(1, opaque)) * 0.3 + aspectBonus));
@@ -448,6 +511,7 @@ export function anchorsFromAnalysis(a: PortraitAnalysis, w: number, h: number): 
     eyeContours,
     mouth: [a.mouthBox[0], a.mouthBox[1], a.mouthBox[0] + a.mouthBox[2], a.mouthBox[1] + a.mouthBox[3]],
     mouthLine,
+    mouthCenter: [mouthLine.cx, mouthLine.cy],
     mouthCut: { w: clampMouthCut(a.mouthCutW), h: clampMouthCut(a.mouthCutH) },
     jaw: { top: hy + hh * 0.62, chin: hy + hh },
     chest: {

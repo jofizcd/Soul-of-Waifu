@@ -374,6 +374,22 @@ export interface ChubSearchResult {
   has_more: boolean;
   total_count: number;
 }
+export interface TagSuggestion {
+  name: string;
+  project_count: number;
+  category?: string;
+}
+export interface BotbooruAccount {
+  id?: number | null;
+  username: string;
+  show_nsfw: boolean;
+  show_nsfl: boolean;
+  use_tag_weights: boolean;
+}
+export interface BotbooruAuthResult {
+  token: string;
+  account: BotbooruAccount;
+}
 export interface SoulRegistryEntry {
   name: string;
   author: string;
@@ -519,6 +535,20 @@ export interface VisualModelEntry {
   path: string;
   hasModel: boolean;
 }
+export interface GgufModelMetadata {
+  modelName?: string;
+  architecture?: string;
+  quantization?: string;
+  contextLength?: number;
+  blockCount?: number;
+  embeddingLength?: number;
+  headCount?: number;
+  headCountKv?: number;
+  tokenizerType?: string;
+  hasChatTemplate?: boolean;
+  fileSize?: number;
+  ggufVersion?: number;
+}
 export interface LocalGgufModelItem {
   id: string;
   fileName: string;
@@ -527,6 +557,7 @@ export interface LocalGgufModelItem {
   sizeFormatted: string;
   quantization: string;
   isLoaded: boolean;
+  gguf?: GgufModelMetadata;
 }
 export interface LocalServerLaunchConfig {
   modelPath: string;
@@ -552,6 +583,7 @@ export interface LocalServerLaunchConfig {
   port?: number;
   mainGpu?: number;
   tensorSplit?: string;
+  isolateBackgroundSlots?: boolean;
 }
 export interface LocalServerStatus {
   launchArgs?: string[];
@@ -570,6 +602,8 @@ export interface LocalServerStatus {
   promptProgress?: number;
   processedTokens?: number;
   stderrTail?: string;
+  slotIsolationActive?: boolean;
+  slotCount?: number;
 }
 export interface SseChatChunk {
   id: string;

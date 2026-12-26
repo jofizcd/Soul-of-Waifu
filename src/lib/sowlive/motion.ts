@@ -24,7 +24,10 @@ function numKeys(keys: SowMotionKey[]): Array<{ t: number; v: number; ease: SowM
 }
 
 export function evalNumberTrack(keys: SowMotionKey[], time: number): number | null {
-  const ks = numKeys(keys);
+  return sampleNumbers(numKeys(keys), time);
+}
+
+function sampleNumbers(ks: ReturnType<typeof numKeys>, time: number): number | null {
   if (ks.length === 0) return null;
   if (time <= ks[0].t) return ks[0].v;
   for (let i = 0; i < ks.length - 1; i++) {
@@ -40,16 +43,25 @@ export function evalNumberTrack(keys: SowMotionKey[], time: number): number | nu
 }
 
 export function evalLayerTrack(keys: SowMotionKey[], time: number): Partial<LayerSRT> | null {
-  let hits = 0;
-  const acc: Record<string, number> = {};
-  for (const f of LAYER_SRT_FIELDS) {
+  return sampleLayer(prepareLayer(keys), time);
+}
+
+function prepareLayer(keys: SowMotionKey[]) {
+  return LAYER_SRT_FIELDS.map(f => {
     const sub = keys.map((k) => {
       const v = k.v as Record<string, number>;
       const n = typeof v === 'object' && v !== null ? Number(v[f]) : NaN;
       return { t: Number(k.t) || 0, v: n, ease: k.ease };
     }).filter((k) => Number.isFinite(k.v));
-    if (sub.length === 0) continue;
-    const val = evalNumberTrack(sub as SowMotionKey[], time);
+    return {f, values: numKeys(sub as SowMotionKey[])};
+  }).filter(channel => channel.values.length);
+}
+
+function sampleLayer(channels: ReturnType<typeof prepareLayer>, time: number) {
+  let hits = 0;
+  const acc: Record<string, number> = {};
+  for (const {f, values} of channels) {
+    const val = sampleNumbers(values, time);
     if (val !== null) {
       acc[f] = val;
       hits++;
@@ -139,14 +151,16 @@ export function emptyMotionOutput(): MotionOutput {
 }
 
 export class MotionMixer {
-  private active: ActiveMotion[] = [];
-  private firedEvents = new Map<string, number>();
+  private active: Array<ActiveMotion & {
+    duration: number;
+    tracks: Array<{track: SowMotionTrack; numbers: ReturnType<typeof numKeys>; layer: ReturnType<typeof prepareLayer>}>;
+  }> = [];
   speed = 1;
   onEvent: ((id: string, value: string) => void) | null = null;
 
   clear(): void {
     this.active = [];
-    this.firedEvents.clear();
+
   }
 
   stop(id: string): void {
@@ -163,27 +177,21 @@ export class MotionMixer {
     const priority = Math.max(0, Math.min(9, Math.round(opts.priority ?? motion.priority ?? 1)));
     for (const a of this.active) {
       if (a.id === id) {
-        a.motion = motion;
-        a.cursor = 0;
-        a.prevCursor = -1;
-        a.target = 1;
-        a.weight = Math.max(a.weight, 0.001);
-        a.priority = priority;
-        a.groups = motion.groups || [];
-        a.loop = opts.loop ?? !!motion.loop;
-        a.done = false;
-        for (const k of this.firedEvents.keys()) {
-          if (k.startsWith(id + ':')) this.firedEvents.delete(k);
-        }
-        return;
+        if (a.target > 0 && !a.done && a.loop && a.motion === motion && (opts.loop ?? motion.loop)) return;
+        a.target = 0;
       }
-    }
-    for (const a of this.active) {
       if (a.priority < priority && a.target > 0) a.target = 0;
+      if (a.priority === priority && a.target && a.groups.some(group => motion.groups?.includes(group))) a.target = 0;
     }
     this.active.push({
       id,
       motion,
+      duration: motionDuration(motion),
+      tracks: motion.tracks.map(track => ({
+        track,
+        numbers: ['bone','part','param','effect'].includes(track.target) ? numKeys(track.keys) : [],
+        layer: track.target === 'layer' ? prepareLayer(track.keys) : []
+      })),
       cursor: 0,
       prevCursor: -1,
       weight: 0.001,
@@ -198,7 +206,7 @@ export class MotionMixer {
   update(dt: number): MotionOutput {
     const out = emptyMotionOutput();
     const step = Math.max(0.001, Math.min(0.1, dt)) * Math.max(0.05, Math.min(4, this.speed || 1));
-    const byPriority = [...this.active].sort((a, b) => a.priority - b.priority);
+    const byPriority = this.active;
     for (const a of byPriority) {
       const fadeIn = Math.max(0.05, Number(a.motion.fadeIn) || 0.3);
       const fadeOut = Math.max(0.05, Number(a.motion.fadeOut) || 0.4);
@@ -208,68 +216,76 @@ export class MotionMixer {
       if (a.target === 0 && a.weight <= 0.002) a.weight = 0;
     }
     this.active = this.active.filter((a) => a.weight > 0.0005 || a.target > 0);
-    const ordered = [...this.active].sort((a, b) => a.priority - b.priority);
+    const ordered = this.active.sort((a, b) => a.priority - b.priority);
     for (const a of ordered) {
-      if (a.weight <= 0.001) continue;
-      const dur = motionDuration(a.motion);
+      if (a.weight <= 0.001 || (a.cursor === 0 && a.prevCursor === -1 && a.target === 0)) continue;
+      const dur = a.duration;
       const motionStep = step * Math.max(0.25, Math.min(4, Number(a.motion.speed) || 1));
-      a.prevCursor = a.cursor;
-      a.cursor += motionStep;
+      a.prevCursor = a.cursor === 0 && a.prevCursor === -1 ? -1 : a.cursor;
+      if (!a.done && a.target > 0) a.cursor += motionStep;
+      const wrapped = a.loop && a.cursor >= dur;
       if (a.loop && dur > 0) {
         if (a.cursor >= dur) {
           a.cursor = a.cursor % dur;
-          for (const k of this.firedEvents.keys()) {
-            if (k.startsWith(a.id + ':')) this.firedEvents.delete(k);
-          }
         }
-        const loopFade = a.motion.loopFade !== false;
-        if (loopFade && a.cursor > dur - 0.25) continue;
-      } else if (a.cursor > dur + 0.6) {
+      } else if (a.cursor >= dur) {
+        a.done = true;
         a.target = 0;
-        continue;
+        a.cursor = dur;
       }
       const t = a.cursor;
-      const w = a.weight;
-      for (const tr of a.motion.tracks || []) {
+      const span = a.loop && a.motion.loopFade !== false ? Math.min(0.25, dur / 3) : 0;
+      const mix = span > 0 ? ease01('smooth', Math.max(0, (t - dur + span) / span)) : 0;
+      const w = ease01('smooth', a.weight);
+      const blend = (v: number, start: number | null) => v + ((start ?? v) - v) * mix;
+      for (const {track:tr, numbers, layer} of a.tracks) {
         if (tr.mute) continue;
-        if (tr.target === 'param') {
-          const v = evalNumberTrack(tr.keys, t);
-          if (v === null) continue;
-          if (w >= (out.paramWeights.get(tr.id) ?? -1)) {
-            out.params[tr.id] = v;
-            out.paramWeights.set(tr.id, w);
-          }
-        } else if (tr.target === 'layer') {
-          const part = evalLayerTrack(tr.keys, t);
+        const id = tr.id;
+        if (tr.target === 'layer') {
+          const part = sampleLayer(layer, t);
           if (!part) continue;
-          if (w >= (out.layerWeights.get(tr.id) ?? -1)) {
-            out.layers.set(tr.id, { ...part });
-            out.layerWeights.set(tr.id, w);
+          const start = mix ? sampleLayer(layer, 0) : null;
+          const old = out.layers.get(id) ?? {};
+          const prev = out.layerWeights.get(id) ?? 0;
+          const total = prev + w;
+          for (const f of LAYER_SRT_FIELDS) {
+            const v = part[f];
+            if (v === undefined && old[f] === undefined) continue;
+            const base = IDENTITY_SRT[f];
+            old[f] = ((old[f] ?? base) * prev + blend(v ?? base, start?.[f] ?? null) * w) / total;
           }
-        } else if (tr.target === 'part') {
-          const v = evalNumberTrack(tr.keys, t);
-          if (v === null) continue;
-          out.parts.set(tr.id, (out.parts.get(tr.id) ?? 0) + v * w);
-        } else if (tr.target === 'bone') {
-          const v = evalNumberTrack(tr.keys, t);
-          if (v === null) continue;
-          out.bones.set(tr.id, (out.bones.get(tr.id) ?? 0) + v * w);
-          out.boneWeights.set(tr.id, Math.max(out.boneWeights.get(tr.id) ?? 0, w));
+          out.layers.set(id, old);
+          out.layerWeights.set(id, total);
         } else if (tr.target === 'ik') {
           const v = evalIkTrack(tr.keys, t);
           if (!v) continue;
-          if (w >= (out.ik.get(tr.id)?.weight ?? -1)) {
-            out.ik.set(tr.id, { x: v.x, y: v.y, weight: v.weight * w });
-          }
-        } else if (tr.target === 'effect') {
-          const v = evalNumberTrack(tr.keys, t);
-          if (v === null) continue;
-          out.effects.set(tr.id, Math.max(out.effects.get(tr.id) ?? 0, Math.min(1, v * w)));
+          const start = mix ? evalIkTrack(tr.keys, 0) : null;
+          const old = out.ik.get(id);
+          const weight = blend(v.weight, start?.weight ?? null) * w;
+          const total = (old?.weight ?? 0) + weight;
+          if (total > 0) out.ik.set(id, {
+            x: ((old ? old.x * old.weight : 0) + blend(v.x, start?.x ?? null) * weight) / total,
+            y: ((old ? old.y * old.weight : 0) + blend(v.y, start?.y ?? null) * weight) / total,
+            weight: total
+          });
+        } else if (tr.target !== 'event') {
+          const raw = sampleNumbers(numbers, t);
+          if (raw === null) continue;
+          const v = blend(raw, mix ? sampleNumbers(numbers, 0) : null);
+          if (tr.target === 'param') {
+            const prev = out.paramWeights.get(id) ?? 0;
+            out.params[id] = ((out.params[id] ?? 0) * prev + v * w) / (prev + w);
+            out.paramWeights.set(id, prev + w);
+          } else if (tr.target === 'bone') {
+            out.bones.set(id, (out.bones.get(id) ?? 0) + v * w);
+            out.boneWeights.set(id, (out.boneWeights.get(id) ?? 0) + w);
+          } else if (tr.target === 'part') out.parts.set(id, (out.parts.get(id) ?? 0) + v * w);
+          else if (tr.target === 'effect') out.effects.set(id, Math.max(out.effects.get(id) ?? 0, Math.min(1, v * w)));
         } else if (tr.target === 'event') {
           const prev = a.prevCursor;
           for (const k of tr.keys) {
             const kt = Number(k.t) || 0;
-            if (kt > prev && kt <= t) {
+            if (wrapped ? kt > prev || kt <= t : kt > prev && kt <= t) {
               const value = typeof k.v === 'string' ? k.v : String((k.v as Record<string, unknown>)?.value ?? '');
               out.events.push({ id: tr.id, value });
               try {
@@ -280,7 +296,25 @@ export class MotionMixer {
         }
       }
     }
+    for (const [id, weight] of out.boneWeights) {
+      if (weight > 1) {
+        out.bones.set(id, out.bones.get(id)! / weight);
+        out.boneWeights.set(id, 1);
+      }
+    }
+    for (const weights of [out.paramWeights, out.layerWeights]) {
+      for (const [id, weight] of weights) if (weight > 1) weights.set(id, 1);
+    }
+    for (const target of out.ik.values()) target.weight = Math.min(1, target.weight);
     return out;
+  }
+
+  position(id: string): number | null {
+    for (let i = this.active.length - 1; i >= 0; i--) {
+      const current = this.active[i];
+      if (current.id === id && current.target > 0) return current.cursor;
+    }
+    return null;
   }
 
   weights(): Record<string, number> {
@@ -422,8 +456,9 @@ export function presetMotions(): SowMotionFile[] {
       Type: 'SoWLive Motion', name: 'wave', duration: 2.2, fps: 60, loop: false,
       fadeIn: 0.3, fadeOut: 0.5, groups: ['tap', 'greet'], priority: 2,
       tracks: [
-        { target: 'bone', id: 'upperarm_R', keys: [key(0, 0), key(0.45, -105, 'out'), key(0.9, -72), key(1.35, -105, 'inout'), key(2.0, 0)] },
-        { target: 'bone', id: 'forearm_R', keys: [key(0, 0), key(0.45, -18, 'out'), key(0.9, -6), key(1.35, -18, 'inout'), key(2.0, 0)] },
+        { target: 'bone', id: 'upperarm_R', keys: [key(0, 0), key(0.52, -42), key(1.42, -39), key(2.12, 0)] },
+        { target: 'bone', id: 'forearm_R', keys: [key(0, 0), key(0.12, -6), key(0.58, -119), key(0.84, -108), key(1.12, -122), key(1.4, -109), key(1.62, -98), key(2.16, 0)] },
+        { target: 'bone', id: 'hand_R', keys: [key(0, 0), key(0.46, 8), key(0.67, -16), key(0.94, 13), key(1.2, -15), key(1.48, 10), key(1.9, 0)] },
         { target: 'param', id: 'SowMouthForm', keys: [key(0, 0), key(0.5, 0.55), key(1.8, 0.55), key(2.2, 0)] },
         { target: 'param', id: 'SowEyeLSmile', keys: [key(0, 0), key(0.5, 0.4), key(1.8, 0.4), key(2.2, 0)] },
         { target: 'param', id: 'SowEyeRSmile', keys: [key(0, 0), key(0.5, 0.4), key(1.8, 0.4), key(2.2, 0)] },
@@ -467,7 +502,9 @@ export function presetMotions(): SowMotionFile[] {
       Type: 'SoWLive Motion', name: 'reach', duration: 2.0, fps: 60, loop: false,
       fadeIn: 0.2, fadeOut: 0.45, groups: ['gesture', 'greet'], priority: 2,
       tracks: [
-        { target: 'ik', id: 'arm_R', keys: [key(0, { x: 0.72, y: 0.62, weight: 0 }), key(0.5, { x: 0.86, y: 0.32, weight: 1 }, 'out'), key(1.4, { x: 0.86, y: 0.32, weight: 1 }), key(2.0, { x: 0.72, y: 0.62, weight: 0 })] },
+        { target: 'bone', id: 'upperarm_R', keys: [key(0, 0), key(0.55, -29), key(1.34, -26), key(1.94, 0)] },
+        { target: 'bone', id: 'forearm_R', keys: [key(0, 0), key(0.36, -52), key(0.69, -40), key(1.4, -42), key(2, 0)] },
+        { target: 'bone', id: 'hand_R', keys: [key(0, 0), key(0.38, 12), key(0.72, -7), key(1.45, -5), key(1.92, 0)] },
         { target: 'param', id: 'SowAngleX', keys: [key(0, 0), key(0.5, 5), key(1.4, 5), key(2.0, 0)] },
       ],
     },
@@ -475,32 +512,11 @@ export function presetMotions(): SowMotionFile[] {
       Type: 'SoWLive Motion', name: 'arms_crossed', duration: 2.2, fps: 60, loop: false,
       fadeIn: 0.25, fadeOut: 0.5, groups: ['gesture', 'react'], priority: 2,
       tracks: [
-        { target: 'bone', id: 'upperarm_L', keys: [key(0, 0), key(0.5, 38, 'out'), key(1.6, 36), key(2.2, 0)] },
-        { target: 'bone', id: 'forearm_L', keys: [key(0, 0), key(0.5, -78, 'out'), key(1.6, -74), key(2.2, 0)] },
-        { target: 'bone', id: 'upperarm_R', keys: [key(0, 0), key(0.5, -38, 'out'), key(1.6, -36), key(2.2, 0)] },
-        { target: 'bone', id: 'forearm_R', keys: [key(0, 0), key(0.5, 78, 'out'), key(1.6, 74), key(2.2, 0)] },
+        { target: 'bone', id: 'upperarm_L', keys: [key(0, 0), key(0.5, 7, 'inout'), key(1.6, 5), key(2.2, 0)] },
+        { target: 'bone', id: 'forearm_L', keys: [key(0, 0), key(0.5, -126, 'inout'), key(1.6, -124), key(2.2, 0)] },
+        { target: 'bone', id: 'upperarm_R', keys: [key(0, 0), key(0.5, -7, 'inout'), key(1.6, -5), key(2.2, 0)] },
+        { target: 'bone', id: 'forearm_R', keys: [key(0, 0), key(0.5, 126, 'inout'), key(1.6, 124), key(2.2, 0)] },
         { target: 'param', id: 'SowAngleZ', keys: [key(0, 0), key(0.5, 2.5), key(1.7, 2), key(2.2, 0)] },
-      ],
-    },
-    {
-      Type: 'SoWLive Motion', name: 'stomp', duration: 1.2, fps: 60, loop: false,
-      fadeIn: 0.1, fadeOut: 0.3, groups: ['react', 'gesture'], priority: 3,
-      tracks: [
-        { target: 'bone', id: 'spine', keys: [key(0, 0), key(0.25, 4, 'out'), key(0.55, -2, 'in'), key(1.2, 0)] },
-        { target: 'bone', id: 'shoulder_L', keys: [key(0, 0), key(0.25, -6, 'out'), key(0.55, 2, 'in'), key(1.2, 0)] },
-        { target: 'bone', id: 'shoulder_R', keys: [key(0, 0), key(0.25, 6, 'out'), key(0.55, -2, 'in'), key(1.2, 0)] },
-        { target: 'param', id: 'SowBodyAngleY', keys: [key(0, 0), key(0.3, -3.5), key(0.6, 2), key(1.2, 0)] },
-        { target: 'param', id: 'SowBrowLAngle', keys: [key(0, 0), key(0.25, 0.5), key(0.9, 0.45), key(1.2, 0)] },
-        { target: 'param', id: 'SowBrowRAngle', keys: [key(0, 0), key(0.25, 0.5), key(0.9, 0.45), key(1.2, 0)] },
-      ],
-    },
-    {
-      Type: 'SoWLive Motion', name: 'kick', duration: 1.6, fps: 60, loop: false,
-      fadeIn: 0.15, fadeOut: 0.35, groups: ['gesture', 'react'], priority: 2,
-      tracks: [
-        { target: 'bone', id: 'upperarm_R', keys: [key(0, 0), key(0.35, -42, 'out'), key(0.75, -12), key(1.2, 2), key(1.6, 0)] },
-        { target: 'bone', id: 'forearm_R', keys: [key(0, 0), key(0.35, 34, 'out'), key(0.75, 8), key(1.6, 0)] },
-        { target: 'param', id: 'SowAngleZ', keys: [key(0, 0), key(0.35, -5), key(1.2, -3), key(1.6, 0)] },
       ],
     },
     {
@@ -641,8 +657,8 @@ export function presetMotions(): SowMotionFile[] {
       Type: 'SoWLive Motion', name: 'angry_shake', duration: 1.5, fps: 60, loop: false,
       fadeIn: 0.15, fadeOut: 0.35, groups: ['tap', 'react'], priority: 2,
       tracks: [
-        { target: 'param', id: 'SowAngleX', keys: [key(0, 0), key(0.22, -12.0, 'out'), key(0.50, 11.0, 'inout'), key(0.80, -7.0), key(1.10, 4.0), key(1.5, 0)] },
-        { target: 'param', id: 'SowAngleZ', keys: [key(0, 0), key(0.22, 4.0), key(0.50, -3.5), key(0.80, 2.0), key(1.5, 0)] },
+        { target: 'param', id: 'SowAngleX', keys: [key(0, 0), key(0.52, -1.6), key(1.05, -1.3), key(1.5, 0)] },
+        { target: 'param', id: 'SowAngleZ', keys: [key(0, 0), key(0.55, 0.85), key(1.05, 0.6), key(1.5, 0)] },
         { target: 'param', id: 'SowShoulderY', keys: [key(0, 0), key(0.22, 0.5), key(1.10, 0.45), key(1.5, 0)] },
         { target: 'param', id: 'SowBrowLAngle', keys: [key(0, 0), key(0.20, 0.75), key(1.10, 0.75), key(1.5, 0)] },
         { target: 'param', id: 'SowBrowRAngle', keys: [key(0, 0), key(0.20, 0.75), key(1.10, 0.75), key(1.5, 0)] },

@@ -39,6 +39,7 @@
     slots = [],
     activeBone = '',
     onBonePick = null,
+    localAngles = {},
     onBoneRotate = null,
     onIkMove = null,
     onSlotMove = null,
@@ -67,6 +68,7 @@
     slots?: Array<{ id: string; x: number; y: number }>;
     activeBone?: string;
     onBonePick?: ((id: string | null) => void) | null;
+    localAngles?: Record<string, number>;
     onBoneRotate?: ((id: string, angleDeg: number) => void) | null;
     onIkMove?: ((id: string, x: number, y: number) => void) | null;
     onSlotMove?: ((id: string, x: number, y: number) => void) | null;
@@ -82,7 +84,7 @@
   let slotPoints = $state<Array<{ id: string; x: number; y: number }>>([]);
   let boneDrag: { id: string; startAngle: number; startPointer: number; cx: number; cy: number } | null = null;
   let ikDrag: string | null = null;
-  let slotDrag: string | null = null;
+  let slotDrag = $state<string | null>(null);
   let selectionTimer: ReturnType<typeof setInterval> | null = null;
   let layerDrag: { id: string; x: number; y: number } | null = null;
   let handleDrag:
@@ -104,11 +106,11 @@
       slotPoints = [];
       return;
     }
-    bonePoints = renderer.boneScreenPoints();
+    if (boneMode !== 'bind' || !bonePoints.length) bonePoints = renderer.boneScreenPoints();
     ikPoints = boneMode === 'pose' ? renderer.ikScreenTargets() : [];
     if (boneMode === 'bind' && slots.length > 0) {
       slotPoints = slots.map((s) => {
-        const [x, y] = renderer!.modelToScreen(s.x, s.y);
+        const [x, y] = pendingSlot?.id === s.id ? renderer!.modelToScreen(pendingSlot.x, pendingSlot.y) : renderer!.modelToScreen(s.x, s.y);
         return { id: s.id, x, y };
       });
     } else {
@@ -130,7 +132,7 @@
     const [px, py] = pointerInWrap(event);
     boneDrag = {
       id,
-      startAngle: (bone.angle * 180) / Math.PI,
+      startAngle: localAngles[id] ?? 0,
       startPointer: (Math.atan2(py - bone.y, px - bone.x) * 180) / Math.PI,
       cx: bone.x,
       cy: bone.y,
@@ -153,7 +155,15 @@
     onBoneRotate?.(boneDrag.id, Math.round(next));
   }
 
+  let dragFrame = 0;
+  let pendingSlot: { id: string; x: number; y: number } | null = null;
+
   function endBoneDrag(): void {
+    cancelAnimationFrame(dragFrame);
+    dragFrame = 0;
+    const final = pendingSlot;
+    pendingSlot = null;
+    if (final) onSlotMove?.(final.id, final.x, final.y);
     boneDrag = null;
     ikDrag = null;
     slotDrag = null;
@@ -173,8 +183,11 @@
     event.preventDefault();
     event.stopPropagation();
     const [mx, my] = renderer.screenToModel(event.clientX, event.clientY);
-    onSlotMove?.(slotDrag, Math.round(mx), Math.round(my));
-    refreshBoneOverlay();
+    pendingSlot = { id: slotDrag, x: Math.round(mx), y: Math.round(my) };
+    if (!dragFrame) dragFrame = requestAnimationFrame(() => {
+      dragFrame = 0;
+      refreshBoneOverlay();
+    });
   }
 
   function startIkDrag(id: string, event: PointerEvent): void {
@@ -306,13 +319,17 @@
     } catch {}
   }
 
-  export async function playMotion(group: string, index = 0): Promise<boolean> {
+  export async function playMotion(group: string, index = 0, loop?: boolean): Promise<boolean> {
     if (!renderer) return false;
     try {
-      return await renderer.playMotion(group, index);
+      return await renderer.playMotion(group, index, loop);
     } catch {
       return false;
     }
+  }
+
+  export function motionPosition(id: string): number | null {
+    return renderer?.motionPosition(id) ?? null;
   }
 
   export function stopMotion(id?: string): void {
@@ -422,6 +439,10 @@
     try {
       renderer?.clearScrub();
     } catch {}
+  }
+
+  export function hidePreviewIrises(hidden: boolean): void {
+    if(renderer)renderer.previewHideIrises=hidden;
   }
 
   export function setForcedEyeState(state: import('../../sowlive/sprites').SowEyeStateId | null): void {
@@ -999,8 +1020,17 @@
       return;
     }
     refreshBoneOverlay();
-    const id = setInterval(refreshBoneOverlay, 120);
-    return () => clearInterval(id);
+    let frame = 0;
+    let lastRefresh = 0;
+    const refresh = () => {
+      if (!slotDrag && (boneMode === 'pose' || performance.now() - lastRefresh > 90)) {
+        lastRefresh = performance.now();
+        refreshBoneOverlay();
+      }
+      frame = requestAnimationFrame(refresh);
+    };
+    frame = requestAnimationFrame(refresh);
+    return () => cancelAnimationFrame(frame);
   });
 
   let lastEmotion = '';
@@ -1199,6 +1229,13 @@
   {/if}
   {#if showBones && bonePoints.length > 0}
     <svg class="pointer-events-none absolute inset-0 h-full w-full overflow-visible">
+      {#if boneMode === 'bind'}
+        {#each slotPoints as joint}
+          {@const parentId = joint.id === 'head_top' || joint.id.startsWith('shoulder_') || joint.id.startsWith('hip_') ? 'neck' : joint.id.startsWith('elbow_') ? joint.id.replace('elbow_', 'shoulder_') : joint.id.startsWith('hand_') ? joint.id.replace('hand_', 'elbow_') : ''}
+          {@const base = slotPoints.find(p => p.id === parentId)}
+          {#if base}<line x1={base.x} y1={base.y} x2={joint.x} y2={joint.y} stroke="var(--accent)" stroke-width="2" opacity=".8" />{/if}
+        {/each}
+      {:else}
       {#each bonePoints as bone (bone.id)}
         {@const parent = bone.parent ? bonePoints.find((b) => b.id === bone.parent) : null}
         {#if parent}
@@ -1213,12 +1250,13 @@
           />
         {/if}
       {/each}
+      {/if}
     </svg>
     {#if boneMode === 'bind' && slotPoints.length > 0}
       {#each slotPoints as sp (sp.id)}
         <button
           type="button"
-          class="pointer-events-auto absolute h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-black/70 bg-emerald-400 cursor-move active:cursor-grabbing hover:scale-125 transition-transform shadow-md"
+          class="pointer-events-auto absolute h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-black/70 bg-[var(--accent)] touch-none cursor-move active:cursor-grabbing hover:scale-125 transition-transform shadow-md"
           style:left="{sp.x}px"
           style:top="{sp.y}px"
           aria-label={sp.id}
@@ -1228,13 +1266,15 @@
           onpointerup={endBoneDrag}
           onpointercancel={endBoneDrag}
         ></button>
+        {#if slotDrag === sp.id}
         <span
-          class="pointer-events-none absolute -translate-x-1/2 translate-y-2.5 px-1.5 py-0.5 rounded bg-black/80 border border-emerald-400/30 text-[9px] font-mono text-emerald-300 whitespace-nowrap"
+          class="pointer-events-none absolute -translate-x-1/2 translate-y-2.5 px-1.5 py-0.5 rounded bg-black/80 border border-white/10 text-[10px] text-white/85 whitespace-nowrap"
           style:left="{sp.x}px"
           style:top="{sp.y}px"
         >
           {sp.id}
         </span>
+        {/if}
       {/each}
     {:else}
       {#each bonePoints as bone (bone.id)}
@@ -1244,7 +1284,7 @@
           style:left="{bone.x}px"
           style:top="{bone.y}px"
           aria-label={bone.id}
-          title="{bone.id} ({Math.round(bone.angle)}° · dbl-click reset)"
+          title="{bone.id} ({Math.round(localAngles[bone.id] ?? 0)}° · dbl-click reset)"
           onpointerdown={(e) => startBoneDrag(bone.id, e)}
           onpointermove={moveBoneDrag}
           onpointerup={endBoneDrag}
@@ -1257,7 +1297,7 @@
             style:left="{bone.x}px"
             style:top="{bone.y}px"
           >
-            {bone.id} · {Math.round(bone.angle)}°
+            {bone.id} · {Math.round(localAngles[bone.id] ?? 0)}°
           </span>
         {/if}
       {/each}

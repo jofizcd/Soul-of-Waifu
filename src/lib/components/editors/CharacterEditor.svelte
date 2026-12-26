@@ -830,6 +830,21 @@
       tokenStore.count(charCreatorNotes) +
       charAlternateGreetings.reduce((acc, g) => acc + tokenStore.count(g), 0)
   );
+  const characterTokensApprox = $derived(
+    [
+      charDescription,
+      charPersonality,
+      charScenario,
+      charFirstMessage,
+      charExampleMessages,
+      charCreatorNotes,
+      ...charAlternateGreetings,
+    ].some((text) => tokenStore.approximate(text))
+  );
+  const tokenText = (...texts: Array<string | null | undefined>) =>
+    `${texts.some((text) => tokenStore.approximate(text)) ? '≈' : ''}${texts.reduce((sum, text) => sum + tokenStore.count(text), 0)}`;
+  const tokenHint = (...texts: Array<string | null | undefined>) =>
+    texts.some((text) => tokenStore.approximate(text)) ? i18n.t.common.approxHint : undefined;
 
 
   let avatarFileInput: HTMLInputElement | null = $state(null);
@@ -1878,10 +1893,10 @@
       
       <div
         class="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/[0.04] border border-white/10 text-xs font-mono"
-        use:tooltip={{ text: tChar.toolbar.tokenCountTooltip, position: 'top' }}
+        use:tooltip={{ text: characterTokensApprox ? `${tChar.toolbar.tokenCountTooltip} ${i18n.t.common.approxHint}` : tChar.toolbar.tokenCountTooltip, position: 'top' }}
       >
         <Settings class="w-3.5 h-3.5 text-[var(--accent)]" />
-        <strong class="text-white font-bold">{characterTokenCount}</strong>
+        <strong class="text-white font-bold">{characterTokensApprox ? '≈' : ''}{characterTokenCount}</strong>
         <span class="text-white/60 text-[11px]">{tChar.toolbar.tokensLabel}</span>
       </div>
 
@@ -2227,8 +2242,8 @@
                   <span class="text-[11px] font-bold uppercase tracking-wider text-white/70">
                     {tChar.general.descriptionLabel}
                   </span>
-                  <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-white/[0.04] text-white/50">
-                    {tChar.general.tokensCount.replace('{count}', String(tokenStore.count(charDescription)))}
+                  <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-white/[0.04] text-white/50" title={tokenHint(charDescription)}>
+                    {tChar.general.tokensCount.replace('{count}', tokenText(charDescription))}
                   </span>
                 </div>
                 <textarea
@@ -2249,8 +2264,8 @@
               <h2 class="text-base font-bold text-white tracking-tight">{tChar.personality.sectionTitle}</h2>
               <p class="text-xs text-white/50 truncate">{tChar.personality.sectionSubtitle}</p>
             </div>
-            <span class="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/10 text-white/60">
-              {tChar.general.tokensCount.replace('{count}', String(tokenStore.count(charPersonality) + tokenStore.count(charScenario)))}
+            <span class="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/10 text-white/60" title={tokenHint(charPersonality, charScenario)}>
+              {tChar.general.tokensCount.replace('{count}', tokenText(charPersonality, charScenario))}
             </span>
           </div>
 
@@ -2261,8 +2276,8 @@
                 <span class="text-[11px] font-bold uppercase tracking-wider text-white/70">
                   {tChar.personality.personalityLabel}
                 </span>
-                <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-white/[0.04] text-white/50">
-                  {tChar.general.tokensCount.replace('{count}', String(tokenStore.count(charPersonality)))}
+                <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-white/[0.04] text-white/50" title={tokenHint(charPersonality)}>
+                  {tChar.general.tokensCount.replace('{count}', tokenText(charPersonality))}
                 </span>
               </div>
               <textarea
@@ -2280,8 +2295,8 @@
                 <span class="text-[11px] font-bold uppercase tracking-wider text-white/70">
                   {tChar.personality.scenarioLabel}
                 </span>
-                <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-white/[0.04] text-white/50">
-                  {tChar.general.tokensCount.replace('{count}', String(tokenStore.count(charScenario)))}
+                <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-white/[0.04] text-white/50" title={tokenHint(charScenario)}>
+                  {tChar.general.tokensCount.replace('{count}', tokenText(charScenario))}
                 </span>
               </div>
               <textarea
@@ -2301,8 +2316,8 @@
               <h2 class="text-base font-bold text-white tracking-tight">{tChar.dialogues.sectionTitle}</h2>
               <p class="text-xs text-white/50 truncate">{tChar.dialogues.sectionSubtitle}</p>
             </div>
-            <span class="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/10 text-white/60">
-              {tChar.general.tokensCount.replace('{count}', String(tokenStore.count(charFirstMessage) + tokenStore.count(charExampleMessages)))}
+            <span class="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/10 text-white/60" title={tokenHint(charFirstMessage, charExampleMessages)}>
+              {tChar.general.tokensCount.replace('{count}', tokenText(charFirstMessage, charExampleMessages))}
             </span>
           </div>
 
@@ -2312,8 +2327,8 @@
               <span class="text-[11px] font-bold uppercase tracking-wider text-white/70">
                 {tChar.dialogues.firstMessageLabel} <span class="text-rose-400">*</span>
               </span>
-              <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-white/[0.04] text-white/50">
-                {tChar.general.tokensCount.replace('{count}', String(tokenStore.count(charFirstMessage)))}
+              <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-white/[0.04] text-white/50" title={tokenHint(charFirstMessage)}>
+                {tChar.general.tokensCount.replace('{count}', tokenText(charFirstMessage))}
               </span>
             </div>
             <textarea
@@ -2365,8 +2380,8 @@
                       class="flex-1 p-2.5 rounded-lg bg-black/30 border border-white/10 focus:border-[var(--accent)] text-xs font-mono text-white/90 placeholder:text-white/25 resize-none overflow-hidden outline-none"
                     ></textarea>
                     <div class="flex flex-col items-end gap-1 shrink-0">
-                      <span class="text-[9px] font-mono text-white/40">
-                        {tokenStore.count(charAlternateGreetings[idx])} tkn
+                      <span class="text-[9px] font-mono text-white/40" title={tokenHint(charAlternateGreetings[idx])}>
+                        {tokenText(charAlternateGreetings[idx])} tkn
                       </span>
                       <button
                         type="button"
@@ -2400,8 +2415,8 @@
                 >
                   {tChar.dialogues.insertTemplate}
                 </button>
-                <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-white/[0.04] text-white/50">
-                  {tChar.general.tokensCount.replace('{count}', String(tokenStore.count(charExampleMessages)))}
+                <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-white/[0.04] text-white/50" title={tokenHint(charExampleMessages)}>
+                  {tChar.general.tokensCount.replace('{count}', tokenText(charExampleMessages))}
                 </span>
               </div>
             </div>
@@ -3038,8 +3053,8 @@
               <span class="text-[11px] font-bold uppercase tracking-wider text-white/60">
                 {tChar.metadata.notesLabel}
               </span>
-              <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-white/[0.04] text-white/50">
-                {tChar.general.tokensCount.replace('{count}', String(tokenStore.count(charCreatorNotes)))}
+              <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-white/[0.04] text-white/50" title={tokenHint(charCreatorNotes)}>
+                {tChar.general.tokensCount.replace('{count}', tokenText(charCreatorNotes))}
               </span>
             </div>
             <textarea
@@ -3093,7 +3108,7 @@
       
       <div class="px-6 py-3.5 border-t border-white/10 flex items-center justify-between bg-white/[0.02]">
         <div class="flex items-center gap-3 text-xs text-white/50">
-          <span>{tChar.preview.totalTokens.replace('{count}', String(characterTokenCount))}</span>
+          <span title={characterTokensApprox ? i18n.t.common.approxHint : undefined}>{tChar.preview.totalTokens.replace('{count}', `${characterTokensApprox ? '≈' : ''}${characterTokenCount}`)}</span>
         </div>
         <div class="flex items-center gap-2">
           <button

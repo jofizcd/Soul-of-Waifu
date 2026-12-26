@@ -1,7 +1,7 @@
 [package]
 name = "Soul-of-Waifu"
-version = "3.0.7"
-description = "Soul of Waifu v3.0.7 Core Runtime"
+version = "3.0.8"
+description = "Soul of Waifu v3.0.8 Core Runtime"
 authors = ["Jofi (@jofizcd)"]
 edition = "2021"
 license-file = "../docs/EULA.txt"
@@ -65,7 +65,7 @@ webkit2gtk = "2"
 # Target-scoped: the crate is a no-op stub elsewhere, so keeping it out of
 # `[dependencies]` avoids building it for Linux/macOS targets.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Power", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_SystemInformation", "Win32_System_Com", "Win32_System_Registry", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_IO", "Win32_Storage_FileSystem", "Win32_UI_Accessibility"] }
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Power", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_SystemInformation", "Win32_System_Com", "Win32_System_Registry", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_IO", "Win32_Storage_FileSystem", "Win32_UI_Accessibility", "Media_Control"] }
 
 [[example]]
 name = "native_probe"

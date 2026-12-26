@@ -36,8 +36,8 @@
     }};
   }
   import { tooltip } from '../../utils/tooltip';
-  import { fade, scale } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
+  import SowModal from '../common/SowModal.svelte';
+  import './character-dialog.css';
   import {
     EyeOff,
     Image,
@@ -45,7 +45,6 @@
     Box,
     FolderOpen,
     Check,
-    X,
     Layers,
     Copy,
     RefreshCw,
@@ -182,9 +181,6 @@
   function close() {
     dialogStore.closeModal();
   }
-  function handleKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape') close();
-  }
   import { gestures, library, parseMotion } from '../visualization/vrm-library';
   import { resolveVrmModelPath } from '../visualization/model-paths';
   let clips=$state<Record<string,string>>({});
@@ -214,6 +210,9 @@
       clips[slot]=file?.name||'';
     }catch{motionError=true}finally{busy=false}
   }
+  function resetScroll(node: HTMLElement, _section: string) {
+    return { update() { node.scrollTop = 0; } };
+  }
 </script>
 {#snippet cards(kind: 'images' | 'sowlive' | 'vrm', options: VisualModelEntry[], selected: string, choose: (path: string) => void)}
   <div class="grid min-w-0 flex-1 grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-3">
@@ -235,33 +234,30 @@
   </div>
 {/snippet}
 
-<svelte:window onkeydown={handleKeydown} />
 {#if isOpen}
-  <div 
-    transition:fade={{ duration: 200, easing: cubicOut }}
-    class="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
-    onclick={(e) => { if (e.target === e.currentTarget) close(); }}
-    onkeydown={(e) => { if (e.key === 'Escape') close(); }}
-    role="dialog"
-    aria-modal="true"
-    tabindex="-1"
-  >
-    <div 
-      transition:scale={{ start: 0.95, duration: 220, easing: cubicOut }}
-      class="w-[880px] max-w-[95vw] h-[620px] max-h-[92vh] rounded-2xl overflow-hidden bg-[#0c0c10]/95 border border-white/10 shadow-[0_25px_70px_rgba(0,0,0,0.85)] flex flex-col md:flex-row select-none"
-    >
-      <div class="w-full md:w-[220px] shrink-0 bg-black/40 border-b md:border-b-0 md:border-r border-white/10 flex flex-col justify-between p-3.5">
+  <SowModal title={t.headerTitle} maxWidth="max-w-5xl" scrollable={false} onclose={close}>
+    <div class="character-dialog">
+      <div class="dialog-rail sow-scroll">
+        <div class="profile flex items-center gap-2.5 text-xs">
+          {#if pillAvatarSrc}
+            <img src={pillAvatarSrc} alt={charData?.name || ''} class="w-10 h-10 rounded-lg object-cover" />
+          {/if}
+          <div class="flex flex-col min-w-0">
+            <span class="text-[9.5px] text-white/40 font-bold uppercase tracking-wider">{t.characterLabel}</span>
+            <span class="text-xs font-bold text-white truncate">{charData?.name || t.characterDefault}</span>
+          </div>
+        </div>
         <div class="flex flex-col gap-2">
-          <div class="px-2.5 pt-2 pb-1 text-[10.5px] font-extrabold tracking-widest text-white/40 uppercase">
+          <div class="nav-caption px-2.5 pt-2 pb-1 text-[10.5px] font-extrabold tracking-widest text-white/40 uppercase">
             {t.sidebarTitle}
           </div>
-          <div class="flex flex-col gap-1.5">
+          <div class="sections">
             {#each visualModes as mode}
               {@const active = activeMode === mode.id}
               {@const Icon = mode.icon}
               <button
                 type="button"
-                onclick={() => activeMode = mode.id}
+                aria-pressed={active} onclick={() => activeMode = mode.id}
                 class="w-full h-11 px-3 rounded-xl flex items-center gap-2.5 text-xs font-semibold transition-all cursor-pointer text-left
                        {active 
                          ? 'bg-[var(--accent-soft)] border border-[var(--accent-glow)] text-[var(--accent-bright)] font-bold shadow-sm' 
@@ -273,34 +269,11 @@
             {/each}
           </div>
         </div>
-        <div class="p-2.5 rounded-xl bg-white/[0.03] border border-white/5 flex items-center gap-2.5 text-xs">
-          {#if pillAvatarSrc}
-            <img src={pillAvatarSrc} alt={charData?.name || ''} class="w-7 h-7 rounded-lg object-cover" />
-          {/if}
-          <div class="flex flex-col min-w-0">
-            <span class="text-[9.5px] text-white/40 font-bold uppercase tracking-wider">{t.characterLabel}</span>
-            <span class="text-xs font-bold text-white truncate">{charData?.name || t.characterDefault}</span>
-          </div>
-        </div>
       </div>
-      <div class="flex-1 flex flex-col min-w-0 bg-[#121218]/90 overflow-hidden">
-        <div class="h-14 px-6 border-b border-white/10 flex items-center justify-between shrink-0">
-          <div class="flex items-center gap-2.5">
-            <h2 class="text-sm font-bold text-white">
-              {t.headerTitle}
-            </h2>
-          </div>
-          <button 
-            onclick={close}
-            aria-label={t.closeAria}
-            class="p-1.5 rounded-xl text-white/40 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-          >
-            <X class="w-4 h-4" />
-          </button>
-        </div>
-        <div class="flex-1 p-6 overflow-y-auto flex flex-col gap-4 text-xs sow-scroll">
+      <div class="dialog-workspace">
+        <div class="dialog-content sow-scroll" use:resetScroll={activeMode}>
           {#if activeMode === 'Nothing'}
-            <div class="p-6 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-3">
+            <div class="p-6 rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] flex flex-col gap-3">
               <div class="flex items-center gap-2 text-sky-400 font-bold text-xs">
                 <EyeOff class="w-4 h-4" />
                 <span>{t.modes.nothing.cardTitle}</span>
@@ -308,12 +281,12 @@
               <p class="text-white/70 leading-relaxed text-[11.5px]">
                 {t.modes.nothing.cardBody}
               </p>
-              <div class="mt-2 p-3 rounded-xl bg-black/30 border border-white/5 text-white/50 text-[11px] leading-relaxed">
+              <div class="mt-2 p-3 rounded-xl bg-[var(--surface-glass-card)] border border-white/5 text-white/50 text-[11px] leading-relaxed">
                 {t.modes.nothing.cardTip}
               </div>
             </div>
           {:else if activeMode === 'Expressions Images'}
-            <div class="p-5 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-4">
+            <div class="p-5 rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] flex flex-col gap-4">
               <div class="flex flex-col gap-1.5">
                 <span class="block font-bold text-white/60 uppercase tracking-wider text-[10px]">
                   {t.quickPickBundled} (ASSETS/EMOTIONS/IMAGES)
@@ -346,7 +319,7 @@
                   {t.modes.expressions.expectedFilenamesTitle}
                 </span>
 
-                <p class="text-[11px] text-white/50 leading-relaxed bg-black/20 p-2.5 rounded-xl border border-white/5">
+                <p class="text-[11px] text-white/50 leading-relaxed bg-[var(--surface-glass-card)] p-2.5 rounded-xl border border-white/5">
                   {t.modes.expressions.spritesFormatHint}
                 </p>
 
@@ -354,7 +327,7 @@
                   {#each EMOTION_SPECS as item (item.id)}
                     {@const isCopied = copiedFilename === item.filename}
                     <div
-                      class="flex items-center justify-between p-2.5 rounded-xl bg-black/30 hover:bg-white/[0.04] border border-white/5 hover:border-white/15 transition-all group select-text"
+                      class="flex items-center justify-between p-2.5 rounded-xl bg-[var(--surface-glass-card)] hover:bg-white/[0.04] border border-white/5 hover:border-white/15 transition-all group select-text"
                     >
                       <div class="flex items-center gap-2.5 min-w-0 mr-1.5">
                         <span class="text-base select-none shrink-0">{item.emoji}</span>
@@ -385,7 +358,7 @@
               </div>
             </div>
           {:else if activeMode === 'SoW Live'}
-            <div class="p-5 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-4">
+            <div class="p-5 rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] flex flex-col gap-4">
               <div class="flex flex-col gap-1.5">
                 <span class="block font-bold text-white/60 uppercase tracking-wider text-[10px]">
                   {t.quickPickBundled} (ASSETS/EMOTIONS/SOWLIVE)
@@ -412,7 +385,7 @@
                 </div>
               </div>
 
-              <div class="p-3.5 rounded-xl bg-black/30 border border-white/5 flex flex-col gap-2">
+              <div class="p-3.5 rounded-xl bg-[var(--surface-glass-card)] border border-white/5 flex flex-col gap-2">
                 <span class="font-bold text-white text-xs flex items-center gap-1.5 text-teal-300">
                   <Smile class="w-4 h-4" />
                   <span>{t.modes.sowlive.cardTitle}</span>
@@ -423,7 +396,7 @@
               </div>
             </div>
           {:else if activeMode === 'VRM'}
-            <div class="p-5 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-4">
+            <div class="p-5 rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] flex flex-col gap-4">
               <div class="flex flex-col gap-1.5">
                 <span class="block font-bold text-white/60 uppercase tracking-wider text-[10px]">
                   {t.quickPickBundled} (ASSETS/EMOTIONS/VRM)
@@ -458,7 +431,7 @@
               {#if caps.length}
                 <div class="text-xs text-[var(--accent)]">{'ARKit'} {caps[0]}/52 · {t.vowels} {caps[1]}/5</div>
               {/if}
-              <details class="rounded-xl border border-white/10 bg-black/20 p-3 text-xs">
+              <details class="rounded-xl border border-white/10 bg-[var(--surface-glass-card)] p-3 text-xs">
                 <summary class="cursor-pointer font-bold">{t.motionTitle}</summary>
                 <p class="my-2 text-white/60">{t.motionHint}</p>
                 {#if motionError}<p role="alert" class="text-red-400">{t.motionError}</p>{/if}
@@ -477,7 +450,7 @@
                   {/each}
                 </div>
               </details>
-              <div class="p-3.5 rounded-xl bg-black/30 border border-white/5 flex flex-col gap-2">
+              <div class="p-3.5 rounded-xl bg-[var(--surface-glass-card)] border border-white/5 flex flex-col gap-2">
                 <span class="font-bold text-white text-xs flex items-center gap-1.5 text-sky-400">
                   <Layers class="w-4 h-4" />
                   <span>{t.modes.vrm.featuresTitle}</span>
@@ -490,7 +463,7 @@
           {/if}
         </div>
 
-        <div class="h-16 px-6 border-t border-white/10 flex items-center justify-end gap-3 shrink-0 bg-black/20">
+        <div class="dialog-actions">
           <button
             type="button"
             onclick={close}
@@ -509,5 +482,5 @@
         </div>
       </div>
     </div>
-  </div>
+  </SowModal>
 {/if}

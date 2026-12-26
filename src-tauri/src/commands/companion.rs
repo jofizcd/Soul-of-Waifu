@@ -6,8 +6,6 @@ use tauri::{
 use crate::models::SystemMetrics;
 use crate::services::StorageService;
 use crate::services::AppLogger;
-pub const COMPANION_SPEAK_NOW_EVENT: &str = "companion_speak_now";
-pub const COMPANION_TOGGLE_VOICE_EVENT: &str = "companion_toggle_voice";
 pub const COMPANION_CLOSE_REQUEST_EVENT: &str = "companion_window_close_requested";
 pub const COMPANION_TOGGLE_CLICK_THROUGH_EVENT: &str = "companion_toggle_click_through";
 pub const COMPANION_HIDDEN_EVENT: &str = "companion_window_hidden";
@@ -170,6 +168,11 @@ pub fn clamp_pet_size(width: f64, height: f64) -> (f64, f64) {
     )
 }
 static ACTIVE_COMPANION_CHARACTER: std::sync::RwLock<Option<serde_json::Value>> = std::sync::RwLock::new(None);
+pub fn clear_active_companion_character() {
+    if let Ok(mut lock) = ACTIVE_COMPANION_CHARACTER.write() {
+        *lock = None;
+    }
+}
 #[tauri::command]
 pub async fn open_companion_window(
     app: AppHandle,
@@ -212,6 +215,7 @@ pub async fn open_companion_window(
 #[tauri::command]
 pub async fn close_companion_window(app: AppHandle) -> Result<(), String> {
     COMPANION_CLICK_THROUGH.store(false, std::sync::atomic::Ordering::SeqCst);
+    clear_active_companion_character();
     clear_pending_menu_open();
     if let Some(menu) = app.get_webview_window(COMPANION_MENU_LABEL) {
         let _ = menu.hide();
@@ -358,6 +362,7 @@ pub async fn open_companion_menu_window(
 pub fn get_companion_character() -> Result<Option<serde_json::Value>, String> {
     Ok(ACTIVE_COMPANION_CHARACTER.read().ok().and_then(|r| r.clone()))
 }
+
 #[tauri::command]
 pub async fn companion_menu_ready(window: WebviewWindow) -> Result<(), String> {
     if window.label() != COMPANION_MENU_LABEL {
@@ -490,14 +495,96 @@ pub fn start_companion_hit_test_loop(app: AppHandle) {
     });
 }
 #[cfg(not(target_os = "windows"))]
-pub fn start_companion_hit_test_loop(_app: AppHandle) {
-    crate::services::AppLogger::warn(
-        "platform",
-        &format!(
-            "PLATFORM_UNSUPPORTED:click_through:{} — per-pixel hit testing is disabled; using whole-window click-through.",
-            std::env::consts::OS
-        ),
-    );
+pub fn start_companion_hit_test_loop(app: AppHandle) {
+    use enigo::{Enigo, Mouse, Settings};
+    std::thread::spawn(move || {
+        let mut enigo: Option<Enigo> = Enigo::new(&Settings::default()).ok();
+        let mut last_ignore: Option<bool> = None;
+        let mut forced_through = false;
+        let mut engine_logged = false;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            let Some(window) = app.get_webview_window(COMPANION_LABEL) else {
+                last_ignore = None;
+                forced_through = false;
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                continue;
+            };
+            if !window.is_visible().unwrap_or(false) {
+                last_ignore = None;
+                forced_through = false;
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                continue;
+            }
+            if COMPANION_CLICK_THROUGH.load(Ordering::SeqCst) {
+                forced_through = true;
+                if last_ignore != Some(true) && window.set_ignore_cursor_events(true).is_ok() {
+                    last_ignore = Some(true);
+                }
+                continue;
+            }
+            if forced_through {
+                last_ignore = None;
+                forced_through = false;
+            }
+            if enigo.is_none() {
+                enigo = Enigo::new(&Settings::default()).ok();
+            }
+            let Some(engine) = enigo.as_ref() else {
+                if !engine_logged {
+                    engine_logged = true;
+                    AppLogger::warn(
+                        "platform",
+                        &format!(
+                            "PLATFORM_UNSUPPORTED:cursor_position:{} — click-through hit testing fallback unavailable.",
+                            std::env::consts::OS
+                        ),
+                    );
+                }
+                continue;
+            };
+            let Ok((cursor_x, cursor_y)) = engine.location() else {
+                continue;
+            };
+            let (Ok(outer), Ok(inner), Ok(scale)) = (
+                window.outer_position(),
+                window.inner_size(),
+                window.scale_factor(),
+            ) else {
+                continue;
+            };
+            let scale = if scale > 0.0 { scale } else { 1.0 };
+            let logical_x = (cursor_x as f64 - outer.x as f64) / scale;
+            let logical_y = (cursor_y as f64 - outer.y as f64) / scale;
+            let logical_w = inner.width as f64 / scale;
+            let logical_h = inner.height as f64 / scale;
+            if logical_w <= 0.0 || logical_h <= 0.0 {
+                continue;
+            }
+            let in_window = logical_x >= 0.0 && logical_x < logical_w && logical_y >= 0.0 && logical_y < logical_h;
+            let should_ignore = if !in_window {
+                true
+            } else {
+                let hitboxes = COMPANION_HITBOXES.read().ok().map(|r| r.clone()).unwrap_or_default();
+                let is_hit = if !hitboxes.is_empty() {
+                    hitboxes.iter().any(|b| {
+                        logical_x >= b.x && logical_x <= (b.x + b.width) &&
+                        logical_y >= b.y && logical_y <= (b.y + b.height)
+                    })
+                } else {
+                    let min_x = logical_w * 0.15;
+                    let max_x = logical_w * 0.85;
+                    let min_y = logical_h * 0.05;
+                    let max_y = logical_h * 0.95;
+                    logical_x >= min_x && logical_x <= max_x && logical_y >= min_y && logical_y <= max_y
+                };
+                !is_hit
+            };
+            if last_ignore != Some(should_ignore) && window.set_ignore_cursor_events(should_ignore).is_ok() {
+                last_ignore = Some(should_ignore);
+            }
+        }
+    });
 }
 #[tauri::command]
 pub async fn set_companion_tray_lang(app: AppHandle, lang: String) -> Result<(), String> {
@@ -520,34 +607,6 @@ pub async fn set_companion_window_size(app: AppHandle, width: f64, height: f64) 
             .map_err(|e| e.to_string())?;
     }
     Ok(())
-}
-#[tauri::command]
-pub async fn companion_speak_now(app: AppHandle) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window("companion") {
-        let _ = window.emit(COMPANION_SPEAK_NOW_EVENT, serde_json::json!({}));
-    }
-    Ok(())
-}
-#[tauri::command]
-pub async fn companion_toggle_voice(app: AppHandle) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window("companion") {
-        let _ = window.emit(COMPANION_TOGGLE_VOICE_EVENT, serde_json::json!({}));
-    }
-    Ok(())
-}
-#[tauri::command]
-pub async fn companion_take_screenshot(app: AppHandle) -> Result<String, String> {
-    let Some(window) = app.get_webview_window(COMPANION_LABEL) else {
-        return Err("Cannot take screenshot: companion window is not active.".to_string());
-    };
-    let is_visible = window.is_visible().unwrap_or(false);
-    if !is_visible {
-        return Err("Cannot take screenshot: companion window is not active.".to_string());
-    }
-    match crate::commands::tools::sys_screenshot(None, None).await {
-        Ok(shot) => Ok(shot.data_url),
-        Err(e) => Err(format!("companion_take_screenshot: {e}")),
-    }
 }
 #[cfg(not(target_os = "windows"))]
 fn platform_unsupported(feature: &str) -> String {
@@ -616,42 +675,104 @@ pub fn get_foreground_window_title() -> Result<String, String> {
 fn platform_foreground_title() -> Option<String> {
     #[cfg(target_os = "macos")]
     {
-        let front = std::process::Command::new("lsappinfo").arg("front").output().ok()?;
-        if !front.status.success() {
-            return None;
+        if let Some(title) = macos_lsappinfo_title() {
+            return Some(title);
         }
-        let id = String::from_utf8_lossy(&front.stdout).trim().to_string();
-        if id.is_empty() {
-            return None;
-        }
-        let info = std::process::Command::new("lsappinfo")
-            .args(["info", "-only", "name", &id])
-            .output()
-            .ok()?;
-        if !info.status.success() {
-            return None;
-        }
-        let raw = String::from_utf8_lossy(&info.stdout);
-        let name = raw.split_once('=').map(|(_, v)| v).unwrap_or(raw.as_ref());
-        let name = name.trim().trim_matches('"').trim();
-        return if name.is_empty() { None } else { Some(name.to_string()) };
+        return macos_osascript_title();
     }
     #[cfg(target_os = "linux")]
     {
-        let out = std::process::Command::new("xdotool")
-            .args(["getactivewindow", "getwindowname"])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
+        if let Some(title) = linux_xdotool_active_title() {
+            return Some(title);
         }
-        let title = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        return if title.is_empty() { None } else { Some(title) };
+        return linux_xprop_active_title();
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         None
     }
+}
+#[cfg(target_os = "macos")]
+fn macos_lsappinfo_title() -> Option<String> {
+    let front = std::process::Command::new("lsappinfo").arg("front").output().ok()?;
+    if !front.status.success() {
+        return None;
+    }
+    let id = String::from_utf8_lossy(&front.stdout).trim().to_string();
+    if id.is_empty() {
+        return None;
+    }
+    let info = std::process::Command::new("lsappinfo")
+        .args(["info", "-only", "name", &id])
+        .output()
+        .ok()?;
+    if !info.status.success() {
+        return None;
+    }
+    let raw = String::from_utf8_lossy(&info.stdout);
+    let name = raw.split_once('=').map(|(_, v)| v).unwrap_or(raw.as_ref());
+    let name = name.trim().trim_matches('"').trim();
+    if name.is_empty() { None } else { Some(name.to_string()) }
+}
+#[cfg(target_os = "macos")]
+fn macos_osascript_title() -> Option<String> {
+    let out = std::process::Command::new("osascript")
+        .args([
+            "-e",
+            "tell application \"System Events\" to get name of first application process whose frontmost is true",
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let title = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if title.is_empty() { None } else { Some(title) }
+}
+#[cfg(target_os = "linux")]
+fn linux_xdotool_active_title() -> Option<String> {
+    let out = std::process::Command::new("xdotool")
+        .args(["getactivewindow", "getwindowname"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let title = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if title.is_empty() { None } else { Some(title) }
+}
+#[cfg(target_os = "linux")]
+fn linux_xprop_active_title() -> Option<String> {
+    let active = std::process::Command::new("xprop")
+        .args(["-root", "_NET_ACTIVE_WINDOW"])
+        .output()
+        .ok()?;
+    if !active.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&active.stdout);
+    let id = stdout.split('#').nth(1)?.split_whitespace().next()?.trim();
+    if id.is_empty() || id == "0x0" {
+        return None;
+    }
+    let named = std::process::Command::new("xprop")
+        .args(["-id", id, "_NET_WM_NAME", "WM_NAME"])
+        .output()
+        .ok()?;
+    if !named.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&named.stdout);
+    for line in text.lines() {
+        let Some((_, value)) = line.split_once(" = ") else {
+            continue;
+        };
+        let title = value.trim().trim_matches('"').trim();
+        if !title.is_empty() && !title.eq_ignore_ascii_case("not found") {
+            return Some(title.to_string());
+        }
+    }
+    None
 }
 #[cfg(not(target_os = "windows"))]
 fn platform_idle_ms() -> Option<u64> {
@@ -669,9 +790,18 @@ fn platform_idle_ms() -> Option<u64> {
     }
     #[cfg(target_os = "linux")]
     {
-        let out = std::process::Command::new("xprintidle").output().ok()?;
-        let text = String::from_utf8_lossy(&out.stdout);
-        return text.trim().parse::<u64>().ok();
+        if let Ok(out) = std::process::Command::new("xprintidle").output() {
+            if out.status.success() {
+                if let Ok(ms) = String::from_utf8_lossy(&out.stdout).trim().parse::<u64>() {
+                    return Some(ms);
+                }
+            }
+        }
+        let out = std::process::Command::new("xssstate").arg("-i").output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        return String::from_utf8_lossy(&out.stdout).trim().parse::<u64>().ok();
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
@@ -839,13 +969,4 @@ pub async fn companion_get_system_info() -> Result<SystemMetrics, String> {
             .unwrap_or_else(|| std::env::consts::OS.to_string()),
         timestamp: vitals.timestamp,
     })
-}
-#[tauri::command]
-pub async fn companion_media_control(action: String) -> Result<(), String> {
-    match action.as_str() {
-        "play" | "pause" | "next" | "prev" | "toggle" | "stop" => {
-            crate::commands::tools::sys_media_control(action.to_string()).await
-        }
-        other => Err(format!("Unsupported media action: {}", other)),
-    }
 }

@@ -1,4 +1,4 @@
-use crate::models::ChubSearchResult;
+use crate::models::{BotbooruAuthResult, BotbooruTagItem, ChubSearchResult, ChubTagItem};
 use crate::services::{CardsService, StagePackage};
 use crate::services::AppLogger;
 #[tauri::command]
@@ -54,6 +54,7 @@ pub async fn search_chub_cards(
     nsfw: bool,
     sort: Option<String>,
     topics: Option<String>,
+    exclude_topics: Option<String>,
 ) -> Result<ChubSearchResult, String> {
     AppLogger::info("cards", &format!("Hub search started ({} chars, page {}).", query.chars().count(), page));
     let res = CardsService::search_chub_cards(
@@ -62,8 +63,15 @@ pub async fn search_chub_cards(
         nsfw,
         &sort.unwrap_or_default(),
         &topics.unwrap_or_default(),
+        &exclude_topics.unwrap_or_default(),
     )
     .await;
+    AppLogger::op_err("cards", &res.as_ref().map(|_| ()));
+    res
+}
+#[tauri::command]
+pub async fn search_chub_tags(query: String, limit: Option<u32>) -> Result<Vec<ChubTagItem>, String> {
+    let res = CardsService::search_chub_tags(&query, limit.unwrap_or(30)).await;
     AppLogger::op_err("cards", &res.as_ref().map(|_| ()));
     res
 }
@@ -115,6 +123,10 @@ pub async fn search_botbooru_cards(
     nsfl: bool,
     sort: Option<String>,
     tag: Option<String>,
+    exclude_tags: Option<String>,
+    token: Option<String>,
+    time_window: Option<String>,
+    curated_sort: Option<String>,
 ) -> Result<serde_json::Value, String> {
     AppLogger::info("cards", &format!("Botbooru search started ({} chars, page {}).", query.chars().count(), page));
     let res = CardsService::search_botbooru_cards(
@@ -124,10 +136,37 @@ pub async fn search_botbooru_cards(
         nsfl,
         &sort.unwrap_or_default(),
         &tag.unwrap_or_default(),
+        &exclude_tags.unwrap_or_default(),
+        &token.unwrap_or_default(),
+        &time_window.unwrap_or_default(),
+        &curated_sort.unwrap_or_default(),
     )
     .await;
     AppLogger::op_err("cards", &res.as_ref().map(|_| ()));
     res
+}
+#[tauri::command]
+pub async fn search_botbooru_tags(
+    query: String,
+    limit: Option<u32>,
+    include_nsfw: Option<bool>,
+) -> Result<Vec<BotbooruTagItem>, String> {
+    let res = CardsService::search_botbooru_tags(
+        &query,
+        limit.unwrap_or(30),
+        include_nsfw.unwrap_or(false),
+    )
+    .await;
+    AppLogger::op_err("cards", &res.as_ref().map(|_| ()));
+    res
+}
+#[tauri::command]
+pub async fn botbooru_me(token: String) -> Result<BotbooruAuthResult, String> {
+    CardsService::botbooru_me(&token).await
+}
+#[tauri::command]
+pub async fn botbooru_set_show_nsfw(token: String, enabled: bool) -> Result<BotbooruAuthResult, String> {
+    CardsService::botbooru_set_show_nsfw(&token, enabled).await
 }
 #[tauri::command]
 pub async fn import_card_from_url(url: String) -> Result<serde_json::Value, String> {

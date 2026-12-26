@@ -181,7 +181,8 @@
             update: (frame: { add: (o: Record<string, number>) => void }) => {
               const t = (performance.now() - started) / Math.max(200, holdMs);
               const k = t < 0.15 ? t / 0.15 : t < 0.7 ? 1 : (1 - t) / 0.3;
-              const kk = Math.max(0, Math.min(1, k));
+              const u = Math.max(0, Math.min(1, k));
+              const kk = u * u * (3 - 2 * u);
               const off: Record<string, number> = {};
               for (const id of ids) off[id] = params[id] * kk;
               frame.add(off);

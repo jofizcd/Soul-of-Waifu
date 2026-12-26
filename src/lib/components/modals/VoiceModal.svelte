@@ -8,8 +8,8 @@
   import { ruModalVoice, enModalVoice } from '../../i18n/modal_voice';
   import { resolveAvatarUrl, getAvatarUrlAsync } from '../../utils/avatar';
   import { tooltip } from '../../utils/tooltip';
-  import { fade, scale } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
+  import SowModal from '../common/SowModal.svelte';
+  import './character-dialog.css';
   import {
     Volume2,
     VolumeX,
@@ -24,7 +24,6 @@
     Trash2,
     RefreshCw,
     Check,
-    X,
     Eye,
     EyeOff,
     Play,
@@ -299,6 +298,7 @@
     const key = `${charData.id || ''}|${charData.name || ''}`;
     if (syncedVoiceFor === key) return;
     syncedVoiceFor = key;
+    showModels = false;
     {
       activeEngine = normalizeTtsEngine(charData.current_text_to_speech || 'Edge-TTS');
       if (charData.voice_type && charData.voice_type.includes('Neural')) {
@@ -678,50 +678,40 @@
       t.toasts.ttsSettingsTitle,
       'success'
     );
-    dialogStore.closeModal();
+    close();
   }
   function close() {
     clearClip();
-    if (charData?.id && !showModels) {
-      try {
-        writeMirrors(collectFields());
-      } catch (err) {
-        console.warn('[VoiceModal] silent persist on close failed:', err);
-      }
-    }
     dialogStore.closeModal();
   }
-  function handleKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape') close();
+  function resetScroll(node: HTMLElement, _section: string) {
+    return { update() { node.scrollTop = 0; } };
   }
 </script>
-<svelte:window onkeydown={handleKeydown} />
 {#if isOpen}
-  <div
-    transition:fade={{ duration: 200, easing: cubicOut }}
-    class="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
-    onclick={(e) => { if (e.target === e.currentTarget) close(); }}
-    onkeydown={(e) => { if (e.key === 'Escape') close(); }}
-    role="dialog"
-    aria-modal="true"
-    tabindex="-1"
-  >
-    <div
-      transition:scale={{ start: 0.95, duration: 220, easing: cubicOut }}
-      class="w-[840px] max-w-[95vw] h-[640px] max-h-[92vh] rounded-2xl overflow-hidden bg-[#0c0c10]/95 border border-white/10 shadow-[0_25px_70px_rgba(0,0,0,0.85)] flex flex-col md:flex-row select-none"
-    >
-      <div class="w-full md:w-[220px] shrink-0 bg-black/40 border-b md:border-b-0 md:border-r border-white/10 flex flex-col justify-between p-3.5">
+  <SowModal title={showModels ? t.models.title : activeEngine === 'Nothing' ? t.noVoiceHeader : `${activeEngine} ${t.configHeaderSuffix}`} maxWidth="max-w-5xl" scrollable={false} onclose={close}>
+    <div class="character-dialog">
+      <div class="dialog-rail sow-scroll">
+        <div class="profile flex items-center gap-2.5 text-xs">
+          {#if pillAvatarSrc}
+            <img src={pillAvatarSrc} alt={charData.name} class="w-10 h-10 rounded-lg object-cover" />
+          {/if}
+          <div class="flex flex-col min-w-0">
+            <span class="text-[9.5px] text-white/40 font-bold uppercase tracking-wider">{t.characterLabel}</span>
+            <span class="text-xs font-bold text-white truncate">{charData?.name || t.characterDefault}</span>
+          </div>
+        </div>
         <div class="flex flex-col gap-2">
-          <div class="px-2.5 pt-2 pb-1 text-[10.5px] font-extrabold tracking-widest text-white/40 uppercase">
+          <div class="nav-caption px-2.5 pt-2 pb-1 text-[10.5px] font-extrabold tracking-widest text-white/40 uppercase">
             {t.sidebarTitle}
           </div>
-          <div class="flex flex-col gap-1">
+          <div class="sections">
             {#each engines as eng}
               {@const active = !showModels && activeEngine === eng.id}
               {@const Icon = eng.icon}
               <button
                 type="button"
-                onclick={() => { activeEngine = eng.id; showModels = false; }}
+                aria-pressed={active} onclick={() => { activeEngine = eng.id; showModels = false; }}
                 class="w-full h-10 px-3 rounded-xl flex items-center gap-2.5 text-xs font-semibold transition-all cursor-pointer text-left
                        {active
                          ? 'bg-[var(--accent-soft)] border border-[var(--accent-glow)] text-[var(--accent-bright)] font-bold shadow-sm'
@@ -734,7 +724,7 @@
             <div class="h-px bg-white/10 my-1.5 mx-2"></div>
             <button
               type="button"
-              onclick={() => { showModels = true; void refreshPacks(); }}
+              aria-pressed={showModels} onclick={() => { showModels = true; void refreshPacks(); }}
               class="w-full h-10 px-3 rounded-xl flex items-center gap-2.5 text-xs font-semibold transition-all cursor-pointer text-left
                      {showModels
                        ? 'bg-[var(--accent-soft)] border border-[var(--accent-glow)] text-[var(--accent-bright)] font-bold shadow-sm'
@@ -745,33 +735,9 @@
             </button>
           </div>
         </div>
-        <div class="p-2.5 rounded-xl bg-white/[0.03] border border-white/5 flex items-center gap-2.5 text-xs">
-          {#if pillAvatarSrc}
-            <img src={pillAvatarSrc} alt={charData.name} class="w-7 h-7 rounded-lg object-cover" />
-          {/if}
-          <div class="flex flex-col min-w-0">
-            <span class="text-[9.5px] text-white/40 font-bold uppercase tracking-wider">{t.characterLabel}</span>
-            <span class="text-xs font-bold text-white truncate">{charData?.name || t.characterDefault}</span>
-          </div>
-        </div>
       </div>
-      <div class="flex-1 flex flex-col min-w-0 bg-[#121218]/90 overflow-hidden">
-        <div class="h-14 px-6 border-b border-white/10 flex items-center justify-between shrink-0">
-          <div class="flex items-center gap-2.5">
-            <Volume2 class="w-5 h-5 text-[var(--accent)]" />
-            <h2 class="text-sm font-bold text-white">
-              {showModels ? t.models.title : activeEngine === 'Nothing' ? t.noVoiceHeader : `${activeEngine} ${t.configHeaderSuffix}`}
-            </h2>
-          </div>
-          <button
-            onclick={close}
-            aria-label={t.closeAria}
-            class="p-1.5 rounded-xl text-white/40 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-          >
-            <X class="w-4 h-4" />
-          </button>
-        </div>
-        <div class="flex-1 p-6 overflow-y-auto flex flex-col gap-4 text-xs sow-scroll">
+      <div class="dialog-workspace">
+        <div class="dialog-content sow-scroll" use:resetScroll={showModels ? 'models' : activeEngine}>
           {#if showModels}
             <p class="text-white/50 text-[11px] leading-relaxed">{t.models.subtitle}</p>
             {#if packsLoading && packs.length === 0}
@@ -787,7 +753,7 @@
               {@const totalMb = bytes && bytes.total > 0 ? (bytes.total / 1048576).toFixed(1) : null}
               {@const speedMb = bytes && bytes.speedBps > 0 ? `${(bytes.speedBps / 1048576).toFixed(1)} MB/s` : null}
               {@const stageLabel = bytes?.stage === 'extracting' ? t.models.extracting : t.models.downloading}
-              <div class="p-4 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-2.5">
+              <div class="p-4 rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] flex flex-col gap-2.5">
                 <div class="flex items-center justify-between gap-2 min-w-0">
                   <span class="font-bold text-white text-xs truncate">{pack.label}</span>
                   <span class="text-[11px] font-bold shrink-0 flex items-center gap-1.5 {pack.ready ? 'text-emerald-300' : 'text-white/50'}">
@@ -883,7 +849,7 @@
               <SttModelManager />
             </div>
           {:else if activeEngine === 'Nothing'}
-            <div class="p-5 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-3">
+            <div class="p-5 rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] flex flex-col gap-3">
               <div class="flex items-center gap-2 text-sky-400 font-bold text-xs">
                 <span>💡</span>
                 <span>{t.engines.nothing.title}</span>
@@ -897,7 +863,7 @@
             </div>
 
           {:else if activeEngine === 'Edge-TTS'}
-            <div class="p-4 rounded-2xl bg-white/[0.02] border border-white/10 grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            <div class="p-4 rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] grid grid-cols-1 md:grid-cols-2 gap-3.5">
               <div>
                 <label for="edge-lang-select" class="block font-bold text-white/60 uppercase tracking-wider mb-1 text-[10px]">
                   {t.engines.edge.languageLabel}
@@ -921,7 +887,7 @@
               </div>
             </div>
           {:else if activeEngine === 'Supertonic'}
-            <div class="p-4 rounded-2xl bg-white/[0.02] border border-white/10 grid grid-cols-1 md:grid-cols-3 gap-3.5">
+            <div class="p-4 rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] grid grid-cols-1 md:grid-cols-3 gap-3.5">
               <div>
                 <label for="super-lang-select" class="block font-bold text-white/60 uppercase tracking-wider mb-1 text-[10px]">
                   {t.engines.supertonic.languageLabel}
@@ -946,7 +912,7 @@
             {/if}
             <p class="text-white/40 text-[11px] leading-relaxed">{t.engines.supertonic.consentNote}</p>
           {:else if activeEngine === 'Fish Audio'}
-            <section class="p-4 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-3.5">
+            <section class="p-4 rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] flex flex-col gap-3.5">
               <p class="text-white/40 text-[11px] leading-relaxed">{i18n.t.voiceTools.fishPrivacy}</p>
               <div><label for="fish-key" class="block font-bold text-white/60 uppercase tracking-wider mb-1.5 text-[10px]">API key</label><input id="fish-key" class="w-full h-10 px-3 rounded-xl bg-black/40 border border-white/15 text-white outline-none focus:border-[var(--accent)]" type="password" autocomplete="off" value={fishKey} oninput={e=>{fishKey=e.currentTarget.value; if(fishKey.trim())localStorage.setItem('fish.key',fishKey.trim());else localStorage.removeItem('fish.key')}} /></div>
               <FishVoiceSearch apiKey={fishKey} bind:voice={fishId} />
@@ -959,7 +925,7 @@
               </div>
             </section>
           {:else if activeEngine === 'Pocket TTS'}
-            <div class="p-4 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-3">
+            <div class="p-4 rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] flex flex-col gap-3">
               <strong class="block font-bold text-white/60 uppercase tracking-wider mb-1.5 text-[10px]">{i18n.t.voiceTools.cloning} · EN</strong>
               <p class="text-white/60">{i18n.t.voiceTools.sampleHint}</p>
               {#if !isPackReady('pocket-en')}
@@ -980,7 +946,7 @@
               {#if pocketError}<p class="text-amber-300">{pocketError}</p>{/if}
             </div>
           {:else if activeEngine === 'Kokoro'}
-            <div class="p-4 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-2">
+            <div class="p-4 rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] flex flex-col gap-2">
               <label for="kokoro-version" class="font-bold text-white/60 uppercase tracking-wider text-[10px]">{t.engines.kokoro.version}</label>
               <SowSelect id="kokoro-version" value={kokoroPack} onchange={switchKokoro} options={[
                 {value:'kokoro-en', label:t.engines.kokoro.original},
@@ -1012,7 +978,7 @@
               <button type="button" class="text-left text-[var(--accent)]" disabled={!!downloadingId} onclick={downloadEspeak}>{t.engines.piper.espeakDownload}</button>
             {/if}
           {:else if activeEngine === 'Piper'}
-            <div class="p-4 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-2">
+            <div class="p-4 rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] flex flex-col gap-2">
               <label for="piper-speaker-select" class="block font-bold text-white/60 uppercase tracking-wider mb-1 text-[10px]">
                 {t.engines.piper.speakerLabel}
               </label>
@@ -1029,7 +995,7 @@
             {#if !espeakFound}
               {@const espeakBusy = downloadingId === 'espeak-ng-data'}
               {@const espeakPct = packProgress['espeak-ng-data'] ?? 0}
-              <div class="p-3.5 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-2.5">
+              <div class="p-3.5 rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] flex flex-col gap-2.5">
                 <p class="text-white/40 text-[11px] leading-relaxed">{t.engines.piper.espeakGplNote}</p>
                 {#if espeakBusy}
                   <div class="h-1.5 rounded-full bg-white/10 overflow-hidden">
@@ -1060,7 +1026,7 @@
               </div>
             {/if}
           {:else if activeEngine === 'Custom'}
-            <div class="p-4 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-3.5">
+            <div class="p-4 rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] flex flex-col gap-3.5">
               <div>
                 <label for="custom-base-url" class="block font-bold text-white/60 uppercase tracking-wider mb-1.5 text-[10px]">
                   {t.engines.custom.baseUrlLabel}
@@ -1184,7 +1150,7 @@
               <p class="text-white/40 text-[11px] leading-relaxed">{t.engines.custom.hint}</p>
             </div>
           {:else if activeEngine === 'AllTalk-Server'}
-            <div class="p-4 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-3.5">
+            <div class="p-4 rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] flex flex-col gap-3.5">
               <div>
                 <label for="alltalk-url" class="block font-bold text-white/60 uppercase tracking-wider mb-1.5 text-[10px]">
                   {t.engines.alltalk.serverUrlLabel}
@@ -1219,7 +1185,7 @@
             </div>
           {/if}
           {#if !showModels && activeEngine !== 'Nothing'}
-            <section class="p-4 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-3.5">
+            <section class="p-4 rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] flex flex-col gap-3.5">
               {#if ['Piper','Supertonic','Kokoro','Pocket TTS'].includes(activeEngine)}
                 <div><label for="tts-device" class="block font-bold text-white/60 uppercase tracking-wider mb-1.5 text-[10px]">{i18n.t.voiceTools.ttsDevice}</label>
                 <SowSelect id="tts-device" value={settingsStore.system.voiceConfig.tts} options={devices} onchange={v=>setDevice('tts',v)}/></div>
@@ -1252,7 +1218,7 @@
             </section>
           {/if}
         </div>
-        <div class="h-16 px-6 border-t border-white/10 flex items-center justify-between shrink-0 bg-black/20">
+        <div class="dialog-actions">
           {#if !showModels && activeEngine !== 'Nothing'}
             <div class="flex items-center gap-4 min-w-0">
               <div class="flex items-center gap-2 min-w-0" aria-label={t.volumeLabel} use:tooltip={{ text: t.volumeLabel, position: 'top' }}>
@@ -1293,7 +1259,7 @@
           <div class="flex items-center gap-3">
             <button
               type="button"
-              onclick={() => dialogStore.closeModal()}
+              onclick={close}
               class="h-10 px-4 rounded-xl bg-white/5 hover:bg-white/10 font-bold text-white/70 transition-colors cursor-pointer text-xs"
             >
               {t.cancel}
@@ -1312,5 +1278,5 @@
         </div>
       </div>
     </div>
-  </div>
+  </SowModal>
 {/if}

@@ -22,7 +22,6 @@
     Download,
     Trash2,
     Copy,
-    X,
     User,
     Map,
     MessagesSquare,
@@ -31,8 +30,8 @@
     SlidersHorizontal,
     Star,
   } from 'lucide-svelte';
-  import { fade, scale } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
+  import SowModal from '../common/SowModal.svelte';
+  import './character-dialog.css';
   const t = $derived(i18n.pick(ruModalCharacterDetail, enModalCharacterDetail));
   const PROVIDER_OPTIONS = [
     'Local LLM', 'Open AI', 'OpenRouter', 'Mistral AI', 'Anthropic',
@@ -95,9 +94,6 @@
   const exampleMessages = $derived((full?.example_messages || '').trim());
   const alternateGreetings = $derived(
     Array.isArray(full?.alternate_greetings) ? full.alternate_greetings : [],
-  );
-  const charTitle = $derived(
-    (full?.character_title || '').trim() || description.split('\n')[0].slice(0, 70),
   );
   type DetailPage = 'identity' | 'scenario' | 'examples' | 'chats' | 'actions';
   let page = $state<DetailPage>('identity');
@@ -326,24 +322,16 @@
       current: id === cur,
     }));
   });
+  function resetScroll(node: HTMLElement, _section: string) {
+    return { update() { node.scrollTop = 0; } };
+  }
 </script>
 {#if isOpen && item}
-  <div
-    transition:fade={{ duration: 200, easing: cubicOut }}
-    class="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
-    onclick={(e) => { if (e.target === e.currentTarget) close(); }}
-    onkeydown={(e) => { if (e.key === 'Escape') close(); }}
-    role="dialog"
-    aria-modal="true"
-    tabindex="-1"
-  >
-    <div
-      transition:scale={{ start: 0.95, duration: 220, easing: cubicOut }}
-      class="w-[900px] max-w-[95vw] h-[680px] max-h-[92vh] rounded-2xl overflow-hidden bg-[#0c0c10]/95 border border-white/10 shadow-[0_25px_70px_rgba(0,0,0,0.85)] flex flex-col md:flex-row select-none"
-    >
-      <div class="w-full md:w-[220px] shrink-0 bg-black/40 border-b md:border-b-0 md:border-r border-white/10 flex flex-col justify-between p-3.5">
-        <div class="flex md:flex-col flex-row items-center gap-3">
-          <div class="w-14 h-14 md:w-[88px] md:h-[88px] rounded-full overflow-hidden bg-gradient-to-br from-purple-900/60 via-[#1b1b22] to-pink-900/40 shrink-0 border border-white/15 shadow-lg">
+  <SowModal title={item.name + " · " + pageMeta[page].title} maxWidth="max-w-5xl" scrollable={false} onclose={close}>
+    <div class="character-dialog">
+      <div class="dialog-rail sow-scroll">
+        <div class="profile flex items-center gap-3">
+          <div class="w-12 h-12 rounded-xl overflow-hidden bg-[var(--accent-soft)] shrink-0 border border-white/15 shadow-lg">
             {#if avatarSrc && !avatarFailed}
               <img src={avatarSrc} alt={item.name} onerror={() => (avatarFailed = true)} class="w-full h-full object-cover" />
             {:else}
@@ -352,50 +340,49 @@
               </div>
             {/if}
           </div>
-          <div class="md:text-center min-w-0 flex-1">
+          <div class="min-w-0 flex-1">
             <div class="px-1 text-[10px] font-extrabold tracking-widest text-white/40 uppercase">{t.characterBadge}</div>
             <h3 class="text-sm font-black text-white truncate px-1">{item.name}</h3>
-            <p class="text-[11px] text-white/50 leading-snug mt-0.5 line-clamp-2 px-1">{charTitle || t.noCreatorNotes}</p>
           </div>
         </div>
         <div class="flex flex-col gap-2">
-          <div class="px-2.5 pt-2 pb-1 text-[10.5px] font-extrabold tracking-widest text-white/40 uppercase">
+          <div class="nav-caption px-2.5 pt-2 pb-1 text-[10.5px] font-extrabold tracking-widest text-white/40 uppercase">
             {t.configuration}
           </div>
-          <div class="flex md:flex-col flex-row gap-1">
-            <button type="button" onclick={() => (page = 'identity')}
+          <div class="sections">
+            <button type="button" aria-pressed={page === 'identity'} onclick={() => (page = 'identity')}
               class="w-full h-10 px-3 rounded-xl flex items-center gap-2.5 text-xs font-semibold transition-all cursor-pointer text-left
                      {page === 'identity' ? 'bg-[var(--accent-soft)] border border-[var(--accent-glow)] text-[var(--accent-bright)] font-bold shadow-sm' : 'text-white/60 hover:text-white hover:bg-white/5 border border-transparent'}">
               <User class="w-4 h-4 {page === 'identity' ? 'text-[var(--accent)]' : 'text-white/40'}" />
-              <span class="truncate hidden md:inline">{t.tabs.identity}</span>
+              <span class="truncate">{t.tabs.identity}</span>
             </button>
-            <button type="button" onclick={() => (page = 'scenario')}
+            <button type="button" aria-pressed={page === 'scenario'} onclick={() => (page = 'scenario')}
               class="w-full h-10 px-3 rounded-xl flex items-center gap-2.5 text-xs font-semibold transition-all cursor-pointer text-left
                      {page === 'scenario' ? 'bg-[var(--accent-soft)] border border-[var(--accent-glow)] text-[var(--accent-bright)] font-bold shadow-sm' : 'text-white/60 hover:text-white hover:bg-white/5 border border-transparent'}">
               <Map class="w-4 h-4 {page === 'scenario' ? 'text-[var(--accent)]' : 'text-white/40'}" />
-              <span class="truncate hidden md:inline">{t.tabs.scenario}</span>
+              <span class="truncate">{t.tabs.scenario}</span>
             </button>
-            <button type="button" onclick={() => (page = 'examples')}
+            <button type="button" aria-pressed={page === 'examples'} onclick={() => (page = 'examples')}
               class="w-full h-10 px-3 rounded-xl flex items-center gap-2.5 text-xs font-semibold transition-all cursor-pointer text-left
                      {page === 'examples' ? 'bg-[var(--accent-soft)] border border-[var(--accent-glow)] text-[var(--accent-bright)] font-bold shadow-sm' : 'text-white/60 hover:text-white hover:bg-white/5 border border-transparent'}">
               <MessagesSquare class="w-4 h-4 {page === 'examples' ? 'text-[var(--accent)]' : 'text-white/40'}" />
-              <span class="truncate hidden md:inline">{t.tabs.examples}</span>
+              <span class="truncate">{t.tabs.examples}</span>
             </button>
-            <button type="button" onclick={() => (page = 'chats')}
+            <button type="button" aria-pressed={page === 'chats'} onclick={() => (page = 'chats')}
               class="w-full h-10 px-3 rounded-xl flex items-center gap-2.5 text-xs font-semibold transition-all cursor-pointer text-left
                      {page === 'chats' ? 'bg-[var(--accent-soft)] border border-[var(--accent-glow)] text-[var(--accent-bright)] font-bold shadow-sm' : 'text-white/60 hover:text-white hover:bg-white/5 border border-transparent'}">
               <History class="w-4 h-4 {page === 'chats' ? 'text-[var(--accent)]' : 'text-white/40'}" />
-              <span class="truncate hidden md:inline">{t.tabs.chats}</span>
+              <span class="truncate">{t.tabs.chats}</span>
             </button>
-            <button type="button" onclick={() => (page = 'actions')}
+            <button type="button" aria-pressed={page === 'actions'} onclick={() => (page = 'actions')}
               class="w-full h-10 px-3 rounded-xl flex items-center gap-2.5 text-xs font-semibold transition-all cursor-pointer text-left
                      {page === 'actions' ? 'bg-[var(--accent-soft)] border border-[var(--accent-glow)] text-[var(--accent-bright)] font-bold shadow-sm' : 'text-white/60 hover:text-white hover:bg-white/5 border border-transparent'}">
               <SlidersHorizontal class="w-4 h-4 {page === 'actions' ? 'text-[var(--accent)]' : 'text-white/40'}" />
-              <span class="truncate hidden md:inline">{t.tabs.actions}</span>
+              <span class="truncate">{t.tabs.actions}</span>
             </button>
           </div>
         </div>
-        <div class="hidden md:flex flex-col gap-1.5 px-1">
+        <div class="provider flex flex-col gap-1.5">
           <span class="px-1.5 text-[10px] font-extrabold tracking-widest text-white/40 uppercase">
             {t.actionsTab.conversationMethod}
           </span>
@@ -406,48 +393,33 @@
           />
         </div>
       </div>
-      <div class="flex-1 flex flex-col min-w-0 bg-[#121218]/90 overflow-hidden">
-        <div class="h-14 px-6 border-b border-white/10 flex items-center justify-between shrink-0">
-          <div class="flex items-center gap-2.5 min-w-0">
-            <User class="w-5 h-5 text-[var(--accent)] shrink-0" />
-            <h2 class="text-sm font-bold text-white truncate">
-              {item.name} — {pageMeta[page].title}
-            </h2>
-          </div>
-          <button
-            onclick={close}
-            aria-label={t.closeAria}
-            class="p-1.5 rounded-xl text-white/40 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
-          >
-            <X class="w-4 h-4" />
-          </button>
-        </div>
-        <div class="flex-1 p-6 overflow-y-auto sow-scroll flex flex-col gap-4 text-xs">
+      <div class="dialog-workspace">
+        <div class="dialog-content sow-scroll" use:resetScroll={page}>
           {#if page === 'identity'}
-            <div class="p-5 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-1.5">
-              <span class="text-[10px] font-bold uppercase tracking-wider text-white/40">{t.sections.description}</span>
-              <p class="text-white/85 leading-relaxed whitespace-pre-wrap">{description || '—'}</p>
+            <div class="p-5 rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] flex flex-col gap-1.5">
+              <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-bright)]">{t.sections.description}</span>
+              <p class="text-[var(--text-primary)] text-sm leading-6 whitespace-pre-wrap select-text">{description || '—'}</p>
             </div>
-            <div class="p-5 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-1.5">
-              <span class="text-[10px] font-bold uppercase tracking-wider text-white/40">{t.sections.personality}</span>
-              <p class="text-white/85 leading-relaxed whitespace-pre-wrap">{personality || '—'}</p>
+            <div class="p-5 rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] flex flex-col gap-1.5">
+              <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-bright)]">{t.sections.personality}</span>
+              <p class="text-[var(--text-primary)] text-sm leading-6 whitespace-pre-wrap select-text">{personality || '—'}</p>
             </div>
           {:else if page === 'scenario'}
-            <div class="p-5 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-1.5">
-              <span class="text-[10px] font-bold uppercase tracking-wider text-white/40">{t.sections.firstMessage}</span>
-              <p class="text-white/85 leading-relaxed whitespace-pre-wrap italic border-l-2 border-white/15 pl-3">{firstMessage || '—'}</p>
+            <div class="p-5 rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] flex flex-col gap-1.5">
+              <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-bright)]">{t.sections.firstMessage}</span>
+              <p class="text-[var(--text-primary)] text-sm leading-6 whitespace-pre-wrap select-text italic border-l-2 border-white/15 pl-3">{firstMessage || '—'}</p>
             </div>
-            <div class="p-5 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-1.5">
-              <span class="text-[10px] font-bold uppercase tracking-wider text-white/40">{t.sections.scenario}</span>
-              <p class="text-white/85 leading-relaxed whitespace-pre-wrap">{scenario || '—'}</p>
+            <div class="p-5 rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] flex flex-col gap-1.5">
+              <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-bright)]">{t.sections.scenario}</span>
+              <p class="text-[var(--text-primary)] text-sm leading-6 whitespace-pre-wrap select-text">{scenario || '—'}</p>
             </div>
           {:else if page === 'examples'}
-            <div class="p-5 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-1.5">
-              <span class="text-[10px] font-bold uppercase tracking-wider text-white/40">{t.sections.exampleMessages}</span>
+            <div class="p-5 rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] flex flex-col gap-1.5">
+              <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-bright)]">{t.sections.exampleMessages}</span>
               <p class="text-white/70 leading-relaxed whitespace-pre-wrap font-mono">{exampleMessages || '—'}</p>
             </div>
-            <div class="p-5 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-2">
-              <span class="text-[10px] font-bold uppercase tracking-wider text-white/40">{t.sections.alternateGreetings.replace('{count}', String(alternateGreetings.length))}</span>
+            <div class="p-5 rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] flex flex-col gap-2">
+              <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-bright)]">{t.sections.alternateGreetings.replace('{count}', String(alternateGreetings.length))}</span>
               {#if alternateGreetings.length === 0}
                 <p class="text-white/40">—</p>
               {:else}
@@ -498,7 +470,7 @@
               </div>
             {/if}
           {:else}
-            <div class="p-2 rounded-2xl bg-white/[0.02] border border-white/10 flex flex-col gap-0.5">
+            <div class="p-2 rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] flex flex-col gap-0.5">
               <button type="button" onclick={openChat} class="{btn} bg-[var(--accent)]/15 hover:bg-[var(--accent)]/25 font-bold">
                 <MessageSquare class="w-4 h-4 text-[var(--accent-bright)] shrink-0" /><span>{t.actionsTab.openChat}</span>
               </button>
@@ -545,5 +517,5 @@
         </div>
       </div>
     </div>
-  </div>
+  </SowModal>
 {/if}

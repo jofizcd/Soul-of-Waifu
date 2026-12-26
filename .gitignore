@@ -283,6 +283,7 @@ whats-changed.md
 
 # Static resources copied by Vite
 !/public/
+!/public/sow_live_layers.py
 !/public/fonts/
 !/public/fonts/inter-cyrillic-400-normal.woff2
 !/public/fonts/inter-cyrillic-500-normal.woff2

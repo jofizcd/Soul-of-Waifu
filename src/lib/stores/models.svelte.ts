@@ -16,6 +16,8 @@ import { cancelHfDownload, type ModelDownloadProgress } from '../ipc';
 import { i18n } from '../i18n/translations.svelte';
 import { DEFAULT_LLM_SETTINGS, settingsStore } from './settings.svelte';
 import { appLogger } from '../utils/logger';
+import { invalidateTokenCache } from '../utils/tokens';
+import { probeLocalServerProps, resetLocalServerSlotCache, type LocalServerProps } from '../api/local-llama';
 import { sow_toast } from './toast.svelte';
 const MODELS_DIR_KEY = 'sow_models_dir';
 const SELECTED_MODEL_KEY = 'sow_selected_model_id';
@@ -69,6 +71,7 @@ class ModelsStore {
     gpuLayers: 33,
     contextSize: 8192,
   });
+  serverProps = $state<LocalServerProps | null>(null);
   selectedModelId = $state<string>(loadSelectedModelId());
   isLoading = $state<boolean>(false);
   favorites = $state<Record<string, FavoriteRemoteModel>>({});
@@ -78,6 +81,7 @@ class ModelsStore {
   backendDevices = $state<Record<string, string[]>>({});
   private pollingInterval: ReturnType<typeof setInterval> | null = null;
   private lastWarning: string | null = null;
+  private lastServerModelPath: string | null = null;
   constructor() {
     this.loadFavorites();
     this.init();
@@ -301,6 +305,31 @@ class ModelsStore {
         } else if (!warning) {
           this.lastWarning = null;
         }
+        const activePath = status.activeModelPath || null;
+        if (activePath !== this.lastServerModelPath) {
+          if (activePath || this.lastServerModelPath) {
+            invalidateTokenCache();
+            resetLocalServerSlotCache();
+            this.serverProps = null;
+          }
+          this.lastServerModelPath = activePath;
+        }
+        if (status.status !== 'running' && status.status !== 'starting') {
+          this.serverProps = null;
+        }
+        if (status.status === 'running' && status.reachable !== false) {
+          try {
+            const props = await probeLocalServerProps(`http://127.0.0.1:${status.port}`);
+            this.serverProps = props.confirmed
+              ? { slots: props.slots, contextSize: props.contextSize, confirmed: true, port: status.port }
+              : null;
+            if (props.confirmed) {
+              status.slotCount = props.slots;
+            }
+          } catch {
+            this.serverProps = null;
+          }
+        }
         this.serverStatus = status;
       }
     } catch (err) {
@@ -392,6 +421,7 @@ class ModelsStore {
       mainGpu: llm.mainGpu ?? -1,
       tensorSplit: llm.tensorSplit || '',
       port: resolvePortFromEndpoint(llm.serverEndpoint),
+      isolateBackgroundSlots: llm.isolateBackgroundSlots === true,
     };
   }
 
@@ -402,7 +432,8 @@ class ModelsStore {
       s.enableMlock, s.kvCacheType, s.valueCacheType, s.promptBatchSize, s.microBatchSize, s.cpuThreads,
       s.cpuMoeLayers, s.moeCacheMib, s.moeCacheCpuShare, s.chatTemplate, s.enableReasoningMode,
       s.reasoningEffort, s.draftEnabled, s.draftFile, s.draftMax, s.mmprojEnabled, s.mmprojFile,
-      s.customArgs, s.mainGpu, s.tensorSplit, resolvePortFromEndpoint(s.serverEndpoint)]);
+      s.customArgs, s.mainGpu, s.tensorSplit, resolvePortFromEndpoint(s.serverEndpoint),
+      s.isolateBackgroundSlots]);
   }
   get restartRequired() {
     return this.serverStatus.status === 'running' && !!this.startedSettings && this.startedSettings !== this.launchSignature();
@@ -431,7 +462,12 @@ class ModelsStore {
       const config = this.buildLaunchConfig(targetModel);
       appLogger.info('local-llm', `start requested: model="${targetModel}" ctx=${config.contextSize} layers=${config.gpuLayers}`);
       const signature = this.launchSignature();
+      resetLocalServerSlotCache();
+      this.serverProps = null;
       const res = await startLocalServer(config);
+      invalidateTokenCache();
+      resetLocalServerSlotCache();
+      this.serverProps = null;
       this.startedSettings = signature;
       genSpeedStore.lastLocal = null;
       if (res) {
@@ -451,6 +487,9 @@ class ModelsStore {
     this.isLoading = true;
     try {
       await stopLocalServer();
+      invalidateTokenCache();
+      resetLocalServerSlotCache();
+      this.serverProps = null;
       this.stopStatusPolling();
       await this.refreshStatus();
       await this.refreshModels();

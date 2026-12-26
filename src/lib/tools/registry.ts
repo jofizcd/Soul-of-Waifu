@@ -221,7 +221,7 @@ export const TOOL_SPECS: ToolSpec[] = [
   {
     id: 'media_control',
     title: 'MediaControlTool',
-    description: 'Control media playback (play/pause/stop/toggle/next/prev). play = only when paused, pause = only when playing (no state flip-flop); toggle = flip.',
+    description: 'Control media playback (play/pause/stop/toggle/next/prev). play and pause check the OS media session when available and skip the key press if playback is already in the requested state; otherwise they fall back to a toggle. toggle always flips.',
     category: 'os',
     input_schema: {
       type: 'object',
@@ -238,8 +238,8 @@ export const TOOL_SPECS: ToolSpec[] = [
     title: 'TakeScreenshotTool [Vision]',
     description:
       'Capture one monitor so a vision model can look at it. The frame is attached to the next model call, ' +
-      'which means the image leaves this machine and is sent to the configured provider. Approval is always ' +
-      'required. The result reports the original resolution and a scale factor: coordinates you read off the ' +
+      'which means the image leaves this machine and is sent to the configured provider. Approval follows the ' +
+      'configured tool permission (ask by default; auto skips the prompt). The result reports the original resolution and a scale factor: coordinates you read off the ' +
       'image must be multiplied by that scale before being passed to GUIActionTool.',
     category: 'system',
     input_schema: {
@@ -258,8 +258,8 @@ export const TOOL_SPECS: ToolSpec[] = [
     description:
       'Capture a desktop-space rectangle (x/y/w/h in absolute desktop pixels) so a vision model can inspect part of the screen. ' +
       'Prefer this over a full screenshot when you only need one window or control. The frame is attached to the next model call, ' +
-      'which means the image leaves this machine and is sent to the configured provider. Approval is always required. ' +
-      'The result reports a scale factor: coordinates you read off the image must be multiplied by that scale and offset by ' +
+      'which means the image leaves this machine and is sent to the configured provider. Approval follows the configured tool ' +
+      'permission (ask by default; auto skips the prompt). The result reports a scale factor: coordinates you read off the image must be multiplied by that scale and offset by ' +
       'monitor_x/monitor_y before being passed to GUIActionTool (see mapScreenshotToScreen).',
     category: 'system',
     input_schema: {

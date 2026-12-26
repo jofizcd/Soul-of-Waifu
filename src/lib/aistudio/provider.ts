@@ -3,6 +3,8 @@ import {
   type ProviderSettingsSnapshot,
 } from '../api/chat-client';
 import { settingsStore } from '../stores/settings.svelte';
+import { modelsStore } from '../stores/models.svelte';
+import { configureNativeTokenizer } from '../utils/tokens';
 
 export function studioProvider(): string {
   return String((settingsStore as any)?.apiProviders?.activeProvider || 'Local LLM');
@@ -11,6 +13,8 @@ export function studioProvider(): string {
 export function buildStudioSnapshot(activeProvider = studioProvider()): ProviderSettingsSnapshot {
   const api: any = (settingsStore as any).apiProviders;
   const llm: any = (settingsStore as any).localLlm;
+  const serverStatus: any = modelsStore.serverStatus;
+  configureNativeTokenizer(llm?.serverEndpoint, activeProvider === 'Local LLM');
   return {
     activeProvider,
     apiKeys: api?.apiKeys || {},
@@ -18,6 +22,9 @@ export function buildStudioSnapshot(activeProvider = studioProvider()): Provider
     models: api?.models || {},
     useEndpointSamplers: llm?.useEndpointSamplers === true,
     localEndpoint: resolveLocalEndpoint(llm?.serverEndpoint),
+    slotIsolation: llm?.isolateBackgroundSlots === true,
+    slotIsolationActive: serverStatus?.status === 'running' && serverStatus?.slotIsolationActive === true,
+    managedLocalPort: serverStatus?.status === 'running' ? serverStatus.port : undefined,
     temperature: Number(llm?.temperature ?? 0.8),
     topP: Number(llm?.topP ?? 0.9),
     maxTokens: Number(llm?.maxTokens ?? 4096),

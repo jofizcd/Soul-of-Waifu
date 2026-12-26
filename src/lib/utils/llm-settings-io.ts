@@ -59,6 +59,8 @@ export const LLM_DISK_FIELDS: Array<[string, string, LlmDiskKind]> = [
   ['dry_multiplier', 'dryMultiplier', 'number'],
   ['dry_base', 'dryBase', 'number'],
   ['dry_allowed_length', 'dryAllowedLength', 'number'],
+  ['context_order_optimization', 'contextOrderOptimization', 'boolean'],
+  ['background_slot_isolation', 'isolateBackgroundSlots', 'boolean'],
   ['llm_preset', 'activePreset', 'string'],
 ];
 function coerce(kind: LlmDiskKind, value: unknown): number | string | boolean | undefined {

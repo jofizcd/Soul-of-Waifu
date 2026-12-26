@@ -36,6 +36,34 @@ export interface SidebarTranslations {
     about: string;
     aboutAria: string;
   };
+  quickMenu: {
+    title: string;
+    subtitle: string;
+    running: string;
+    starting: string;
+    stopped: string;
+    error: string;
+    noModel: string;
+    stop: string;
+    switchModel: string;
+    start: string;
+    startingAction: string;
+    restart: string;
+    restartRequired: string;
+    defaultBadge: string;
+    searchPh: string;
+    modelsInFolder: string;
+    noModels: string;
+    openHub: string;
+    openSettings: string;
+    engineMissing: string;
+    engineMissingHint: string;
+    refresh: string;
+    startingToast: string;
+    portLabel: string;
+    contextLabel: string;
+    layersLabel: string;
+  };
 };
 export const ruSidebar: SidebarTranslations = {
   hints: {
@@ -61,7 +89,7 @@ export const ruSidebar: SidebarTranslations = {
     diary: 'ДНЕВНИК…',
     noKey: 'НЕТ КЛЮЧА',
     via: 'via {p}',
-    tapToStart: 'Нажмите для запуска',
+    tapToStart: 'Нажмите, чтобы выбрать модель',
     openTooltip: 'Статус локального ИИ-движка llama.cpp — клик для перехода',
     statusAria: 'Статус локального движка',
     usageHint: 'Последний запрос. Токены от API, скорость по времени получения ответа',
@@ -74,6 +102,34 @@ export const ruSidebar: SidebarTranslations = {
     reddit: 'Reddit — r/SoulOfWaifuAI, новости и обсуждения',
     about: 'О программе Soul of Waifu',
     aboutAria: 'О программе'
+  },
+  quickMenu: {
+    title: 'Локальные модели',
+    subtitle: 'Быстрый запуск и выгрузка',
+    running: 'Запущена',
+    starting: 'Запускается…',
+    stopped: 'Остановлена',
+    error: 'Ошибка запуска',
+    noModel: 'Сейчас ни одна локальная модель не запущена',
+    stop: 'Остановить',
+    switchModel: 'Переключить',
+    start: 'Запустить',
+    startingAction: 'Запуск…',
+    restart: 'Перезапустить',
+    restartRequired: 'Настройки запуска изменились — требуется перезапуск',
+    defaultBadge: 'По умолчанию',
+    searchPh: 'Поиск по файлу или кванту…',
+    modelsInFolder: 'Модели в папке · {n}',
+    noModels: 'В папке моделей пока нет GGUF-файлов',
+    openHub: 'Хаб моделей',
+    openSettings: 'Настройки LLM',
+    engineMissing: 'Движок llama.cpp «{key}» не установлен',
+    engineMissingHint: 'Установите его в настройках LLM, чтобы запускать локальные модели.',
+    refresh: 'Обновить список и статус',
+    startingToast: 'Запуск модели «{name}»…',
+    portLabel: 'Порт {port}',
+    contextLabel: 'Контекст {n}',
+    layersLabel: 'Слои {off}/{total}'
   }
 };
 export const enSidebar: SidebarTranslations = {
@@ -100,7 +156,7 @@ export const enSidebar: SidebarTranslations = {
     diary: 'WRITING DIARY…',
     noKey: 'NO API KEY',
     via: 'via {p}',
-    tapToStart: 'Click to launch',
+    tapToStart: 'Click to choose a model',
     openTooltip: 'Local llama.cpp engine status — click to open',
     statusAria: 'Local engine status',
     usageHint: 'Last request. API token counts, speed measured on the client',
@@ -113,5 +169,33 @@ export const enSidebar: SidebarTranslations = {
     reddit: 'Reddit — r/SoulOfWaifuAI, news and discussion',
     about: 'About Soul of Waifu',
     aboutAria: 'About'
+  },
+  quickMenu: {
+    title: 'Local models',
+    subtitle: 'Quick load and unload',
+    running: 'Running',
+    starting: 'Starting…',
+    stopped: 'Stopped',
+    error: 'Launch error',
+    noModel: 'No local model is running right now',
+    stop: 'Stop',
+    switchModel: 'Switch',
+    start: 'Load',
+    startingAction: 'Starting…',
+    restart: 'Restart',
+    restartRequired: 'Launch settings changed — restart required',
+    defaultBadge: 'Default',
+    searchPh: 'Search by file or quant…',
+    modelsInFolder: 'Models in folder · {n}',
+    noModels: 'No GGUF files in the models folder yet',
+    openHub: 'Models Hub',
+    openSettings: 'LLM settings',
+    engineMissing: 'llama.cpp engine "{key}" is not installed',
+    engineMissingHint: 'Install it in LLM settings to launch local models.',
+    refresh: 'Refresh list and status',
+    startingToast: 'Starting model "{name}"…',
+    portLabel: 'Port {port}',
+    contextLabel: 'Context {n}',
+    layersLabel: 'Layers {off}/{total}'
   }
 };

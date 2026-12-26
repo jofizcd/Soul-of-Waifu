@@ -6,11 +6,56 @@ use std::io::{Read, Write};
 use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 use crate::models::{
-    ChubSearchResult, ChubSearchResultItem,
-    TavernCardV2Data, TavernCardV2Package,
+    BotbooruAccount, BotbooruAuthResult, BotbooruTagItem, ChubSearchResult, ChubSearchResultItem,
+    ChubTagItem, TavernCardV2Data, TavernCardV2Package,
 };
+use serde::Deserialize;
 use crate::services::path_resolver::PathResolver;
 use crate::services::storage::StorageService;
+use std::sync::{Arc, Mutex, OnceLock};
+const BOTBOORU_TAGS_URL: &str = "https://botbooru.com/tags/";
+const BOTBOORU_TAGS_TTL_SECS: u64 = 1800;
+#[derive(Debug, Clone, Deserialize)]
+struct RawBotbooruTag {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    category: String,
+    #[serde(default)]
+    count: u64,
+    #[serde(default)]
+    count_nsfw: u64,
+    #[serde(default)]
+    count_nsfl: u64,
+    #[serde(default)]
+    alias_of: Option<String>,
+}
+#[derive(Debug, Clone)]
+struct BotbooruTagEntry {
+    name: String,
+    name_lower: String,
+    category: String,
+    count: u64,
+    count_nsfw: u64,
+    count_nsfl: u64,
+    alias_of: Option<String>,
+}
+impl BotbooruTagEntry {
+    fn visible_count(&self, include_nsfw: bool) -> u64 {
+        if include_nsfw {
+            self.count.saturating_sub(self.count_nsfl)
+        } else {
+            self.count
+                .saturating_sub(self.count_nsfw)
+                .saturating_sub(self.count_nsfl)
+        }
+    }
+}
+struct BotbooruTagCache {
+    fetched_at: std::time::Instant,
+    tags: Arc<Vec<BotbooruTagEntry>>,
+}
+static BOTBOORU_TAG_CACHE: OnceLock<Mutex<Option<BotbooruTagCache>>> = OnceLock::new();
 pub struct CardsService;
 #[derive(Debug, Clone, Default)]
 pub struct ChubCardDownload {
@@ -541,12 +586,21 @@ impl CardsService {
             _ => "download_count",
         }
     }
+    pub fn normalize_chub_topics(raw: &str) -> String {
+        raw.split(',')
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_lowercase())
+            .collect::<Vec<_>>()
+            .join(",")
+    }
     pub fn build_chub_search_url(
         query: &str,
         page: u32,
         nsfw: bool,
         sort: &str,
         topics: &str,
+        exclude_topics: &str,
     ) -> String {
         const FIRST: u32 = 50;
         let mut sort_api = Self::map_chub_sort(sort);
@@ -562,9 +616,13 @@ impl CardsService {
             if nsfw { "true" } else { "false" },
             sort_api,
         );
-        let t = topics.trim();
+        let t = Self::normalize_chub_topics(topics);
         if !t.is_empty() && !t.eq_ignore_ascii_case("все теги") && !t.eq_ignore_ascii_case("all") {
-            url.push_str(&format!("&topics={}", urlencoding(&t.to_lowercase())));
+            url.push_str(&format!("&topics={}", urlencoding(&t)));
+        }
+        let ex = Self::normalize_chub_topics(exclude_topics);
+        if !ex.is_empty() {
+            url.push_str(&format!("&excludetopics={}", urlencoding(&ex)));
         }
         url
     }
@@ -574,10 +632,11 @@ impl CardsService {
         nsfw: bool,
         sort: &str,
         topics: &str,
+        exclude_topics: &str,
     ) -> Result<ChubSearchResult, String> {
         const FIRST: u32 = 50;
         let page = page.max(1);
-        let url = Self::build_chub_search_url(query, page, nsfw, sort, topics);
+        let url = Self::build_chub_search_url(query, page, nsfw, sort, topics, exclude_topics);
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(10))
             .build()
@@ -596,6 +655,59 @@ impl CardsService {
             .await
             .map_err(|e| format!("Failed to parse Chub response: {}", e))?;
         Ok(Self::parse_chub_search_value(&json_val, page, FIRST))
+    }
+    pub fn build_chub_tags_url(query: &str, limit: u32) -> String {
+        let limit = limit.clamp(1, 100);
+        format!(
+            "https://gateway.chub.ai/tags?search={}&limit={}",
+            urlencoding(query.trim()),
+            limit
+        )
+    }
+    pub fn parse_chub_tags_value(json_val: &serde_json::Value) -> Vec<ChubTagItem> {
+        let mut items = Vec::new();
+        if let Some(tags) = json_val.get("tags").and_then(|t| t.as_array()) {
+            for tag in tags {
+                let name = tag
+                    .get("name")
+                    .and_then(|n| n.as_str())
+                    .map(|s| s.trim())
+                    .unwrap_or("");
+                if name.is_empty() {
+                    continue;
+                }
+                let project_count = tag
+                    .get("non_private_projects_count")
+                    .and_then(|c| c.as_u64())
+                    .unwrap_or(0);
+                items.push(ChubTagItem {
+                    name: name.to_string(),
+                    project_count,
+                });
+            }
+        }
+        items
+    }
+    pub async fn search_chub_tags(query: &str, limit: u32) -> Result<Vec<ChubTagItem>, String> {
+        let url = Self::build_chub_tags_url(query, limit);
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(8))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let resp = client
+            .get(&url)
+            .header("User-Agent", concat!("SoulOfWaifu/", env!("CARGO_PKG_VERSION")))
+            .send()
+            .await
+            .map_err(|e| format!("Chub tags request failed: {}. Check connection.", e))?;
+        if !resp.status().is_success() {
+            return Err(format!("Chub tags returned status {}", resp.status()));
+        }
+        let json_val: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| format!("Failed to parse Chub tags response: {}", e))?;
+        Ok(Self::parse_chub_tags_value(&json_val))
     }
     pub fn parse_chub_search_value(
         json_val: &serde_json::Value,
@@ -705,8 +817,17 @@ impl CardsService {
             "downloads" | "popular" | "популярные" => "downloads",
             "favorites" | "fav" | "избранное" => "favorites",
             "random" | "случайные" => "random",
+            "curated" | "кураторская" => "curated",
             _ => "latest",
         }
+    }
+    fn normalize_botbooru_tag(raw: &str) -> String {
+        raw.trim()
+            .trim_start_matches(|c: char| c == '-' || c == '~' || c == '+')
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join("_")
+            .to_lowercase()
     }
     pub fn build_botbooru_search_url(
         query: &str,
@@ -715,6 +836,9 @@ impl CardsService {
         nsfl: bool,
         sort: &str,
         tag: &str,
+        exclude_tags: &str,
+        time_window: &str,
+        curated_sort: &str,
     ) -> String {
         let page = page.max(1);
         let limit = 50;
@@ -732,8 +856,18 @@ impl CardsService {
             && !tag_clean.eq_ignore_ascii_case("all tags")
             && !tag_clean.eq_ignore_ascii_case("all")
         {
-            let bot_tag = tag_clean.to_lowercase().replace(' ', "_");
-            q_parts.push(bot_tag);
+            for part in tag_clean.split(',') {
+                let normalized = Self::normalize_botbooru_tag(part);
+                if !normalized.is_empty() {
+                    q_parts.push(normalized);
+                }
+            }
+        }
+        for part in exclude_tags.split(',') {
+            let normalized = Self::normalize_botbooru_tag(part);
+            if !normalized.is_empty() {
+                q_parts.push(format!("-{}", normalized));
+            }
         }
         if !nsfl {
             q_parts.push("-nsfl".to_string());
@@ -746,6 +880,24 @@ impl CardsService {
             let joined = q_parts.join(" ");
             url.push_str(&format!("&q={}", urlencoding(&joined)));
         }
+        if matches!(sort_param, "favorites" | "views" | "downloads") {
+            let window = match time_window.trim().to_lowercase().as_str() {
+                "day" => "day",
+                "week" => "week",
+                "month" => "month",
+                _ => "all",
+            };
+            url.push_str(&format!("&time_window={}", window));
+        }
+        if sort_param == "curated" {
+            let curated = match curated_sort.trim().to_lowercase().as_str() {
+                "score" => "score",
+                "followed" => "followed",
+                "random" => "random",
+                _ => "recent",
+            };
+            url.push_str(&format!("&curated_sort={}", curated));
+        }
         url
     }
     pub async fn search_botbooru_cards(
@@ -755,15 +907,35 @@ impl CardsService {
         nsfl: bool,
         sort: &str,
         tag: &str,
+        exclude_tags: &str,
+        token: &str,
+        time_window: &str,
+        curated_sort: &str,
     ) -> Result<serde_json::Value, String> {
-        let url = Self::build_botbooru_search_url(query, page, nsfw, nsfl, sort, tag);
+        let url = Self::build_botbooru_search_url(
+            query,
+            page,
+            nsfw,
+            nsfl,
+            sort,
+            tag,
+            exclude_tags,
+            time_window,
+            curated_sort,
+        );
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(12))
             .build()
             .map_err(|e| e.to_string())?;
-        let resp = client
+        let mut req = client
             .get(&url)
             .header("User-Agent", concat!("SoulOfWaifu/", env!("CARGO_PKG_VERSION")))
+            .header("Accept", "application/json");
+        let token = token.trim();
+        if !token.is_empty() {
+            req = req.header("Authorization", format!("Bearer {}", token));
+        }
+        let resp = req
             .send()
             .await
             .map_err(|e| format!("Botbooru search request failed: {}. Check connection.", e))?;
@@ -775,6 +947,295 @@ impl CardsService {
             .await
             .map_err(|e| format!("Failed to parse Botbooru response: {}", e))?;
         Ok(json_val)
+    }
+    fn parse_botbooru_account(v: &serde_json::Value) -> BotbooruAccount {
+        let obj = v
+            .get("user")
+            .filter(|u| u.is_object())
+            .or_else(|| v.get("data").filter(|u| u.is_object()))
+            .unwrap_or(v);
+        BotbooruAccount {
+            id: obj.get("id").and_then(|x| x.as_u64()),
+            username: obj
+                .get("username")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string(),
+            show_nsfw: obj.get("show_nsfw").and_then(|x| x.as_bool()).unwrap_or(false),
+            show_nsfl: obj.get("show_nsfl").and_then(|x| x.as_bool()).unwrap_or(false),
+            use_tag_weights: obj
+                .get("use_tag_weights")
+                .and_then(|x| x.as_bool())
+                .unwrap_or(false),
+        }
+    }
+    async fn botbooru_fetch_account(
+        client: &reqwest::Client,
+        token: &str,
+    ) -> Result<BotbooruAuthResult, String> {
+        let resp = client
+            .get("https://botbooru.com/auth/me")
+            .header("User-Agent", concat!("SoulOfWaifu/", env!("CARGO_PKG_VERSION")))
+            .header("Accept", "application/json")
+            .header("Authorization", format!("Bearer {}", token.trim()))
+            .send()
+            .await
+            .map_err(|e| format!("Botbooru auth request failed: {}. Check connection.", e))?;
+        if resp.status().as_u16() == 401 || resp.status().as_u16() == 403 {
+            return Err("BOTBOORU_TOKEN_REJECTED".to_string());
+        }
+        if !resp.status().is_success() {
+            return Err(format!("Botbooru auth returned status {}", resp.status()));
+        }
+        let json_val: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| format!("Failed to parse Botbooru account: {}", e))?;
+        let refreshed = json_val
+            .get("refreshed_token")
+            .and_then(|t| t.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| s.to_string());
+        Ok(BotbooruAuthResult {
+            token: refreshed.unwrap_or_else(|| token.trim().to_string()),
+            account: Self::parse_botbooru_account(&json_val),
+        })
+    }
+    pub async fn botbooru_me(token: &str) -> Result<BotbooruAuthResult, String> {
+        if token.trim().is_empty() {
+            return Err("BOTBOORU_TOKEN_REJECTED".to_string());
+        }
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(15))
+            .build()
+            .map_err(|e| e.to_string())?;
+        Self::botbooru_fetch_account(&client, token).await
+    }
+    pub async fn botbooru_set_show_nsfw(
+        token: &str,
+        enabled: bool,
+    ) -> Result<BotbooruAuthResult, String> {
+        let token = token.trim();
+        if token.is_empty() {
+            return Err("BOTBOORU_TOKEN_REJECTED".to_string());
+        }
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(15))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let resp = client
+            .patch("https://botbooru.com/auth/me")
+            .header("User-Agent", concat!("SoulOfWaifu/", env!("CARGO_PKG_VERSION")))
+            .header("Accept", "application/json")
+            .header("Content-Type", "application/json")
+            .header("Authorization", format!("Bearer {}", token))
+            .json(&serde_json::json!({ "show_nsfw": enabled }))
+            .send()
+            .await
+            .map_err(|e| format!("Botbooru account update failed: {}. Check connection.", e))?;
+        if resp.status().as_u16() == 401 || resp.status().as_u16() == 403 {
+            return Err("BOTBOORU_TOKEN_REJECTED".to_string());
+        }
+        if !resp.status().is_success() {
+            return Err(format!("Botbooru account update returned status {}", resp.status()));
+        }
+        Self::botbooru_fetch_account(&client, token).await
+    }
+    fn parse_botbooru_tags(raw: Vec<RawBotbooruTag>) -> Vec<BotbooruTagEntry> {
+        raw.into_iter()
+            .filter_map(|t| {
+                let name = t.name.trim().to_string();
+                if name.is_empty() {
+                    return None;
+                }
+                Some(BotbooruTagEntry {
+                    name_lower: name.to_lowercase(),
+                    name,
+                    category: t.category,
+                    count: t.count,
+                    count_nsfw: t.count_nsfw,
+                    count_nsfl: t.count_nsfl,
+                    alias_of: t.alias_of.filter(|a| !a.trim().is_empty()),
+                })
+            })
+            .collect()
+    }
+    async fn load_botbooru_tags() -> Result<Arc<Vec<BotbooruTagEntry>>, String> {
+        let cache = BOTBOORU_TAG_CACHE.get_or_init(|| Mutex::new(None));
+        if let Ok(guard) = cache.lock() {
+            if let Some(entry) = guard.as_ref() {
+                if entry.fetched_at.elapsed().as_secs() < BOTBOORU_TAGS_TTL_SECS {
+                    return Ok(entry.tags.clone());
+                }
+            }
+        }
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(25))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let response = client
+            .get(BOTBOORU_TAGS_URL)
+            .header("User-Agent", concat!("SoulOfWaifu/", env!("CARGO_PKG_VERSION")))
+            .header("Accept", "application/json")
+            .send()
+            .await;
+        let resp = match response {
+            Ok(resp) if resp.status().is_success() => resp,
+            Ok(resp) => {
+                if let Ok(guard) = cache.lock() {
+                    if let Some(entry) = guard.as_ref() {
+                        return Ok(entry.tags.clone());
+                    }
+                }
+                return Err(format!("Botbooru tags returned status {}", resp.status()));
+            }
+            Err(e) => {
+                if let Ok(guard) = cache.lock() {
+                    if let Some(entry) = guard.as_ref() {
+                        return Ok(entry.tags.clone());
+                    }
+                }
+                return Err(format!(
+                    "Botbooru tags request failed: {}. Check connection.",
+                    e
+                ));
+            }
+        };
+        let raw: Vec<RawBotbooruTag> = resp
+            .json()
+            .await
+            .map_err(|e| format!("Failed to parse Botbooru tags: {}", e))?;
+        let tags = Arc::new(Self::parse_botbooru_tags(raw));
+        if let Ok(mut guard) = cache.lock() {
+            *guard = Some(BotbooruTagCache {
+                fetched_at: std::time::Instant::now(),
+                tags: tags.clone(),
+            });
+        }
+        Ok(tags)
+    }
+    fn filter_botbooru_tags(
+        tags: &[BotbooruTagEntry],
+        query: &str,
+        limit: usize,
+        include_nsfw: bool,
+    ) -> Vec<BotbooruTagItem> {
+        let limit = limit.clamp(1, 200);
+        let q_raw = query
+            .trim()
+            .trim_start_matches(|c: char| c == '-' || c == '~' || c == '+');
+        let q = q_raw
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join("_")
+            .to_lowercase();
+        let usable = |t: &BotbooruTagEntry| -> bool {
+            let n = t.name.as_str();
+            if n.is_empty()
+                || n.starts_with('-')
+                || n.starts_with('~')
+                || n.starts_with('#')
+            {
+                return false;
+            }
+            !n.chars().any(|c| c.is_whitespace() || c == ',')
+        };
+        let word_needle = format!("_{}", q);
+        let match_tier = |name_lower: &str| -> Option<u8> {
+            if q.is_empty() {
+                return Some(1);
+            }
+            if name_lower == q {
+                Some(0)
+            } else if name_lower.starts_with(&q) {
+                Some(1)
+            } else if name_lower.contains(&word_needle) {
+                Some(2)
+            } else {
+                None
+            }
+        };
+        let mut canonical_by_name: HashMap<String, usize> = HashMap::new();
+        for (i, t) in tags.iter().enumerate() {
+            if t.alias_of.is_some() || !usable(t) {
+                continue;
+            }
+            match canonical_by_name.get(&t.name_lower) {
+                Some(&prev)
+                    if tags[prev].visible_count(include_nsfw)
+                        >= t.visible_count(include_nsfw) => {}
+                _ => {
+                    canonical_by_name.insert(t.name_lower.clone(), i);
+                }
+            }
+        }
+        let mut picked: HashMap<String, (usize, u8, u64)> = HashMap::new();
+        if q.is_empty() {
+            for (name, &idx) in &canonical_by_name {
+                let visible = tags[idx].visible_count(include_nsfw);
+                picked.insert(name.clone(), (idx, 1, visible));
+            }
+        } else {
+            for (name, &idx) in &canonical_by_name {
+                if let Some(tier) = match_tier(name) {
+                    let visible = tags[idx].visible_count(include_nsfw);
+                    picked.insert(name.clone(), (idx, tier, visible));
+                }
+            }
+            for t in tags.iter() {
+                let Some(master) = t.alias_of.as_deref() else {
+                    continue;
+                };
+                if !usable(t) || t.name_lower != q {
+                    continue;
+                }
+                let master_lower = master.trim().to_lowercase();
+                let Some(&master_idx) = canonical_by_name.get(&master_lower) else {
+                    continue;
+                };
+                if picked.contains_key(&master_lower) {
+                    continue;
+                }
+                let m = &tags[master_idx];
+                if let Some(tier) = match_tier(&m.name_lower) {
+                    picked.insert(
+                        master_lower,
+                        (master_idx, tier, m.visible_count(include_nsfw)),
+                    );
+                }
+            }
+        }
+        let mut results: Vec<(u8, u64, usize)> = picked
+            .into_values()
+            .map(|(idx, tier, visible)| (tier, visible, idx))
+            .collect();
+        results.sort_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| b.1.cmp(&a.1))
+                .then_with(|| tags[a.2].name.len().cmp(&tags[b.2].name.len()))
+                .then_with(|| tags[a.2].name.cmp(&tags[b.2].name))
+                .then_with(|| tags[a.2].category.cmp(&tags[b.2].category))
+        });
+        results.truncate(limit);
+        results
+            .into_iter()
+            .map(|(_, visible, idx)| {
+                let t = &tags[idx];
+                BotbooruTagItem {
+                    name: t.name.clone(),
+                    category: t.category.clone(),
+                    project_count: visible,
+                }
+            })
+            .collect()
+    }
+    pub async fn search_botbooru_tags(
+        query: &str,
+        limit: u32,
+        include_nsfw: bool,
+    ) -> Result<Vec<BotbooruTagItem>, String> {
+        let tags = Self::load_botbooru_tags().await?;
+        Ok(Self::filter_botbooru_tags(&tags, query, limit as usize, include_nsfw))
     }
     pub fn build_botbooru_lorebook_search_url(
         query: &str,

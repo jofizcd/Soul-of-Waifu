@@ -30,7 +30,7 @@ import { evaluateVariableTurn, type VariableDiffItem } from '../agents/variable-
 import { addItemToList, removeItemFromList, parseItemNameAndQty, hydrateCustomItemMetadata, clearCustomItemMetadata } from '../utils/item-analyzer';
 import { playPickupSound } from '../utils/rpg-audio';
 import { seedVariablesState, migrateVariablesState } from '../utils/variable-utils';
-import { estimateToolSchemaTokens, looksLikeVisionRejection, chatSendWithTools, sendViaActiveProvider, resolveLocalEndpoint, sendSummary, sendSummaryDetailed, looksLikeContextOverflow, REASONING_EFFORT_TO_BUDGET, resolveChatProvider as resolveChatProviderFromNames } from '../api/chat-client';
+import { estimateToolSchemaTokens, looksLikeVisionRejection, chatSendWithTools, sendViaActiveProvider, resolveLocalEndpoint, sendSummary, sendSummaryDetailed, looksLikeContextOverflow, REASONING_EFFORT_TO_BUDGET, resolveChatProvider as resolveChatProviderFromNames, localChatFormattingOptions } from '../api/chat-client';
 import {
   resolveTranslateEngine,
   normalizeTranslateTarget,
@@ -53,6 +53,7 @@ import { buildSpeakParams } from '../utils/tts-model-registry';
 import { memoryStore } from './memory.svelte';
 import { sow_toast } from './toast.svelte';
 import { tokenStore } from './tokens.svelte';
+import { configureNativeTokenizer, countNativeChatTokens } from '../utils/tokens';
 import { EMPTY_TURN_PLACEHOLDER } from '../api/chat-client';
 import type { ShardMessageAttachment, ShardToolUse } from '../types/contracts';
 import {
@@ -2151,6 +2152,8 @@ class ChatStore {
   buildChatSnapshot(activeProvider: string) {
     const api: any = (settingsStore as any).apiProviders;
     const llm: any = (settingsStore as any).localLlm;
+    const serverStatus: any = modelsStore.serverStatus;
+    configureNativeTokenizer(llm?.serverEndpoint, activeProvider === 'Local LLM');
     return {
       activeProvider,
       apiKeys: api?.apiKeys || {},
@@ -2158,6 +2161,9 @@ class ChatStore {
       models: api?.models || {},
       useEndpointSamplers: llm?.useEndpointSamplers === true,
       localEndpoint: resolveLocalEndpoint(llm?.serverEndpoint),
+      slotIsolation: llm?.isolateBackgroundSlots === true,
+      slotIsolationActive: serverStatus?.status === 'running' && serverStatus?.slotIsolationActive === true,
+      managedLocalPort: serverStatus?.status === 'running' ? serverStatus.port : undefined,
       temperature: llm?.temperature ?? CHAT_DEFAULT_TEMPERATURE,
       topP: llm?.topP ?? CHAT_DEFAULT_TOP_P,
       maxTokens: llm?.maxTokens ?? CHAT_DEFAULT_MAX_TOKENS,
@@ -2458,6 +2464,7 @@ class ChatStore {
     const chatId: string = shard?.current_chat || 'default';
     const session = shard?.chats?.[chatId];
     const llm: any = (settingsStore as any).localLlm;
+    configureNativeTokenizer(llm?.serverEndpoint, activeProvider === 'Local LLM');
     const userData: any = (settingsStore as any).userData;
     const char: any = this.activeCharacter;
     const modules: any = (settingsStore as any).modules;
@@ -2541,8 +2548,10 @@ class ChatStore {
       providerStyle: sendAtt?.style || providerStyleFor(activeProvider),
       loreState: JSON.parse(JSON.stringify(this.loreRuntimeState)),
       timeContext,
+      contextOrderOptimization: activeProvider === 'Local LLM' && !!llm?.contextOrderOptimization,
     };
-    const assembled = buildAssembledPrompt(input);
+    const localCounter = activeProvider === 'Local LLM' ? (text: string) => tokenStore.count(text) : undefined;
+    const assembled = buildAssembledPrompt(input, localCounter);
     input.rankedLore = assembled.activated.candidates;
     return {
       input,
@@ -2660,6 +2669,8 @@ class ChatStore {
       (this.activeCharacter?.name || '') === originChar &&
       ((charactersStore.activeShard as any)?.current_chat || 'default') === originChat;
     const activeProvider = this.resolveChatProvider();
+    configureNativeTokenizer((settingsStore as any).localLlm?.serverEndpoint, activeProvider === 'Local LLM');
+    const localCounter = activeProvider === 'Local LLM' ? (text: string) => tokenStore.count(text) : undefined;
     const live = (): ChatMessage => {
       const idx = this.messages.findIndex((m) => m.id === charMessage.id);
       return idx >= 0 ? this.messages[idx] : charMessage;
@@ -2695,9 +2706,37 @@ class ChatStore {
         }
       }
 
-      if (isTauri() && activeProvider === 'Open AI') {
+      if (isTauri() && (activeProvider === 'Open AI' || activeProvider === 'Local LLM')) {
         const history = this.buildPromptHistory(opts.excludeId ?? charMessage.id, opts.excludeUserId);
-        await tokenStore.exactBatch(history.slice(-1500).map(m => m.content));
+        const prewarm = history.slice(-1500).map(m => m.content);
+        if (activeProvider === 'Local LLM') {
+          const shardForTokens: any = charactersStore.activeShard;
+          const userDataForTokens: any = (settingsStore as any).userData;
+          prewarm.push(
+            opts.prompt || '',
+            shardForTokens?.character_information || '',
+            this.activePersona?.description || '',
+            shardForTokens?.system_prompt || '',
+            ...extraMemoryBlocks,
+          );
+          if (enableMemory) {
+            prewarm.push(memoryStore.memoryMd || '', memoryStore.userMd || '');
+          }
+          const selectedBooks: string[] = shardForTokens?.selected_lorebooks?.length
+            ? shardForTokens.selected_lorebooks
+            : shardForTokens?.selected_lorebook
+              ? [shardForTokens.selected_lorebook]
+              : [];
+          for (const name of selectedBooks) {
+            const book = userDataForTokens?.lorebooks?.[name];
+            const entries = Array.isArray(book) ? book : book?.entries || [];
+            for (const entry of entries) {
+              const content = String(entry?.content || entry?.text || '');
+              if (content.trim()) prewarm.push(content);
+            }
+          }
+        }
+        await tokenStore.exactBatch(prewarm.filter((s) => typeof s === 'string' && s.trim()));
       }
       const attachments = await this.resolveTurnAttachments(opts, activeProvider, activeChar?.name || '');
       const built = this.assembleTurn(
@@ -2737,14 +2776,29 @@ class ChatStore {
           this.rerankActivatedLore(assembled, opts.prompt || ''),
           new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 15000)),
         ]);
-        if (ranked) { input.rankedLore = ranked; assembled = buildAssembledPrompt(input); }
+        if (ranked) { input.rankedLore = ranked; assembled = buildAssembledPrompt(input, localCounter); }
       } catch (err) {
         appLogger.debug('chat', `lore rerank skipped: ${shortErr(err)}`);
       }
       if (!sameOrigin()) return false;
       if (input.contextSize > 0 && assembled.breakdown.total_fitted > input.contextSize) {
-        throw new Error((promptText[i18n.localeCode].shortfall) +
-          (assembled.breakdown.total_fitted - input.contextSize));
+        let refinedFit = false;
+        if (activeProvider === 'Local LLM' && assembled.breakdown.images === 0 && assembled.messages.length > 0) {
+          const exactPromptTokens = await countNativeChatTokens(
+            assembled.messages as Array<{ role: string; content: unknown }>,
+            {
+              ...localChatFormattingOptions(snapshot as any, false),
+              signal: this.streamAbortController?.signal,
+            },
+          );
+          if (exactPromptTokens !== null && exactPromptTokens + assembled.breakdown.reserve <= input.contextSize) {
+            refinedFit = true;
+          }
+        }
+        if (!refinedFit) {
+          throw new Error((promptText[i18n.localeCode].shortfall) +
+            (assembled.breakdown.total_fitted - input.contextSize));
+        }
       }
       if (!regenerate && input.loreState) this.loreRuntimeState = input.loreState;
       this.lastAssembledPrompt = assembled;
@@ -2898,7 +2952,7 @@ class ChatStore {
               maxAttempts: 3,
               rebuild: (level: number) => {
                 const contextSize = Math.floor((input.contextSize || assembled.breakdown.total_fitted) * (1 - 0.18 * level));
-                const retry = buildAssembledPrompt({...input, contextSize});
+                const retry = buildAssembledPrompt({...input, contextSize}, localCounter);
                 if (retry.breakdown.total_fitted > contextSize) return null;
                 if (sameOrigin()) this.lastAssembledPrompt = retry;
                 return retry.messages as any;
@@ -3360,6 +3414,8 @@ class ChatStore {
   private summarySnapshot() {
     const api: any = (settingsStore as any).apiProviders;
     const llm: any = (settingsStore as any).localLlm;
+    const serverStatus: any = modelsStore.serverStatus;
+    configureNativeTokenizer(llm?.serverEndpoint, this.resolveChatProvider() === 'Local LLM');
     return {
 
 
@@ -3371,6 +3427,9 @@ class ChatStore {
       models: api?.models || {},
       useEndpointSamplers: llm?.useEndpointSamplers === true,
       localEndpoint: resolveLocalEndpoint(llm?.serverEndpoint),
+      slotIsolation: llm?.isolateBackgroundSlots === true,
+      slotIsolationActive: serverStatus?.status === 'running' && serverStatus?.slotIsolationActive === true,
+      managedLocalPort: serverStatus?.status === 'running' ? serverStatus.port : undefined,
       temperature: 0.3,
       topP: 0.9,
       maxTokens: llm?.maxTokens ?? CHAT_DEFAULT_MAX_TOKENS,
@@ -4102,6 +4161,7 @@ class ChatStore {
       return null;
     }
     const activeProvider = this.resolveChatProvider();
+    const impersonateCounter = activeProvider === 'Local LLM' ? (text: string) => tokenStore.count(text) : undefined;
     const userName = this.activePersona?.name || 'User';
     const built = this.assembleTurn(
       `[SYSTEM DIRECTIVE — IMPERSONATION]\nWrite the next message from ${userName}'s perspective: their dialogue and/or actions, staying in character and in the current scene context. Reply with ONLY ${userName}'s message text — no narration for other characters, no surrounding quotes, no <state_update> tag.`,
@@ -4147,7 +4207,7 @@ class ChatStore {
             maxAttempts: 3,
             rebuild: (level: number) => {
               const contextSize = Math.floor((built.input.contextSize || built.assembled.breakdown.total_fitted) * (1 - 0.18 * level));
-              const retry = buildAssembledPrompt({...built.input, contextSize});
+              const retry = buildAssembledPrompt({...built.input, contextSize}, impersonateCounter);
               return retry.breakdown.total_fitted > contextSize ? null : retry.messages;
             },
           },

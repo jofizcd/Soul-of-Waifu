@@ -6,6 +6,7 @@
     Trash2,
     Folder,
     MoreHorizontal,
+    Pencil,
     Star
   } from 'lucide-svelte';
   import { tooltip } from '../../utils/tooltip';
@@ -34,6 +35,7 @@ interface Props {
   onDelete?: (character: CharacterCardData) => void;
   onFolder?: (character: CharacterCardData) => void;
   onToggleFavorite?: (character: CharacterCardData) => void;
+  onEdit?: (character: CharacterCardData) => void;
   onDetail?: (character: CharacterCardData) => void;
   onProvider?: (character: CharacterCardData) => void;
   interactive?: boolean;
@@ -47,10 +49,11 @@ interface Props {
     onDelete,
     onFolder,
     onToggleFavorite,
-  onDetail,
-  onProvider,
-  interactive = true
-}: Props = $props();
+    onEdit,
+    onDetail,
+    onProvider,
+    interactive = true
+  }: Props = $props();
   let displaySrc = $state('');
   let avatarFailed = $state(false);
   $effect(() => {
@@ -94,19 +97,28 @@ interface Props {
   {#if interactive}
   <button
     type="button"
+    onclick={(e) => { e.stopPropagation(); onToggleFavorite?.(character); }}
+    use:tooltip={{ text: character.isFavorite ? i18n.t.hub.removeFromFavorites : i18n.t.hub.addToFavorites, position: 'bottom' }}
+    class="absolute top-2.5 left-2.5 w-[30px] h-[30px] rounded-full bg-black/70 hover:bg-black/85 text-white/70 hover:text-white flex items-center justify-center transition-all duration-350 ease-out -translate-y-12 group-hover:translate-y-0 opacity-0 group-hover:opacity-100 cursor-pointer border border-white/10 z-20"
+  >
+    <Star class="w-3.5 h-3.5 {character.isFavorite ? 'fill-amber-400 text-amber-400' : 'text-white/70'}" />
+  </button>
+  <button
+    type="button"
     onclick={(e) => { e.stopPropagation(); onFolder?.(character); }}
     use:tooltip={{ text: i18n.t.hub.card.folder, position: 'bottom' }}
-    class="absolute top-2.5 left-2.5 w-[30px] h-[30px] rounded-full bg-black/70 hover:bg-black/85 text-white/70 hover:text-white flex items-center justify-center transition-all duration-350 ease-out -translate-y-12 group-hover:translate-y-0 opacity-0 group-hover:opacity-100 cursor-pointer border border-white/10 z-20"
+    class="absolute top-2.5 left-11 w-[30px] h-[30px] rounded-full bg-black/70 hover:bg-black/85 text-white/70 hover:text-white flex items-center justify-center transition-all duration-350 ease-out -translate-y-12 group-hover:translate-y-0 opacity-0 group-hover:opacity-100 cursor-pointer border border-white/10 z-20"
   >
     <Folder class="w-3.5 h-3.5" />
   </button>
   <button
     type="button"
-    onclick={(e) => { e.stopPropagation(); onToggleFavorite?.(character); }}
-    use:tooltip={{ text: character.isFavorite ? i18n.t.hub.removeFromFavorites : i18n.t.hub.addToFavorites, position: 'bottom' }}
-    class="absolute top-2.5 left-11 w-[30px] h-[30px] rounded-full bg-black/70 hover:bg-black/85 text-white/70 hover:text-white flex items-center justify-center transition-all duration-350 ease-out -translate-y-12 group-hover:translate-y-0 opacity-0 group-hover:opacity-100 cursor-pointer border border-white/10 z-20"
+    onclick={(e) => { e.stopPropagation(); onEdit?.(character); }}
+    use:tooltip={{ text: i18n.t.hub.card.edit, position: 'bottom' }}
+    aria-label={i18n.t.hub.card.edit}
+    class="absolute top-2.5 left-[78px] w-[30px] h-[30px] rounded-full bg-black/70 hover:bg-black/85 text-white/70 hover:text-white flex items-center justify-center transition-all duration-350 ease-out -translate-y-12 group-hover:translate-y-0 opacity-0 group-hover:opacity-100 cursor-pointer border border-white/10 z-20"
   >
-    <Star class="w-3.5 h-3.5 {character.isFavorite ? 'fill-amber-400 text-amber-400' : 'text-white/70'}" />
+    <Pencil class="w-3.5 h-3.5" />
   </button>
   <button
     type="button"

@@ -1,3 +1,4 @@
+import { draft as neuralDraft } from './neural-draft';
 import type { SowStudioProject } from './studio';
 import { validateSowMotion } from './motion';
 import { defaultAnchors, defaultPartGroups, ensureBodySlots, ensureBrowPupilAnchors, ensureMouthAnchor, ensurePartGroups, ensureSkeleton, normalizeProjectBounds, plainClone } from './studio';
@@ -251,6 +252,7 @@ export async function deleteStudioProject(id: string): Promise<void> {
     t.onerror = () => { db.close(); reject(t.error || new Error('indexedDB transaction failed')); };
     t.onabort = () => { db.close(); reject(t.error || new Error('indexedDB transaction aborted')); };
   });
+  await neuralDraft(id,null).catch(()=>{});
 }
 export type RenameStudioResult = 'ok' | 'missing' | 'exists';
 export async function renameStudioProject(id: string, nextName: string): Promise<RenameStudioResult> {

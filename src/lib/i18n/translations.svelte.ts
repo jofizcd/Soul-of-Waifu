@@ -38,6 +38,7 @@ import type { ModelsTranslations } from './models';
 import type { SettingsApiTranslations } from './settings_api';
 import type { SettingsAppearanceTranslations } from './settings_appearance';
 import type { SettingsBackupTranslations } from './settings_backup';
+import { ruNeuralRig, enNeuralRig } from './neural-rig';
 import { ruVoiceTools, enVoiceTools } from './voice_tools';
 import type { SettingsLlmTranslations } from './settings_llm';
 import type { SettingsModulesTranslations } from './settings_modules';
@@ -137,6 +138,7 @@ export interface Translations {
   settingsApi: SettingsApiTranslations;
   settingsAppearance: SettingsAppearanceTranslations;
   settingsBackup: SettingsBackupTranslations;
+  neuralRig: typeof enNeuralRig;
   voiceTools: typeof enVoiceTools;
   settingsLlm: SettingsLlmTranslations;
   settingsModules: SettingsModulesTranslations;
@@ -187,6 +189,7 @@ export interface Translations {
   settingsApi: ruSettingsApi,
   settingsAppearance: ruSettingsAppearance,
   settingsBackup: ruSettingsBackup,
+  neuralRig: ruNeuralRig,
   voiceTools: ruVoiceTools,
   settingsLlm: ruSettingsLlm,
   settingsModules: ruSettingsModules,
@@ -238,6 +241,7 @@ const enTranslations: Translations = {
   settingsApi: enSettingsApi,
   settingsAppearance: enSettingsAppearance,
   settingsBackup: enSettingsBackup,
+  neuralRig: enNeuralRig,
   voiceTools: enVoiceTools,
   settingsLlm: enSettingsLlm,
   settingsModules: enSettingsModules,

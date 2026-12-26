@@ -385,7 +385,27 @@
     return { x: (e.clientX - rect.left - v.ox) / v.scale, y: (e.clientY - rect.top - v.oy) / v.scale };
   }
 
+  let drawFrame = 0;
   function draw() {
+    if (!drawFrame) drawFrame = requestAnimationFrame(() => {
+      drawFrame = 0;
+      paint();
+    });
+  }
+
+  $effect(() => {
+    const canvas = canvasEl;
+    if (!canvas) return;
+    const observer = new ResizeObserver(draw);
+    observer.observe(canvas);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(drawFrame);
+      drawFrame = 0;
+    };
+  });
+
+  function paint() {
     readThemeAccent();
     const el = canvasEl;
     if (!el) return;
@@ -849,7 +869,7 @@
       ctx.font = `${10 / v.scale}px sans-serif`;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'bottom';
-      ctx.fillText(st.label, m.x + 10 / v.scale, m.y - 5 / v.scale);
+      if (dragKey === m.key || hoverKey === m.key) ctx.fillText(st.label, m.x + 10 / v.scale, m.y - 5 / v.scale);
     }
     ctx.restore();
   }
@@ -1914,6 +1934,10 @@
     void grid;
     void snap;
     void showAllMarkers;
+    void hoverKey;
+    void dragKey;
+    void anchors;
+    void canvasEl;
     void canvasW;
     void canvasH;
     draw();
@@ -1969,10 +1993,10 @@
   });
 </script>
 
-<div class="relative w-full h-full">
+<div class="relative w-full h-full flex flex-col">
   <canvas
     bind:this={canvasEl}
-    class="w-full h-full block touch-none"
+    class="w-full min-h-0 flex-1 block touch-none"
     style="cursor: {cursorFor()}"
     onpointerdown={onDown}
     onpointermove={onMove}
@@ -1997,7 +2021,8 @@
     }}
     oncontextmenu={(e) => e.preventDefault()}
   ></canvas>
-  <div class="sowlive-anchors-toolbar absolute top-2 left-2 right-2 flex flex-wrap items-center gap-1.5 z-10 pr-28">
+  <div class="sowlive-anchors-toolbar order-first shrink-0 flex flex-wrap items-center gap-1.5 z-10"
+    style="margin: 10px calc(var(--stage-modes-width, 230px) + 20px) 4px 10px; padding-block: 3px; min-height: 34px;">
     <button
       class="h-7 px-2.5 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors {eyeSymmetry ? 'bg-[var(--accent)] text-black border-[var(--accent)]' : 'bg-black/60 hover:bg-black/80 border-white/15 text-white/80'}"
       onclick={() => (eyeSymmetry = !eyeSymmetry)}

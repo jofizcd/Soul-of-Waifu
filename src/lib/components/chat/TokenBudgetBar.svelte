@@ -69,9 +69,9 @@
       style="background-color: {statusColor}; box-shadow: 0 0 6px {statusColor}80;"
     ></span>
     <span class="hidden sm:inline text-[10.5px] font-mono text-white/50">{i18n.t.chatwidgets.budget.context}</span>
-    <span class="text-[11px] font-mono font-bold text-[var(--accent-bright)]">
+    <span class="text-[11px] font-mono font-bold text-[var(--accent-bright)]" title={i18n.t.chatwidgets.budget.approxHint}>
       {#if isUnlimited}
-        {content.toLocaleString(locale)} / ∞ {tokWord}
+        ≈{content.toLocaleString(locale)} / ∞ {tokWord}
       {:else}
         ≈{content.toLocaleString(locale)} / {maxTokens.toLocaleString(locale)} {tokWord}
       {/if}
@@ -190,6 +190,7 @@
               <span class="px-1 py-0.2 rounded bg-amber-500/20 text-amber-200 font-bold text-[9px]">{i18n.t.chatwidgets.budget.truncated}</span>
             </div>
           {/if}
+          <div class="mt-1 text-[10px] leading-snug text-white/35">{i18n.t.chatwidgets.budget.approxHint}</div>
         </div>
         <button
           type="button"

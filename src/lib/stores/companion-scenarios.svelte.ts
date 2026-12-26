@@ -356,7 +356,7 @@ export class CompanionScenarios {
     for (const e of rawList) {
       if (!e || typeof e !== 'object') continue;
       const trigger = normalizeTrigger((e as any).trigger);
-      if (!trigger) continue;
+      if (!trigger || trigger.length < 4) continue;
       const steps = Array.isArray((e as any).steps)
         ? (e as any).steps.map(sanitizeStep).filter((s: ScenarioStep | null): s is ScenarioStep => !!s).slice(0, MAX_STEPS)
         : [];
@@ -392,7 +392,7 @@ export class CompanionScenarios {
     for (const item of arr) {
       const steps = Array.isArray(item?.steps) ? item.steps.map(sanitizeStep).filter(Boolean) : [];
       const trigger = normalizeTrigger(item?.trigger || item?.name || '');
-      if (!trigger || steps.length === 0) {
+      if (!trigger || trigger.length < 4 || steps.length === 0) {
         skipped++;
         continue;
       }

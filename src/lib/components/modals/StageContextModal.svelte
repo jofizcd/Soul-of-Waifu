@@ -132,8 +132,8 @@
       <div class="flex items-center justify-between gap-3 flex-wrap">
         <div class="flex items-center gap-2.5 min-w-0">
           <span class="text-sm font-bold text-[var(--text-primary)] truncate">{scene.title}</span>
-          <span class="px-2 py-0.5 rounded-full bg-white/[0.04] border border-[var(--glass-border)] text-[10px] font-mono {muted} shrink-0">
-            ~{totalTok.toLocaleString()} / {isUnlimited ? '∞' : maxContext.toLocaleString()} tok{#if !isUnlimited} · {pctTotal}%{/if}
+          <span class="px-2 py-0.5 rounded-full bg-white/[0.04] border border-[var(--glass-border)] text-[10px] font-mono {muted} shrink-0" title={i18n.t.common.approxHint}>
+            ≈{totalTok.toLocaleString()} / {isUnlimited ? '∞' : maxContext.toLocaleString()} tok{#if !isUnlimited} · {pctTotal}%{/if}
           </span>
         </div>
         <div class="flex items-center gap-2 shrink-0">
@@ -180,8 +180,8 @@
                   <span class="pointer-events-none absolute -top-20 left-1/2 h-44 w-[380px] -translate-x-1/2 rounded-full bg-[var(--accent)]/[0.09] blur-3xl"></span>
                   <div class="relative flex items-baseline justify-between gap-3 flex-wrap">
                     <span class="{sectionTitle}">{i18n.t.stage.tabSections}</span>
-                    <span class="font-mono text-xs font-bold text-[var(--text-primary)] shrink-0">
-                      ~{totalTok.toLocaleString()} / {isUnlimited ? '∞' : maxContext.toLocaleString()} tok
+                    <span class="font-mono text-xs font-bold text-[var(--text-primary)] shrink-0" title={i18n.t.common.approxHint}>
+                      ≈{totalTok.toLocaleString()} / {isUnlimited ? '∞' : maxContext.toLocaleString()} tok
                       {#if !isUnlimited}<span class="text-white/40 font-normal"> · {pctTotal}%</span>{/if}
                     </span>
                   </div>
@@ -190,10 +190,10 @@
                     <div class="h-full bg-amber-400/80 transition-all" style="width: {isUnlimited ? 0 : (userTok / maxContext) * 100}%"></div>
                     {#if !isUnlimited}<div class="absolute inset-y-0 right-0 bg-gray-400" style:width={reserveTok * 100 / maxContext + '%'}></div>{/if}
                   </div>
-                  <div class="relative flex items-center gap-x-4 gap-y-1 flex-wrap text-[11px] font-mono {muted}">
-                    <span>{i18n.t.stage.sysTokBreakdown.replace('{count}', String(sysTok))}</span>
-                    <span>{i18n.t.stage.userTokBreakdown.replace('{count}', String(userTok))}</span>
-                    <span>{i18n.t.stage.freeTokBreakdown.replace('{count}', String(freeTok))}</span>
+                  <div class="relative flex items-center gap-x-4 gap-y-1 flex-wrap text-[11px] font-mono {muted}" title={i18n.t.common.approxHint}>
+                    <span>{i18n.t.stage.sysTokBreakdown.replace('{count}', `≈${sysTok}`)}</span>
+                    <span>{i18n.t.stage.userTokBreakdown.replace('{count}', `≈${userTok}`)}</span>
+                    <span>{i18n.t.stage.freeTokBreakdown.replace('{count}', `≈${freeTok}`)}</span>
                     {#if !isUnlimited && reserveTok > 0}
                       <span>{i18n.t.stage.reserveTokBreakdown.replace('{count}', String(reserveTok))}</span>
                     {/if}
@@ -236,7 +236,7 @@
                               <span class="block h-full rounded-full bg-[var(--accent)]/70" style="width: {Math.max(1.5, (Number(sec.tokens) || 0) / maxSectionTok * 100)}%; box-shadow: 0 0 6px var(--accent-glow);"></span>
                             </span>
                           </span>
-                          <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-white/[0.04] {muted} shrink-0">~{sec.tokens} tok</span>
+                          <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-white/[0.04] {muted} shrink-0" title={i18n.t.common.approxHint}>≈{sec.tokens} tok</span>
                           <ChevronDown class="w-3.5 h-3.5 {muted} shrink-0 transition-transform {isOpen ? 'rotate-180' : ''}" />
                         </button>
                         {#if isOpen}
@@ -277,7 +277,7 @@
                         </div>
                         <div class="flex items-center gap-2 font-mono shrink-0">
                           <span>{formatMsgTime(msg.timestamp)}</span>
-                          <span class="px-1.5 py-0.5 rounded bg-white/[0.04]">{i18n.t.stage.tokensUnit.replace('{count}', String(msgTokens))}</span>
+                          <span class="px-1.5 py-0.5 rounded bg-white/[0.04]" title={i18n.t.common.approxHint}>{i18n.t.stage.tokensUnit.replace('{count}', String(msgTokens))}</span>
                         </div>
                       </div>
                       <p class="text-xs text-[var(--text-secondary)] whitespace-pre-wrap leading-relaxed select-text">{msg.text}</p>

@@ -109,7 +109,7 @@
   }
 
   const historyTurns = $derived.by(() => {
-    const turns = hasMergedSystem ? llmMessages.slice(1) : llmMessages;
+    const turns = llmMessages.filter((m: any) => m.role !== 'system');
     return turns.map((m: any, i: number) => {
       const text = turnText(m.content);
       return {

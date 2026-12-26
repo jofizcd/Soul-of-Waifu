@@ -1,5 +1,5 @@
 import { lastChatEmotion } from '../utils/chat-emotion';
-import { resolveSowEmotion } from '../avatar/emotion';
+
 
 export interface DirectorInput {
   emotion: string;
@@ -54,8 +54,8 @@ export function directScene(input: DirectorInput): DirectorDecision {
   const emo = (input.emotion || 'neutral').toLowerCase();
   const intensity = Math.max(0, Math.min(1, Number(input.intensity) || 0));
   let tilt = 0;
-  if (input.isQuestion) tilt = -8;
-  else if (input.messageChars > 400) tilt = 5;
+  if (input.isQuestion) tilt = -3;
+  else if (input.messageChars > 400) tilt = 2;
   if (emo === 'sadness' || emo === 'grief') tilt += -3;
   if (emo === 'joy' || emo === 'excitement') tilt += 3;
   tilt = Math.max(-15, Math.min(15, tilt));
@@ -95,7 +95,7 @@ export function planScene(input: DirectorInput, runtime: DirectorRuntime): { pla
   else if (input.messageChars > 0 && input.silenceMs < 4000) state = 'speak';
   else if (input.messageChars === 0 && input.silenceMs < 30000) state = 'listen';
   const base = directScene(input);
-  const params: Record<string, number> = { ...resolveSowEmotion(emo, intensity).params };
+  const params: Record<string, number> = {};
   if (state === 'think') {
     params.SowAngleX = (params.SowAngleX || 0) + 3;
     params.SowBrowLY = (params.SowBrowLY || 0) + 0.2;
@@ -111,9 +111,9 @@ export function planScene(input: DirectorInput, runtime: DirectorRuntime): { pla
   const nextMotionReady = now - (runtime.lastMotionAt || 0) > 12000;
   let motion: string | null = null;
   if (nextMotionReady) {
-    if (state === 'react') motion = 'wave';
+    if (state === 'react') motion = 'nod';
     else if (state === 'think') motion = 'curious_tilt';
-    else if (state === 'speak' && input.messageChars > 0 && input.messageChars < 160) motion = 'nod';
+    else if (state === 'speak' && ['approval', 'gratitude', 'relief'].includes(emo)) motion = 'nod';
   }
   const next: DirectorRuntime = {
     state,

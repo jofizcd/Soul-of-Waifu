@@ -118,6 +118,48 @@ export interface GatewayTranslations {
   botbooruToastDone: string;
   botbooruToastFail: string;
   botbooruTaglineDefault: string;
+  botbooruTagInclude: string;
+  botbooruTagExclude: string;
+  botbooruTagIncludePh: string;
+  botbooruTagExcludePh: string;
+  botbooruTagsSearching: string;
+  botbooruTagsEmpty: string;
+  botbooruTagsClear: string;
+  botbooruTagsHint: string;
+  botbooruTagRemove: string;
+  botbooruSortCurated: string;
+  botbooruSortFavorites: string;
+  botbooruSortDownloads: string;
+  botbooruSortViews: string;
+  botbooruWindowDay: string;
+  botbooruWindowWeek: string;
+  botbooruWindowMonth: string;
+  botbooruWindowAll: string;
+  botbooruCuratedRecent: string;
+  botbooruCuratedScore: string;
+  botbooruCuratedFollowed: string;
+  botbooruAccountTitle: string;
+  botbooruAuthTokenButton: string;
+  botbooruAuthLogout: string;
+  botbooruAuthLoggedInAs: string;
+  botbooruAuthWelcome: string;
+  botbooruAuthIntro: string;
+  botbooruAuthNoAccount: string;
+  botbooruAuthRegister: string;
+  botbooruAuthTokenLabel: string;
+  botbooruAuthTokenPh: string;
+  botbooruAuthTokenHint: string;
+  botbooruAuthSaveToken: string;
+  botbooruAuthChecking: string;
+  botbooruAuthError: string;
+  botbooruAuthTokenInvalid: string;
+  botbooruAuthDesktopOnly: string;
+  botbooruAuthLogoutDone: string;
+  botbooruNsfwLoginRequired: string;
+  botbooruNsfwEnableFail: string;
+  botbooruNsfwShowOn: string;
+  botbooruNsfwShowOff: string;
+  botbooruNsfwHint: string;
   chubFound: string;
   chubLoadMore: string;
   chubShowMore: string;
@@ -137,6 +179,15 @@ export interface GatewayTranslations {
   chubToastDone: string;
   chubToastFail: string;
   chubTaglineDefault: string;
+  chubTagInclude: string;
+  chubTagExclude: string;
+  chubTagIncludePh: string;
+  chubTagExcludePh: string;
+  chubTagsSearching: string;
+  chubTagsEmpty: string;
+  chubTagsClear: string;
+  chubTagsHint: string;
+  chubTagRemove: string;
   railBotbooruLore: string;
   botbooruLoreSearchPh: string;
   botbooruLoreFound: string;
@@ -226,6 +277,48 @@ export const ruGateway: GatewayTranslations = {
   botbooruToastDone: 'Карточка «{name}» успешно скачана с Botbooru в коллекцию!',
   botbooruToastFail: 'Не удалось скачать карточку с Botbooru',
   botbooruTaglineDefault: 'Карточка из каталога Botbooru.com',
+  botbooruTagInclude: 'Включить',
+  botbooruTagExclude: 'Исключить',
+  botbooruTagIncludePh: 'Тег Botbooru: начните вводить…',
+  botbooruTagExcludePh: 'Исключить тег: начните вводить…',
+  botbooruTagsSearching: 'Загрузка тегов Botbooru…',
+  botbooruTagsEmpty: 'Теги не найдены — нажмите Enter, чтобы добавить введённый тег',
+  botbooruTagsClear: 'Сбросить теги',
+  botbooruTagsHint: '↑↓ — выбор · Enter — добавить · можно ввести свой тег',
+  botbooruTagRemove: 'Убрать тег «{name}»',
+  botbooruSortCurated: 'Кураторская подборка',
+  botbooruSortFavorites: 'В избранном',
+  botbooruSortDownloads: 'По скачиваниям',
+  botbooruSortViews: 'По просмотрам',
+  botbooruWindowDay: 'За 24 часа',
+  botbooruWindowWeek: 'За неделю',
+  botbooruWindowMonth: 'За месяц',
+  botbooruWindowAll: 'За всё время',
+  botbooruCuratedRecent: 'Недавние',
+  botbooruCuratedScore: 'По рейтингу тегов',
+  botbooruCuratedFollowed: 'Только отслеживаемые',
+  botbooruAccountTitle: 'Токен BotBooru',
+  botbooruAuthTokenButton: 'Токен',
+  botbooruAuthLogout: 'Отключить токен',
+  botbooruAuthLoggedInAs: 'Токен активен: {name}',
+  botbooruAuthWelcome: 'Токен сохранён: {name}',
+  botbooruAuthIntro: 'Сохранённый токен аккаунта BotBooru открывает доступ к NSFW-карточкам и всему каталогу.',
+  botbooruAuthNoAccount: 'Нет аккаунта?',
+  botbooruAuthRegister: 'Регистрация на BotBooru',
+  botbooruAuthTokenLabel: 'Bearer-токен',
+  botbooruAuthTokenPh: 'Вставьте токен из BotBooru',
+  botbooruAuthTokenHint: 'Войдите на botbooru.com, откройте консоль разработчика (F12) и скопируйте значение localStorage.token.',
+  botbooruAuthSaveToken: 'Сохранить токен',
+  botbooruAuthChecking: 'Проверка…',
+  botbooruAuthError: 'Не удалось сохранить токен',
+  botbooruAuthTokenInvalid: 'Токен недействителен или истёк',
+  botbooruAuthDesktopOnly: 'Токен BotBooru можно сохранить только в десктопном приложении',
+  botbooruAuthLogoutDone: 'Вы вышли из аккаунта BotBooru',
+  botbooruNsfwLoginRequired: 'Сначала сохраните токен BotBooru, чтобы включить NSFW',
+  botbooruNsfwEnableFail: 'Не удалось включить NSFW',
+  botbooruNsfwShowOn: 'NSFW-доступ: включён',
+  botbooruNsfwShowOff: 'NSFW-доступ: выключен',
+  botbooruNsfwHint: 'При включении NSFW в приложении также включается показ NSFW в настройках аккаунта BotBooru.',
   hubSubtitle: 'Тысячи персонажей, лорбуков и ролевых сценариев прямо в Soul of Waifu',
   filterPh: 'Фильтр списка…',
   chubSearchPh: 'Поиск Chub AI (Enter)…',
@@ -296,6 +389,15 @@ export const ruGateway: GatewayTranslations = {
   chubToastDone: 'Карточка «{name}» успешно скачана в коллекцию!',
   chubToastFail: 'Не удалось скачать карточку',
   chubTaglineDefault: 'Карточка из каталога Chub AI',
+  chubTagInclude: 'Включить',
+  chubTagExclude: 'Исключить',
+  chubTagIncludePh: 'Тег: начните вводить…',
+  chubTagExcludePh: 'Исключить тег: начните вводить…',
+  chubTagsSearching: 'Поиск тегов на Chub AI…',
+  chubTagsEmpty: 'Теги не найдены — нажмите Enter, чтобы добавить введённый тег',
+  chubTagsClear: 'Сбросить теги',
+  chubTagsHint: '↑↓ — выбор · Enter — добавить · можно ввести свой тег',
+  chubTagRemove: 'Убрать тег «{name}»',
   railBotbooruLore: 'Каталог лорбуков Botbooru',
   botbooruLoreSearchPh: 'Поиск лорбуков Botbooru (Enter)…',
   botbooruLoreFound: 'Найдено: {t} • показано {s}',
@@ -385,6 +487,48 @@ export const enGateway: GatewayTranslations = {
   botbooruToastDone: 'Card "{name}" downloaded from Botbooru to your collection!',
   botbooruToastFail: 'Failed to download card from Botbooru',
   botbooruTaglineDefault: 'A card from the Botbooru.com catalog',
+  botbooruTagInclude: 'Include',
+  botbooruTagExclude: 'Exclude',
+  botbooruTagIncludePh: 'Botbooru tag: start typing…',
+  botbooruTagExcludePh: 'Exclude tag: start typing…',
+  botbooruTagsSearching: 'Loading Botbooru tags…',
+  botbooruTagsEmpty: 'No tags found — press Enter to add the typed tag',
+  botbooruTagsClear: 'Clear tags',
+  botbooruTagsHint: '↑↓ to navigate · Enter to add · or type your own tag',
+  botbooruTagRemove: 'Remove tag "{name}"',
+  botbooruSortCurated: 'Curated',
+  botbooruSortFavorites: 'Most favorited',
+  botbooruSortDownloads: 'Most downloaded',
+  botbooruSortViews: 'Most viewed',
+  botbooruWindowDay: 'Last 24 hours',
+  botbooruWindowWeek: 'Last week',
+  botbooruWindowMonth: 'Last month',
+  botbooruWindowAll: 'All time',
+  botbooruCuratedRecent: 'Recent',
+  botbooruCuratedScore: 'Tag score',
+  botbooruCuratedFollowed: 'Only followed',
+  botbooruAccountTitle: 'BotBooru Token',
+  botbooruAuthTokenButton: 'Token',
+  botbooruAuthLogout: 'Remove token',
+  botbooruAuthLoggedInAs: 'Token active: {name}',
+  botbooruAuthWelcome: 'Token saved: {name}',
+  botbooruAuthIntro: 'A saved BotBooru account token unlocks NSFW cards and the full catalog.',
+  botbooruAuthNoAccount: 'No account?',
+  botbooruAuthRegister: 'Register on BotBooru',
+  botbooruAuthTokenLabel: 'Bearer token',
+  botbooruAuthTokenPh: 'Paste your BotBooru token',
+  botbooruAuthTokenHint: 'Log in at botbooru.com, open the developer console (F12) and copy the localStorage.token value.',
+  botbooruAuthSaveToken: 'Save token',
+  botbooruAuthChecking: 'Checking…',
+  botbooruAuthError: 'Failed to save token',
+  botbooruAuthTokenInvalid: 'The token is invalid or expired',
+  botbooruAuthDesktopOnly: 'BotBooru token can only be saved in the desktop app',
+  botbooruAuthLogoutDone: 'Signed out of BotBooru',
+  botbooruNsfwLoginRequired: 'Save a BotBooru token first to enable NSFW',
+  botbooruNsfwEnableFail: 'Failed to enable NSFW',
+  botbooruNsfwShowOn: 'NSFW access: enabled',
+  botbooruNsfwShowOff: 'NSFW access: disabled',
+  botbooruNsfwHint: 'Enabling NSFW here also turns on NSFW display in your BotBooru account settings.',
   hubSubtitle: 'Thousands of characters, lorebooks and roleplay scenarios right in Soul of Waifu',
   filterPh: 'Filter list…',
   chubSearchPh: 'Search Chub AI (Enter)…',
@@ -455,6 +599,15 @@ export const enGateway: GatewayTranslations = {
   chubToastDone: 'Card "{name}" downloaded to your collection!',
   chubToastFail: 'Failed to download card',
   chubTaglineDefault: 'A card from the Chub AI catalog',
+  chubTagInclude: 'Include',
+  chubTagExclude: 'Exclude',
+  chubTagIncludePh: 'Tag: start typing…',
+  chubTagExcludePh: 'Exclude tag: start typing…',
+  chubTagsSearching: 'Searching Chub AI tags…',
+  chubTagsEmpty: 'No tags found — press Enter to add the typed tag',
+  chubTagsClear: 'Clear tags',
+  chubTagsHint: '↑↓ to navigate · Enter to add · or type your own tag',
+  chubTagRemove: 'Remove tag "{name}"',
   railBotbooruLore: 'Botbooru lorebooks catalog',
   botbooruLoreSearchPh: 'Search Botbooru lorebooks (Enter)…',
   botbooruLoreFound: 'Found: {t} • showing {s}',

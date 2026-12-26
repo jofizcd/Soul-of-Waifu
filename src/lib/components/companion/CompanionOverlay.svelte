@@ -18,7 +18,7 @@
   import CompanionMenuPanel from './CompanionMenuPanel.svelte';
   import CompanionSubtitles from './CompanionSubtitles.svelte';
   import { petSizeFor, sizePresetForWidth, SCENARIO_MENU_LIMIT } from './menu-model';
-  import { isToolDenied } from '../../tools/registry';
+  import { isCompanionToolAllowed } from '../../tools/registry';
   import {
     MousePointer, Eye, Pin, MessageCircle, Keyboard,
     Activity, Brain, Mic, MicOff, Check, X, AlertCircle,
@@ -35,7 +35,6 @@
   import { i18n } from '../../i18n/translations.svelte';
   import { ruCompanion, enCompanion } from '../../i18n/companion';
   import ModelStage from '../visualization/ModelStage.svelte';
-  import { EmotionImageSource } from '../visualization/emotion-image.svelte';
   import { resolveVisualMode } from '../../utils/visual-mode';
   import { resolveSowEmotion } from '../../avatar/emotion';
   import { buildSpeakParams } from '../../utils/tts-model-registry';
@@ -85,15 +84,6 @@
     }
     return MOOD_TO_EMOTION[companionStore.mood] ?? 'neutral';
   });
-  const exprFolder = $derived(
-    visual.kind === 'sprite' ? ((char as any)?.expression_images_folder || '') : '',
-  );
-  const emotionImage = new EmotionImageSource();
-  const spriteSrc = $derived(emotionImage.src);
-  $effect(() => {
-    if (exprFolder) void emotionImage.resolve(exprFolder, overlayEmotion);
-    else emotionImage.clear();
-  });
   let lastCompanionEmotion = '';
   $effect(() => {
     const emo = overlayEmotion || 'neutral';
@@ -103,13 +93,7 @@
       stageRef.direct([{ sender: 'character', emotion: emo, text: '', timestamp: Date.now() }]);
     } catch {}
   });
-  const spriteActive = $derived(visual.kind === 'sprite' && !!spriteSrc);
-  const portraitActive = $derived(
-    spriteActive ? false : show3d ? stageStatus === 'error' : true,
-  );
-  const modelMissing = $derived(
-    visual.mode !== 'Nothing' && portraitActive && stageStatus !== 'loading',
-  );
+  const portraitActive = $derived(show3d && stageStatus === 'error');
   const mouth = $derived(ttsStore.mouthLevel);
   const fps = $derived(
     parseInt(String((settingsStore as any).modules?.targetFps || '60'), 10) || 60,
@@ -537,7 +521,6 @@
         const p = companionStore.loadPetPrefs();
         companionStore.savePetPrefs({
           passiveVisionEnabled: !p.passiveVisionEnabled,
-          visionOnboarded: true,
         });
         reloadPrefs();
         break;
@@ -587,7 +570,7 @@
         break;
       }
       case 'quick.screen':
-        await companionStore.lookAtScreen({ forceApproved: false });
+        await companionStore.lookAtScreen();
         break;
       case 'quick.clipboard':
         await companionStore.analyzeClipboard();
@@ -718,6 +701,7 @@
     if (seq > lastVoicedMotionSeq && stageRef) {
       lastVoicedMotionSeq = seq;
       const emo = overlayEmotion || 'neutral';
+      if (visual.kind === 'sowlive') return;
       const motion = resolveSowEmotion(emo).motion || 'nod';
       void stageRef.playMotion(motion);
     }
@@ -973,7 +957,6 @@
   }
   let subtitleEl: HTMLElement | null = $state(null);
   let avatarImage: HTMLImageElement | null = $state(null);
-  let spriteImage: HTMLImageElement | null = $state(null);
   let proposalEl: HTMLElement | null = $state(null);
   let thoughtEl: HTMLElement | null = $state(null);
   let chatBarEl: HTMLElement | null = $state(null);
@@ -997,7 +980,7 @@
       height: winH * 0.90,
     }];
 
-    const image = spriteImage ?? avatarImage;
+    const image = avatarImage;
     if (image?.naturalWidth && image.naturalHeight) {
       const rect = image.getBoundingClientRect();
       const scale = Math.min(rect.width / image.naturalWidth, rect.height / image.naturalHeight);
@@ -1231,6 +1214,22 @@
       if (countdownTimer) clearInterval(countdownTimer);
     }
   });
+  let interactionClickThroughLifted = false;
+  $effect(() => {
+    const interactive = !!companionStore.approvalRequest || !!companionStore.scenarioProposal;
+    const clickThrough = companionStore.clickThrough;
+    if (interactive) {
+      if (clickThrough && !interactionClickThroughLifted) {
+        interactionClickThroughLifted = true;
+        void companionStore.applyClickThroughFlag(false);
+      }
+      syncHitboxesWithRust();
+    } else if (interactionClickThroughLifted) {
+      interactionClickThroughLifted = false;
+      if (clickThrough) void companionStore.applyClickThroughFlag(true);
+      syncHitboxesWithRust();
+    }
+  });
   $effect(() => {
     const lang = i18n.currentLanguage;
     if (isTauri()) {
@@ -1291,11 +1290,6 @@
             ),
           );
           track(
-            await listen('companion_speak_now', () => {
-              void companionStore.speakNow();
-            }),
-          );
-          track(
             await listen('companion_window_shown', () => {
               companionStore.resumeBackground();
               startLocalTimers();
@@ -1313,26 +1307,12 @@
             }),
           );
           track(
-            await listen('companion_toggle_voice', () => {
-              void handleMicToggle();
-            }),
-          );
-          track(
             await listen('companion_toggle_click_through', (event) => {
               const payload = event.payload as { clickThrough?: boolean } | undefined;
               const target = typeof payload?.clickThrough === 'boolean'
                 ? payload.clickThrough
                 : !companionStore.clickThrough;
               void companionStore.setClickThrough(target);
-            }),
-          );
-          track(
-            await listen('companion_toggle_sleep', () => {
-              if (companionStore.isSleeping) {
-                companionStore.wakeUp();
-              } else {
-                companionStore.goToSleep();
-              }
             }),
           );
           track(
@@ -1360,6 +1340,24 @@
               if (event.payload?.action) {
                 void runMenuAction(event.payload.action);
               }
+            }),
+          );
+          track(
+            await listen<{ requestId?: string; id?: string }>('companion_scenario_request', (event) => {
+              const requestId = typeof event.payload?.requestId === 'string' ? event.payload.requestId : '';
+              const id = typeof event.payload?.id === 'string' ? event.payload.id : '';
+              if (!requestId || !id) return;
+              void (async () => {
+                let result: { ok: boolean; text: string };
+                try {
+                  result = await companionStore.runScenario(id);
+                } catch {
+                  result = { ok: false, text: '' };
+                }
+                try {
+                  await emit('companion_scenario_result', { requestId, ok: result.ok, text: result.text });
+                } catch {}
+              })();
             }),
           );
           track(
@@ -1546,16 +1544,6 @@
           bind:stageStatus
         />
       </div>
-    {/if}
-    {#if char && spriteActive}
-      <img
-        bind:this={spriteImage}
-        onload={syncHitboxesWithRust}
-        src={spriteSrc}
-        alt={char?.name || t.overlay.avatarAlt}
-        draggable="false"
-        class="absolute inset-0 w-full h-full object-contain pointer-events-none"
-      />
     {/if}
     {#if char && portraitActive}
       {#if charAvatar}
@@ -1848,8 +1836,8 @@
           motionGroups={motionGroups}
           scenarios={fallbackScenarioList as any}
           reminders={fallbackReminderList as any}
-          screenDenied={isToolDenied('take_screenshot')}
-          clipboardDenied={isToolDenied('read_clipboard')}
+          screenDenied={!isCompanionToolAllowed('take_screenshot')}
+          clipboardDenied={!isCompanionToolAllowed('read_clipboard')}
           bind:wakePhrases={wakePhrasesFb}
           bind:wakeMode={wakeModeFb}
           onAction={(id) => void runMenuAction(id)}

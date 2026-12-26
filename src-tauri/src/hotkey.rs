@@ -48,7 +48,7 @@ pub fn start_companion_hotkey_listener<R: Runtime>(app: AppHandle<R>) {
         crate::services::AppLogger::warn(
             "platform",
             &format!(
-                "PLATFORM_UNSUPPORTED:global_hotkey:{} — Ctrl+Alt+C is disabled on this platform; use the tray/menu instead.",
+                "PLATFORM_UNSUPPORTED:global_hotkey:{} — hidden global Ctrl+Alt+C is unavailable; Ctrl+Alt+C works while the Companion window is focused, and the tray menu toggles click-through from anywhere.",
                 std::env::consts::OS
             ),
         );

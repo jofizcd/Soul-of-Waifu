@@ -103,7 +103,7 @@ export async function extractBrowFromBase(
         kept++;
       }
     }
-    if (kept < Math.max(24, Math.round(w * h * 0.008))) return null;
+    if (kept < Math.max(24, Math.round(w * h * 0.008)) || kept > w * h * 0.55) return null;
     bctx.putImageData(browData, 0, 0);
 
     const clean = makeCanvas(bw, bh);

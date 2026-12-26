@@ -80,6 +80,8 @@ export interface ModelsTranslations {
     cardInfoBtnTitle: string;
     deleteBtnTitle: string;
     vramEstimate: string;
+    ggufContext: string;
+    ggufLayers: string;
     setDefaultTitle: string;
     setDefaultBtn: string;
     unloadBtn: string;
@@ -276,6 +278,8 @@ export const ruModels: ModelsTranslations = {
     cardInfoBtnTitle: 'Информация и описание модели (README)',
     deleteBtnTitle: 'Удалить файл модели',
     vramEstimate: 'VRAM ~{v} ГБ',
+    ggufContext: 'контекст {n}',
+    ggufLayers: '{n} слоёв',
     setDefaultTitle: 'Модель запустится при начале чата, запускать вручную не нужно',
     setDefaultBtn: 'Сделать основной',
     unloadBtn: 'Выгрузить',
@@ -472,6 +476,8 @@ export const enModels: ModelsTranslations = {
     cardInfoBtnTitle: 'Model info & README',
     deleteBtnTitle: 'Delete file',
     vramEstimate: 'VRAM ~{v} GB',
+    ggufContext: 'ctx {n}',
+    ggufLayers: '{n} layers',
     setDefaultTitle: 'Auto-starts when you begin chatting, no manual launch needed',
     setDefaultBtn: 'Set as default',
     unloadBtn: 'Unload',

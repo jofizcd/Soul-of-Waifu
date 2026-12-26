@@ -5,6 +5,7 @@ import { i18n, type Language } from '../i18n/translations.svelte';
 import { getSettings, saveSettings, getApiKeys, saveApiKeys, isTauri, invokeSafe, toggleWebServerIpc, getWebServerStatusIpc, regenerateWebServerTokenIpc, detectSystemGpuInfo, getSystemHardwareInfo, broadcastWebBridgeEvent, ambientSetOutput, normalizeCudaVariant, type CudaVariant } from '../ipc';
 import type { WebServerStatus } from '../types/contracts';
 import { inferSamplerSwitches, serializeLocalLlmForDisk, applyLocalLlmFromDisk } from '../utils/llm-settings-io';
+import { configureNativeTokenizer } from '../utils/tokens';
 import { serializeTranslatorForDisk, applyTranslatorFromDisk } from '../utils/translation-settings-io';
 import { serializeToolsForDisk, applyToolsFromDisk } from '../utils/tool-settings-io';
 import { serializeModulesForDisk, applyModulesFromDisk, normalizeSoulMemoryParts } from '../utils/module-settings-io';
@@ -141,6 +142,8 @@ export interface LocalLlmSettings {
   dryMultiplier: number;
   dryBase: number;
   dryAllowedLength: number;
+  contextOrderOptimization: boolean;
+  isolateBackgroundSlots: boolean;
 }
 export interface OpenRouterModelItem {
   id: string;
@@ -251,7 +254,7 @@ export function sanitizeAppAliases(raw: unknown): Record<string, string> {
   return out;
 }
 export const DEFAULT_TOOL_CALLING_SETTINGS: ToolCallingSettings = {
-  enableToolCalling: true,
+  enableToolCalling: false,
   enabledTools: {
     web_search: true,
     browse_web: true,
@@ -438,6 +441,8 @@ export const DEFAULT_LLM_SETTINGS: LocalLlmSettings = {
   mmprojFile: '',
   useEndpointSamplers: false,
   enableAdvancedSampling: false,
+  contextOrderOptimization: true,
+  isolateBackgroundSlots: true,
   ...REFERENCE_ADVANCED_SAMPLING,
 };
 const ORIGINAL_PRESET_DEFAULTS = {
@@ -704,6 +709,7 @@ class SettingsStore {
     this.syncInterfaceLanguage();
     this.loadApi();
     this.loadLocalLlm();
+    this.syncNativeTokenizer();
     this.loadTools();
     this.loadModules();
     this.bindCrossWindowSync();
@@ -1132,9 +1138,15 @@ actionPermissions: {
       }
       this.apiKeysLoaded = true;
       this.syncInterfaceLanguage();
+      this.syncNativeTokenizer();
     } catch (e) {
       console.warn('Failed to load settings from desktop disk:', e);
     }
+  }
+  private syncNativeTokenizer(): void {
+    const provider = String((this.apiProviders as any)?.activeProvider || 'Local LLM').trim().toLowerCase();
+    const local = ['local llm', 'local gguf', 'local', 'local model', 'llama.cpp', 'llama-cpp'].includes(provider);
+    configureNativeTokenizer(this.localLlm?.serverEndpoint, local);
   }
   private bindCrossWindowSync(): void {
     if (this.crossWindowBound || !isTauri()) return;
@@ -1500,6 +1512,7 @@ actionPermissions: {
 
 
     this.saveSoon();
+    this.syncNativeTokenizer();
     if (typeof localStorage === 'undefined') return;
     try {
       localStorage.setItem(STORAGE_KEY_API, JSON.stringify(this.apiProviders));
@@ -1511,6 +1524,7 @@ actionPermissions: {
   saveLocalLlm() {
     this.localLlm.cudaVariant = normalizeCudaVariant(this.localLlm.cudaVariant);
     this.saveSoon();
+    this.syncNativeTokenizer();
     if (typeof localStorage === 'undefined') return;
     try {
       localStorage.setItem(STORAGE_KEY_LLM, JSON.stringify(this.localLlm));

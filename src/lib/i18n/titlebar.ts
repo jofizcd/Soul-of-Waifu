@@ -6,6 +6,9 @@ export interface TitlebarTranslations {
   updateAvailable: string;
   logs: string;
   theme: string;
+  themePanelTitle: string;
+  themePanelCurrent: string;
+  themePanelSettings: string;
   language: string;
   minimize: string;
   maximize: string;
@@ -22,6 +25,9 @@ export const ruTitlebar: TitlebarTranslations = {
   updateAvailable: 'Доступно обновление',
   logs: 'Журнал',
   theme: 'Тема',
+  themePanelTitle: 'Тема интерфейса',
+  themePanelCurrent: 'Сейчас: {name}',
+  themePanelSettings: 'Настройки темы',
   language: 'Язык',
   minimize: 'Свернуть',
   maximize: 'Развернуть',
@@ -38,6 +44,9 @@ export const enTitlebar: TitlebarTranslations = {
   updateAvailable: 'Update available',
   logs: 'Logs',
   theme: 'Theme',
+  themePanelTitle: 'Interface theme',
+  themePanelCurrent: 'Current: {name}',
+  themePanelSettings: 'Theme settings',
   language: 'Language',
   minimize: 'Minimize',
   maximize: 'Maximize',

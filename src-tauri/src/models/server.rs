@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use crate::services::gguf::GgufMetadata;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalGgufModelItem {
@@ -9,6 +10,8 @@ pub struct LocalGgufModelItem {
     pub size_formatted: String,
     pub quantization: String,
     pub is_loaded: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gguf: Option<GgufMetadata>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -56,6 +59,10 @@ pub struct LocalServerStatus {
     pub processed_tokens: Option<u32>,
     #[serde(default)]
     pub stderr_tail: Option<String>,
+    #[serde(default)]
+    pub slot_isolation_active: Option<bool>,
+    #[serde(default)]
+    pub slot_count: Option<u32>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -91,6 +98,8 @@ pub struct LocalServerLaunchConfig {
     pub main_gpu: i32,
     #[serde(default)]
     pub tensor_split: String,
+    #[serde(default)]
+    pub isolate_background_slots: bool,
 }
 pub const LOCAL_SERVER_DEFAULT_PORT: u16 = 48596;
 fn default_main_gpu() -> i32 {
@@ -131,6 +140,7 @@ impl LocalServerLaunchConfig {
             port: None,
             main_gpu: -1,
             tensor_split: "".to_string(),
+            isolate_background_slots: false,
         }
     }
 }

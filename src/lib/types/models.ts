@@ -1,3 +1,4 @@
+import type { GgufModelMetadata } from './contracts';
 export interface LocalGgufModel {
   id: string;
   name: string;
@@ -10,6 +11,7 @@ export interface LocalGgufModel {
   isActive: boolean;
   estimatedVramGb: number;
   recommendedFor?: string;
+  gguf?: GgufModelMetadata;
 }
 export interface RecommendedModel {
   hf_id: string;

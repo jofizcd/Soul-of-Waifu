@@ -48,8 +48,8 @@ export const enVoiceTools = {
   device: "Device",
   cpuDefault: "Default · CPU",
   threads: "CPU threads",
-  moeHelp: "MoE cache keeps frequently used experts in VRAM. Set CPU MoE layers above. 0 MiB disables caching. CPU share (0–1) applies when the cache fills.",
-  cpuMisses: "Cache misses on CPU",
+  moeHelp: "MoE cache keeps frequently used experts in VRAM for experts stored in system RAM. Set CPU MoE layers above first; 0 MiB disables the cache. CPU share (0–1) controls how many cache misses are computed on the CPU once the cache is full.",
+  cpuMisses: "Share of misses computed by CPU",
   reviewPrompt: "Review the prompt before generation",
   reviewHelp: "Edit and approve image prompts in chat.",
 };
@@ -104,8 +104,8 @@ export const ruVoiceTools: typeof enVoiceTools = {
   device: "Устройство",
   cpuDefault: "По умолчанию · CPU",
   threads: "Потоки CPU",
-  moeHelp: "Кэш MoE хранит часто используемых экспертов в видеопамяти. Укажите число слоёв MoE на CPU выше. 0 МиБ отключает кэш. Доля CPU от 0 до 1 применяется при заполнении кэша.",
-  cpuMisses: "Доля промахов на CPU",
+  moeHelp: "Кэш MoE хранит часто используемых экспертов в VRAM, если эксперты оставлены в оперативной памяти. Сначала задайте «Слои CPU MoE» выше; 0 МиБ отключает кэш. Доля CPU (0–1) определяет, какая часть промахов кэша считается на CPU, когда кэш заполнен.",
+  cpuMisses: "Доля промахов, считаемых CPU",
   reviewPrompt: "Проверять промпт перед генерацией",
   reviewHelp: "Показывать промпт для редактирования и подтверждения в чате.",
 };

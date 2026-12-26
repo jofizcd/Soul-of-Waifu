@@ -631,6 +631,13 @@
   const totalTokens = $derived.by(() => {
     return bookEntries.reduce((acc, e) => acc + tokenStore.count(e.content || ''), 0);
   });
+  const totalTokensApprox = $derived.by(() => {
+    return bookEntries.some((e) => tokenStore.approximate(e.content || ''));
+  });
+  const tokenText = (text: string | null | undefined) =>
+    `${tokenStore.approximate(text) ? '≈' : ''}${tokenStore.count(text)}`;
+  const tokenHint = (text: string | null | undefined) =>
+    tokenStore.approximate(text) ? i18n.t.common.approxHint : undefined;
 </script>
 <div class="h-full flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] overflow-hidden font-sans">
   <header
@@ -743,7 +750,7 @@
           <span class="font-bold uppercase tracking-wider text-[10px]">{i18n.t.editorLorebooks.editor.entriesCountLabel}</span>
           <span>{bookEntries.length}</span>
           <span class="text-white/30">•</span>
-          <span>{i18n.t.editorLorebooks.editor.tokensShort.replace('{n}', String(totalTokens))}</span>
+          <span title={totalTokensApprox ? i18n.t.common.approxHint : undefined}>{i18n.t.editorLorebooks.editor.tokensShort.replace('{n}', `${totalTokensApprox ? '≈' : ''}${totalTokens}`)}</span>
         </span>
         <span class="flex items-center gap-2">
           <span class="font-bold text-white/50 uppercase text-[10px]">{i18n.t.editorLorebooks.editor.depthLabel}</span>
@@ -949,8 +956,9 @@
               <div class="flex items-center gap-2 self-end shrink-0">
                 <span
                   class="px-2.5 py-1.5 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-bright)] border border-[var(--accent-glow)] text-xs font-mono font-semibold whitespace-nowrap"
+                  title={tokenHint(entryContent)}
                 >
-                  {i18n.t.editorLorebooks.editor.tokensLong.replace('{n}', String(tokenStore.count(entryContent)))}
+                  {i18n.t.editorLorebooks.editor.tokensLong.replace('{n}', tokenText(entryContent))}
                 </span>
                 <button
                   type="button"
@@ -977,8 +985,8 @@
                   {i18n.t.editorLorebooks.editor.contentHint}
                 </p>
               </div>
-              <span class="text-[11px] font-mono text-white/40">
-                {i18n.t.editorLorebooks.editor.tokensLong.replace('{n}', String(tokenStore.count(entryContent)))}
+              <span class="text-[11px] font-mono text-white/40" title={tokenHint(entryContent)}>
+                {i18n.t.editorLorebooks.editor.tokensLong.replace('{n}', tokenText(entryContent))}
               </span>
             </div>
             {#key selectedEntryUid}

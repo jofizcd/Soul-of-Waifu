@@ -29,6 +29,7 @@ import { RU_GENERIC_ITEM_PLACEHOLDERS } from '../i18n/stage_placeholders';
 import { isTauri, importSoulStage, exportSoulStage, getCharacterShard, saveCharacterShard, stageAddNpcMemoryIpc, stageRecallNpcMemoryIpc, ensureSoulMemoryIpc, loadAllStageSessions, loadStageUi, saveStageUi } from '../ipc';
 import { sendViaActiveProvider, resolveLocalEndpoint, type ProviderSettingsSnapshot } from '../api/chat-client';
 import { settingsStore } from './settings.svelte';
+import { modelsStore } from './models.svelte';
 import { charactersStore, getMirrorShard } from './characters.svelte';
 import { ambientStore } from './ambient.svelte';
 import { sow_toast } from './toast.svelte';
@@ -99,6 +100,7 @@ import { stageStorage, slimSessionForStorage } from '../stage/io/storage';
 import { exportScenePackage, importScenePackage, exportSessionToMarkdown, saveSessionMarkdown } from '../stage/io/export';
 import { countTokensHeuristic } from '../stage/prompt/budget';
 import { tokenStore } from './tokens.svelte';
+import { configureNativeTokenizer } from '../utils/tokens';
 import { resolveContextSize, computeResponseReserve } from '../core/context';
 import { CHAT_CONTEXT_FALLBACK_TOKENS } from '../chat-constants';
 import {
@@ -2250,7 +2252,7 @@ export class StageStore {
           onText: () => {},
           onThought: () => {},
         },
-        { disableTools: true },
+        { background: true, disableTools: true },
       );
       return parseIntentCheck(response?.text || '');
     } catch (err) {
@@ -5092,6 +5094,8 @@ private pushDiagnostics(list: StageDiagnostic[]) {
     const activeProv = method && method !== 'Global' ? method : ((settingsStore.apiProviders as any)?.activeProvider || 'Local LLM');
     const api: any = (settingsStore.apiProviders as any);
     const llm: any = (settingsStore.localLlm as any);
+    const serverStatus: any = modelsStore.serverStatus;
+    configureNativeTokenizer(llm?.serverEndpoint, activeProv === 'Local LLM');
     return {
       activeProvider: activeProv,
       apiKeys: api?.apiKeys || {},
@@ -5099,6 +5103,9 @@ private pushDiagnostics(list: StageDiagnostic[]) {
       models: api?.models || {},
       useEndpointSamplers: llm?.useEndpointSamplers === true,
       localEndpoint: resolveLocalEndpoint(llm?.serverEndpoint),
+      slotIsolation: llm?.isolateBackgroundSlots === true,
+      slotIsolationActive: serverStatus?.status === 'running' && serverStatus?.slotIsolationActive === true,
+      managedLocalPort: serverStatus?.status === 'running' ? serverStatus.port : undefined,
       temperature: llm?.temperature ?? STAGE_LLM_TEMPERATURE,
       topP: llm?.topP ?? STAGE_LLM_TOP_P,
       maxTokens: llm?.maxTokens ?? STAGE_LLM_MAX_TOKENS,
