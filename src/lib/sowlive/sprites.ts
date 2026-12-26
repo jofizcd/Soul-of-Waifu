@@ -73,13 +73,13 @@ export interface IrisDrawState {
   maskState: SowEyeStateId | null;
 }
 
-export function resolveIrisDrawState(items: readonly EyeDrawOrderItem[]): IrisDrawState {
+export function resolveIrisDrawState(items: readonly EyeDrawOrderItem[], separateStates?:string[]): IrisDrawState {
   let hiddenAlpha = 0;
   let maskState: SowEyeStateId | null = null;
   let maskAlpha = 0;
   for (const item of items) {
     const alpha = Math.max(0, Math.min(1, Number(item.alpha) || 0));
-    if (item.state !== 'open' && item.state !== 'surprise') {
+    if (item.state !== 'open' && item.state !== 'surprise' && !separateStates?.includes(item.state)) {
       hiddenAlpha += alpha;
       continue;
     }
@@ -106,10 +106,11 @@ export function stepEyeTransition(
   fadeSec = EYE_FADE_SEC,
 ): EyeDrawOrderItem[] {
   if (want !== tracker.cur) {
+    tracker.t = want === tracker.prev ? 1 - tracker.t : 0;
     tracker.prev = tracker.cur;
     tracker.cur = want;
-    tracker.t = 0;
-  } else if (tracker.t < 1) {
+  }
+  if (tracker.t < 1) {
     tracker.t = Math.min(1, tracker.t + dt / Math.max(0.001, fadeSec));
   }
 

@@ -248,11 +248,11 @@ export const ruSettingsTools: SettingsToolsTranslations = {
     },
     take_screenshot: {
       title: 'TakeScreenshotTool [Зрение]',
-      desc: 'Снимает один монитор (по умолчанию основной). Кадр прикрепляется к следующему запросу к модели, то есть изображение вашего экрана уходит на настроенного AI-провайдера, и для этого всегда нужно подтверждение. Если модель не умеет видеть, компаньон честно скажет, что не сможет посмотреть на экран. Локально это работает только с мультимодальным GGUF, запущенным с проектором (llama-server -hf <модель> или -m <модель> --mmproj <файл>): у обычной текстовой модели сервер вернёт 400, и приложение запомнит это и перестанет предлагать картинку. Очень ресурсоёмко!',
+      desc: 'Снимает один монитор (по умолчанию основной). Кадр прикрепляется к следующему запросу к модели, то есть изображение вашего экрана уходит на настроенного AI-провайдера; по умолчанию для этого требуется подтверждение, но режим можно изменить в разрешениях инструментов. Если модель не умеет видеть, компаньон честно скажет, что не сможет посмотреть на экран. Локально это работает только с мультимодальным GGUF, запущенным с проектором (llama-server -hf <модель> или -m <модель> --mmproj <файл>): у обычной текстовой модели сервер вернёт 400, и приложение запомнит это и перестанет предлагать картинку. Очень ресурсоёмко!',
     },
     capture_screen_region: {
       title: 'CaptureScreenRegionTool [Зрение]',
-      desc: 'Снимает прямоугольную область экрана (x, y, w, h в абсолютных пикселях) вместо всего монитора — удобно, когда нужно одно окно или элемент. Кадр уходит на настроенного AI-провайдера вместе со следующим запросом, поэтому всегда требуется подтверждение.',
+      desc: 'Снимает прямоугольную область экрана (x, y, w, h в абсолютных пикселях) вместо всего монитора — удобно, когда нужно одно окно или элемент. Кадр уходит на настроенного AI-провайдера вместе со следующим запросом; по умолчанию требуется подтверждение, но режим можно изменить в разрешениях инструментов.',
     }
   },
   mcpTitle: 'ВНЕШНИЕ СЕРВЕРЫ MCP',
@@ -432,11 +432,11 @@ export const enSettingsTools: SettingsToolsTranslations = {
     },
     take_screenshot: {
       title: 'TakeScreenshotTool [Vision]',
-      desc: 'Captures a single monitor (the primary one by default). The frame is attached to the next model call, so the image of your screen goes to the configured AI provider, and approval is always required. If the model cannot see images, the companion says so instead of guessing. Locally this only works with a multimodal GGUF started with a projector (llama-server -hf <model> or -m <model> --mmproj <file>): a plain text model answers 400, and the app remembers that and stops offering the picture. Extremely performance-heavy!',
+      desc: 'Captures a single monitor (the primary one by default). The frame is attached to the next model call, so the image of your screen goes to the configured AI provider; approval is required by default and can be changed in the tool permissions. If the model cannot see images, the companion says so instead of guessing. Locally this only works with a multimodal GGUF started with a projector (llama-server -hf <model> or -m <model> --mmproj <file>): a plain text model answers 400, and the app remembers that and stops offering the picture. Extremely performance-heavy!',
     },
     capture_screen_region: {
       title: 'CaptureScreenRegionTool [Vision]',
-      desc: 'Captures a desktop-space rectangle (x, y, w, h in absolute desktop pixels) instead of a full monitor — handy when you only need one window or control. The frame goes to the configured AI provider with the next model call, so approval is always required.',
+      desc: 'Captures a desktop-space rectangle (x, y, w, h in absolute desktop pixels) instead of a full monitor — handy when you only need one window or control. The frame goes to the configured AI provider with the next model call; approval is required by default and can be changed in the tool permissions.',
     }
   },
   mcpTitle: 'EXTERNAL MCP SERVERS',

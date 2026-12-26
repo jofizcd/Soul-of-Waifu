@@ -32,6 +32,7 @@ import type { CharacterItem } from './characters.svelte';
 import { charactersStore, compareShardMessages, isUsableShardName } from './characters.svelte';
 import { chatStore } from './chat.svelte';
 import { settingsStore } from './settings.svelte';
+import { tokenStore } from './tokens.svelte';
 import { vadGates, CALL_VAD_FRAME_MS } from '../utils/call-vad';
 import { ttsStore } from './tts.svelte';
 import { buildSpeakParams } from '../utils/tts-model-registry';
@@ -139,7 +140,6 @@ import {
 } from '../agents/companion-brain';
 import type { ToolCall } from '../tools/registry';
 import { resolveVisualMode, normalizeVisualMode } from '../utils/visual-mode';
-import { cursorInsidePetBox, type PetBox } from '../utils/pet-click-through';
 import {
   companionEventBus,
   persistEventHistory,
@@ -245,7 +245,6 @@ export interface PetPrefs {
   semanticVisionEnabled: boolean;
   remoteVisionEnabled: boolean;
   passiveVisionEnabled: boolean;
-  visionOnboarded: boolean;
 
   visionIntervalSec: number;
   visionThreshold: number;
@@ -307,7 +306,6 @@ export const DEFAULT_PET_PREFS: PetPrefs = {
   semanticVisionEnabled: false,
   remoteVisionEnabled: false,
   passiveVisionEnabled: false,
-  visionOnboarded: false,
   visionIntervalSec: 120,
   visionThreshold: 8,
   proactivityPreset: 'normal',
@@ -975,8 +973,6 @@ export class CompanionStore {
 
   clickThrough = $state<boolean>(false);
 
-  private clickThroughLiftedForHover = false;
-
 
 
   private seenFirstOsEvent = false;
@@ -1538,7 +1534,6 @@ export class CompanionStore {
   async setClickThrough(on: boolean): Promise<void> {
     this.clickThrough = on;
     this.savePetPrefs({ clickThrough: on });
-    this.clickThroughLiftedForHover = false;
     await this.applyClickThroughFlag(on);
   }
 
@@ -1554,25 +1549,6 @@ export class CompanionStore {
       }
       console.warn('set_companion_click_through fallback:', err);
     }
-  }
-
-
-  async syncClickThroughWithCursor(
-    cursor: { x: number; y: number } | null,
-    box: PetBox | null,
-  ): Promise<void> {
-    if (!this.clickThrough) {
-      if (this.clickThroughLiftedForHover) {
-        this.clickThroughLiftedForHover = false;
-        await this.applyClickThroughFlag(false);
-      }
-      return;
-    }
-    if (!cursor || !box) return;
-    const inside = cursorInsidePetBox(cursor.x, cursor.y, box);
-    if (inside === this.clickThroughLiftedForHover) return;
-    this.clickThroughLiftedForHover = inside;
-    await this.applyClickThroughFlag(!inside);
   }
 
 
@@ -1631,7 +1607,6 @@ export class CompanionStore {
         semanticVisionEnabled: data.semanticVisionEnabled === true,
         remoteVisionEnabled: data.remoteVisionEnabled === true,
         passiveVisionEnabled: data.passiveVisionEnabled === true,
-        visionOnboarded: data.visionOnboarded === true,
         visionIntervalSec: oneOfNum(data.visionIntervalSec, VISION_INTERVAL_OPTIONS, 120),
         visionThreshold: oneOfNum(data.visionThreshold, VISION_THRESHOLD_OPTIONS, 8),
         proactivityPreset:
@@ -1673,7 +1648,6 @@ export class CompanionStore {
         semanticVisionEnabled: patch.semanticVisionEnabled ?? current.semanticVisionEnabled,
         remoteVisionEnabled: patch.remoteVisionEnabled ?? current.remoteVisionEnabled,
         passiveVisionEnabled: patch.passiveVisionEnabled ?? current.passiveVisionEnabled,
-        visionOnboarded: patch.visionOnboarded ?? current.visionOnboarded,
         visionIntervalSec: (VISION_INTERVAL_OPTIONS as readonly number[]).includes(patch.visionIntervalSec ?? current.visionIntervalSec)
           ? (patch.visionIntervalSec ?? current.visionIntervalSec)
           : current.visionIntervalSec,
@@ -1717,8 +1691,7 @@ export class CompanionStore {
       if (
         patch.semanticVisionEnabled !== undefined ||
         patch.visionIntervalSec !== undefined ||
-        patch.passiveVisionEnabled !== undefined ||
-        patch.visionOnboarded !== undefined
+        patch.passiveVisionEnabled !== undefined
       ) {
         try { this.restartVisionTick(); } catch {}
       }
@@ -2718,7 +2691,7 @@ export class CompanionStore {
   }
 
 
-  async lookAtScreen(opts?: { forceApproved?: boolean }): Promise<CompanionLookResult> {
+  async lookAtScreen(): Promise<CompanionLookResult> {
     const rt = i18n.pick(companionRuntimeRu, companionRuntimeEn);
     this.wakeUp();
     const generation = this.sessionGeneration;
@@ -2743,77 +2716,26 @@ export class CompanionStore {
 
     let shot: { dataUrl: string; width?: number; height?: number; scale?: number; monitor_x?: number; monitor_y?: number; original_width?: number; original_height?: number } | null = null;
 
-    if (opts?.forceApproved) {
-      const { executeTool, isCompanionToolAllowed, validateToolArgs } = await import('../tools/registry');
-
-
-      if (!isCompanionToolAllowed('take_screenshot')) {
-        this.thinking = false;
-        this.speechBubbleText = rt.screenshotOff;
-        return 'failed';
-      }
-      const argError = validateToolArgs('take_screenshot', {});
-      if (argError) {
-        this.thinking = false;
-        this.speechBubbleText = `take_screenshot: ${argError}`;
-        return 'failed';
-      }
-      try {
-        this.observe({ kind: 'tool-attempt', tool: 'take_screenshot', operation: 'take_screenshot' });
-        const result = await executeTool('take_screenshot', {}, { approved: true });
-        if (result.error) {
-          this.lastToolOutcome = 'failed';
-          this.thinking = false;
-          this.speechBubbleText = rt.screenshotFailed;
-          this.noteScreenCaptureFailure();
-          if (!/^(PERMISSION_DENIED|APPROVAL_REQUIRED|UNKNOWN_TOOL)/.test(String(result.error))) {
-            this.observe({ kind: 'result', tool: 'take_screenshot', succeeded: false, operation: String(result.error) });
-          }
-          return 'failed';
-        }
-        shot = screenshotFromToolResult(result);
-        if (!shot) {
-          this.lastToolOutcome = 'failed';
-          this.thinking = false;
-          this.speechBubbleText = rt.screenshotProcessFailed;
-          this.noteScreenCaptureFailure();
-          this.observe({ kind: 'result', tool: 'take_screenshot', succeeded: false, operation: 'screenshot process failed' });
-          return 'failed';
-        }
-        this.lastToolOutcome = 'ran';
-        this.observe({ kind: 'result', tool: 'take_screenshot', succeeded: true, operation: 'take_screenshot' });
-        this.pendingScreenshot = { ...shot, at: Date.now() };
-        this.pushEvent(`can see the screen now (${shot.width ?? '?'}x${shot.height ?? '?'})`);
-      } catch {
-        this.lastToolOutcome = 'failed';
-        this.thinking = false;
-        this.speechBubbleText = rt.screenshotFailed;
-        this.noteScreenCaptureFailure();
-        this.observe({ kind: 'result', tool: 'take_screenshot', succeeded: false, operation: 'take_screenshot failed' });
-        return 'failed';
-      }
-    } else {
-      this.lastToolOutcome = 'ran';
-      const ran = await this.runApprovedTool({ name: 'take_screenshot', args: {} });
-      if (this.toolOutcome() === 'ran' || this.toolOutcome() === 'failed') {
-        this.observe({ kind: 'result', tool: 'take_screenshot', succeeded: this.toolOutcome() === 'ran', operation: 'take_screenshot' });
-      }
-      if (!ran) {
-        this.thinking = false;
-        const outcome = this.toolOutcome();
-        const isUnavailable = outcome === 'refused' || outcome === 'declined';
-        if (!isUnavailable) this.noteScreenCaptureFailure();
-        this.speechBubbleText = isUnavailable
-          ? rt.screenshotDeclined
-          : rt.screenshotFailed;
-        return isUnavailable ? 'unavailable' : 'failed';
-      }
-      shot = this.takePendingScreenshot() ?? null;
-      if (!shot) {
-        this.thinking = false;
-        this.noteScreenCaptureFailure();
-        return 'failed';
-      }
+    this.lastToolOutcome = 'ran';
+    const ran = await this.runApprovedTool({ name: 'take_screenshot', args: {} });
+    if (this.toolOutcome() === 'ran' || this.toolOutcome() === 'failed') {
+      this.observe({ kind: 'result', tool: 'take_screenshot', succeeded: this.toolOutcome() === 'ran', operation: 'take_screenshot' });
+    }
+    if (!ran) {
+      this.thinking = false;
+      const outcome = this.toolOutcome();
+      const isUnavailable = outcome === 'refused' || outcome === 'declined';
+      if (!isUnavailable) this.noteScreenCaptureFailure();
+      this.speechBubbleText = isUnavailable
+        ? rt.screenshotDeclined
+        : rt.screenshotFailed;
+      return isUnavailable ? 'unavailable' : 'failed';
+    }
+    shot = this.takePendingScreenshot() ?? null;
+    if (!shot) {
+      this.thinking = false;
+      this.noteScreenCaptureFailure();
+      return 'failed';
     }
 
     if (generation !== this.sessionGeneration || turn !== this.voiceTurn || !this.canSendScreen()) {
@@ -2990,8 +2912,7 @@ export class CompanionStore {
 
   isPassiveVisionAllowed(): boolean {
     try {
-      const p = this.loadPetPrefs();
-      return p.passiveVisionEnabled === true && p.visionOnboarded === true;
+      return this.loadPetPrefs().passiveVisionEnabled === true;
     } catch {
       return false;
     }
@@ -3146,6 +3067,30 @@ export class CompanionStore {
     return canvas.toDataURL('image/png');
   }
 
+  private invokeVisionTick(timeoutMs: number, signal: AbortSignal, args: Record<string, unknown>): Promise<{ changed: boolean; hash: string; data_url?: string }> {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const finish = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal.removeEventListener('abort', onAbort);
+        fn();
+      };
+      const timer = setTimeout(() => finish(() => reject(new Error('VISION_TIMEOUT'))), timeoutMs);
+      const onAbort = () => finish(() => reject(new Error('ABORTED')));
+      if (signal.aborted) {
+        finish(() => reject(new Error('ABORTED')));
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+      invoke<{ changed: boolean; hash: string; data_url?: string }>('sys_vision_tick', args).then(
+        value => finish(() => resolve(value)),
+        error => finish(() => reject(error)),
+      );
+    });
+  }
+
   private async passiveVisionTick(): Promise<void> {
     if (!this.isPassiveVisionAllowed() || !this.isTelemetryAllowed() || this.visionRequest) return;
     if (this.lifecycleState !== 'ACTIVE' || this.thinking || this.isSleeping || this.isFocusQuiet()) return;
@@ -3172,7 +3117,7 @@ export class CompanionStore {
     try {
       const latest = this.sense.visualSequence?.at(-1);
       const recheck = analyze && fast && latest?.busy && latest.notable && !latest.lastSeenAt && Date.now() - latest.at < 75000;
-      const result = await invoke<{ changed: boolean; hash: string; data_url?: string }>('sys_vision_tick', {
+      const result = await this.invokeVisionTick(15000, controller.signal, {
         monitor: 0, maxEdge: semantic ? 896 : 256, hashOnly: !analyze,
         prevHash: recheck ? null : this.lastVisionHash || null, threshold: this.loadPetPrefs().visionThreshold,
       });
@@ -3192,7 +3137,7 @@ export class CompanionStore {
       if (fast) {
         await new Promise(resolve => setTimeout(resolve, 1200));
         if (controller.signal.aborted || !available()) return;
-        const second = await invoke<{ changed: boolean; hash: string; data_url?: string }>('sys_vision_tick', {
+        const second = await this.invokeVisionTick(15000, controller.signal, {
           monitor: 0, maxEdge: 896, hashOnly: false, prevHash: result.hash, threshold: 1,
         });
         if (controller.signal.aborted || !available()) return;
@@ -3244,6 +3189,8 @@ export class CompanionStore {
         if (!this.filterPrivacy(response).isSensitive) linked = linkScene(reading, response, anchors);
       }
       this.observe({ kind: 'vision-observation', reading: linked, paired });
+      const caption = [linked.activity, linked.visible, linked.change].filter(Boolean).join(' — ');
+      if (caption) this.rememberVisionEpisode(caption, title);
     } catch (error) {
       if (!current() || controller.signal.aborted) return;
       if (!captured) this.noteScreenCaptureFailure();
@@ -3299,8 +3246,11 @@ export class CompanionStore {
 
 
   rememberVisionEpisode(caption: string, windowTitle?: string): VisionEpisode | null {
-    const entry = this.visionEpisodes.add(caption, windowTitle ?? this.lastForegroundTitle);
-    return entry;
+    const raw = windowTitle ?? this.lastForegroundTitle;
+    const safe = raw && !this.filterPrivacy(raw).isSensitive && !privateScreenTitle(raw)
+      ? classifyForegroundApp(raw).label
+      : 'screen';
+    return this.visionEpisodes.add(caption, safe);
   }
 
   clearVisionEpisodes(): number {
@@ -3622,8 +3572,11 @@ export class CompanionStore {
       userName: this.playerName,
       charName: char.name,
       dialogue: this.recentDialogueLines(14),
-      episodes: [],
-      thoughts: [],
+      episodes: (this.canUseScreenContext() ? this.visionEpisodes.list() : []).slice(-16).map((e) => ({
+        windowTitle: e.windowTitle,
+        caption: e.caption,
+      })),
+      thoughts: this.scratchpad.list().slice(-12).map((t) => String(t?.text || '')),
     });
     if (!built) return null;
     try {
@@ -4127,7 +4080,8 @@ export class CompanionStore {
         ),
         maxOutputTokens: companionMaxOutput,
         providerStyle: providerStyleFor(activeProvider),
-      });
+        contextOrderOptimization: activeProvider === 'Local LLM' && !!llm?.contextOrderOptimization,
+      }, activeProvider === 'Local LLM' ? (text: string) => tokenStore.count(text) : undefined);
 
       try {
         await Promise.race([
@@ -4606,20 +4560,18 @@ export class CompanionStore {
 
 
 
-    let voiceAddressChecked = false;
     if (opts?.fromVoice) {
       try {
         const charName: string = (this.activeCharacter as any)?.name || '';
         if (charName) {
           const cfg = companionWake.get(charName);
-          if (cfg.mode === 'wake-word') {
+          if (cfg.mode !== 'always') {
             const check = companionWake.check(clean, charName);
             if (!check.addressed) {
               this.pushEvent(`wake: ignored voice (not addressed, mode=${cfg.mode})`);
               return;
             }
             this.pushEvent(`wake: voice addressed via "${check.matched}"`);
-            voiceAddressChecked = true;
           }
         }
       } catch {}
@@ -4656,21 +4608,6 @@ export class CompanionStore {
 
 
 
-
-    if (!voiceAddressChecked) try {
-      const charName: string = (this.activeCharacter as any)?.name || '';
-      if (charName) {
-        const cfg = companionWake.get(charName);
-        if (cfg.mode === 'wake-word') {
-          const check = companionWake.check(clean, charName);
-          if (!check.addressed) {
-            this.pushEvent(`wake: ignored (not addressed, mode=${cfg.mode})`);
-            return;
-          }
-          this.pushEvent(`wake: addressed via "${check.matched}"`);
-        }
-      }
-    } catch {}
 
     try {
       const entry = companionReminders.addParsed(clean, {
@@ -4793,6 +4730,38 @@ export class CompanionStore {
       return { ok: res.stepsFailed === 0, text };
     } catch {
       return fail('-');
+    }
+  }
+
+  async runScenarioFromMain(id: string): Promise<{ ok: boolean; text: string }> {
+    const cv = i18n.pick(ruCompanion, enCompanion).view;
+    if (!isTauri()) return this.runScenario(id);
+    let petOpen = false;
+    try {
+      petOpen = await this.isPetWindowOpen();
+    } catch {}
+    if (!petOpen) return { ok: false, text: cv.scOpenCompanionFirst };
+    const requestId = `scenario-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const { emit, listen } = await import('@tauri-apps/api/event');
+    const cleanup: Array<() => void> = [];
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      return await new Promise<{ ok: boolean; text: string }>((resolve) => {
+        timer = setTimeout(() => resolve({ ok: false, text: cv.scNotRunnable }), 600_000);
+        void listen<{ requestId?: string; ok?: boolean; text?: string }>('companion_scenario_result', (event) => {
+          const payload = event.payload;
+          if (payload?.requestId !== requestId) return;
+          resolve({ ok: payload.ok === true, text: String(payload.text || '') });
+        }).then((un) => {
+          cleanup.push(un);
+          return emit('companion_scenario_request', { requestId, id });
+        }).catch(() => resolve({ ok: false, text: cv.scNotRunnable }));
+      });
+    } finally {
+      if (timer) clearTimeout(timer);
+      for (const stop of cleanup) {
+        try { stop(); } catch {}
+      }
     }
   }
 

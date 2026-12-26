@@ -703,6 +703,24 @@ export interface CreatorTranslations {
   sowliveSlotAddHere: string;
   sowliveSlotAdvanced: string;
   sowliveReadinessTitle: string;
+  sowliveCheckFace: string;
+  sowliveGuideFace: string;
+  sowliveGuideSpeech: string;
+  sowliveGuideFinish: string;
+  sowlivePrevious: string;
+  sowliveDismiss: string;
+  sowliveNext: string;
+  sowliveCanvasOnly: string;
+  sowliveTestAudio: string;
+  sowliveIncludeUnbound: string;
+  sowlivePhysicsProfile: string;
+  sowliveBangs: string;
+  sowliveLongHair: string;
+  sowliveFabric: string;
+  sowlivePendant: string;
+  sowliveFadeIn: string;
+  sowliveFadeOut: string;
+  sowliveMotionLabels: Record<string, string>;
   sowliveReadyBase: string;
   sowliveReadyEyes: string;
   sowliveReadyMouth: string;
@@ -739,6 +757,7 @@ export interface CreatorTranslations {
   sowliveSlotForeground: string;
   sowliveSlotCustom: string;
   sowliveStageCutout: string;
+  sowliveCutoutPortrait: string;
   sowliveCutoutSourceLayer: string;
   sowliveCutoutToolLasso: string;
   sowliveCutoutToolBrush: string;
@@ -1077,8 +1096,8 @@ export const ruCreator: CreatorTranslations = {
   sowliveCopySuffix: 'копия',
   sowliveNoSkinPatch: 'Без подложки кожи (чистый PNG)',
   sowliveNoSkinPatchTip: 'Не закрашивать лицо патчем кожи. Рекомендуется для арта с уже вырезанными глазами/ртом или прозрачных PNG.',
-  sowliveResetToAuto: 'Сбросить в авто',
-  sowliveCustomSpriteBadge: 'Свой спрайт',
+  sowliveResetToAuto: 'Восстановить',
+  sowliveCustomSpriteBadge: 'Свой рисунок',
   sowliveEyePreviewTip: 'Заморозить спрайт на холсте для проверки',
   sowliveTestEyeOpen: 'Открытие глаз',
   sowliveTestMouthOpen: 'Открытие рта',
@@ -1515,7 +1534,53 @@ export const ruCreator: CreatorTranslations = {
   sowliveSlotAssignHint: 'Автоматически настраивает группу, кость, порядок слоёв, маску и физику',
   sowliveSlotAddHere: 'Загрузить сюда',
   sowliveSlotAdvanced: 'Расширенные параметры (группа, роль, кость, маска)',
-  sowliveReadinessTitle: 'Готовность аватара',
+  sowliveReadinessTitle: 'Проверка частей модели',
+  sowliveCheckFace: 'Проверьте положение глаз и рта вручную',
+  sowliveGuideFace: 'Проверьте контуры глаз и рта',
+  sowliveGuideSpeech: 'Проверьте улыбку, моргание и речь',
+  sowliveGuideFinish: 'Проверьте слои и сохраните модель',
+  sowlivePrevious: 'Назад',
+  sowliveDismiss: 'Закрыть',
+  sowliveNext: 'Далее',
+  sowliveCanvasOnly: 'Только холст',
+  sowliveTestAudio: 'Проверить аудио',
+  sowliveIncludeUnbound: 'Показать и движения без нужных привязок',
+  sowlivePhysicsProfile: 'Профиль физики',
+  sowliveBangs: 'Чёлка',
+  sowliveLongHair: 'Длинные волосы',
+  sowliveFabric: 'Ткань',
+  sowlivePendant: 'Подвеска',
+  sowliveFadeIn: 'Вход, с',
+  sowliveFadeOut: 'Выход, с',
+  sowliveMotionLabels: {
+    wave: 'Приветствие рукой',
+    point: 'Указать рукой',
+    shrug: 'Пожать плечами',
+    hands_on_hips: 'Руки на поясе',
+    reach: 'Протянуть руку',
+    arms_crossed: 'Скрестить руки',
+    stomp: 'Топнуть',
+    kick: 'Удар ногой',
+    dance_sway: 'Танец',
+    nod: 'Кивок',
+    deep_nod: 'Глубокий кивок',
+    shake_head: 'Отрицание',
+    bounce: 'Подпрыгнуть',
+    giggle: 'Смех',
+    pet_happy: 'Радость',
+    curious_tilt: 'Наклон головы',
+    shy_fidget: 'Смущение',
+    surprise_recoil: 'Удивление',
+    angry_shake: 'Гнев',
+    pout: 'Обида',
+    sad_nod: 'Грустный кивок',
+    bow: 'Поклон',
+    look_left: 'Взгляд влево',
+    look_right: 'Взгляд вправо',
+    idle_sway: 'Покой',
+    greet: 'Приветствие',
+    sleep: 'Сон'
+  },
   sowliveReadyBase: 'Основа / тело',
   sowliveReadyEyes: 'Глаза',
   sowliveReadyMouth: 'Рот',
@@ -1552,6 +1617,7 @@ export const ruCreator: CreatorTranslations = {
   sowliveSlotForeground: 'Передний план',
   sowliveSlotCustom: 'Свободный слой',
   sowliveStageCutout: 'Нарезка',
+  sowliveCutoutPortrait: 'Портрет с лицом',
   sowliveCutoutSourceLayer: 'Резать из слоя',
   sowliveCutoutToolLasso: 'Лассо',
   sowliveCutoutToolBrush: 'Кисть',
@@ -2328,7 +2394,53 @@ export const enCreator: CreatorTranslations = {
   sowliveSlotAssignHint: 'Automatically configures group, bone, z-order, mask, and physics',
   sowliveSlotAddHere: 'Upload here',
   sowliveSlotAdvanced: 'Advanced settings (group, role, bone, mask)',
-  sowliveReadinessTitle: 'Avatar readiness',
+  sowliveReadinessTitle: 'Model checklist',
+  sowliveCheckFace: 'Check eye and mouth positions manually',
+  sowliveGuideFace: 'Check eye and mouth outlines',
+  sowliveGuideSpeech: 'Check smiling, blinking and speech',
+  sowliveGuideFinish: 'Review layers and save the model',
+  sowlivePrevious: 'Back',
+  sowliveDismiss: 'Dismiss',
+  sowliveNext: 'Next',
+  sowliveCanvasOnly: 'Canvas only',
+  sowliveTestAudio: 'Test audio',
+  sowliveIncludeUnbound: 'Include motions with missing bindings',
+  sowlivePhysicsProfile: 'Physics preset',
+  sowliveBangs: 'Bangs',
+  sowliveLongHair: 'Long hair',
+  sowliveFabric: 'Fabric',
+  sowlivePendant: 'Pendant',
+  sowliveFadeIn: 'Fade in, s',
+  sowliveFadeOut: 'Fade out, s',
+  sowliveMotionLabels: {
+    wave: 'Wave',
+    point: 'Point',
+    shrug: 'Shrug',
+    hands_on_hips: 'Hands on hips',
+    reach: 'Reach',
+    arms_crossed: 'Arms crossed',
+    stomp: 'Stomp',
+    kick: 'Kick',
+    dance_sway: 'Dance sway',
+    nod: 'Nod',
+    deep_nod: 'Deep nod',
+    shake_head: 'Shake head',
+    bounce: 'Bounce',
+    giggle: 'Giggle',
+    pet_happy: 'Pet happy',
+    curious_tilt: 'Curious tilt',
+    shy_fidget: 'Shy fidget',
+    surprise_recoil: 'Surprise recoil',
+    angry_shake: 'Angry shake',
+    pout: 'Pout',
+    sad_nod: 'Sad nod',
+    bow: 'Bow',
+    look_left: 'Look left',
+    look_right: 'Look right',
+    idle_sway: 'Idle sway',
+    greet: 'Greet',
+    sleep: 'Sleep'
+  },
   sowliveReadyBase: 'Base / Body',
   sowliveReadyEyes: 'Eyes',
   sowliveReadyMouth: 'Mouth',
@@ -2365,6 +2477,7 @@ export const enCreator: CreatorTranslations = {
   sowliveSlotForeground: 'Foreground',
   sowliveSlotCustom: 'Custom layer',
   sowliveStageCutout: 'Cutout',
+  sowliveCutoutPortrait: 'Full portrait',
   sowliveCutoutSourceLayer: 'Source layer',
   sowliveCutoutToolLasso: 'Lasso',
   sowliveCutoutToolBrush: 'Brush',

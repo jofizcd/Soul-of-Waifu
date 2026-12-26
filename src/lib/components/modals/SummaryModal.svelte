@@ -187,7 +187,7 @@
       
       <div class="{panelCls} flex flex-wrap items-center gap-x-5 gap-y-1.5 px-4 py-3 text-[11px]">
         <span class="text-[var(--text-muted)]">{t.messagesCount.replace('{count}', String(meta.total))}</span>
-        <span class="text-[var(--text-muted)]">{t.summaryTokens.replace('{count}', String(meta.tokens))}</span>
+        <span class="text-[var(--text-muted)]" title={i18n.t.common.approxHint}>≈{t.summaryTokens.replace('{count}', String(meta.tokens))}</span>
         <span class="text-[var(--text-primary)]">
           {#if meta.lastSeq > 0}
             {t.coverage.replace('{seq}', String(meta.lastSeq)).replace('{total}', String(meta.total))}

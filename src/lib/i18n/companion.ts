@@ -58,11 +58,8 @@ export interface CompanionTranslations {
     presetQuiet: string;
     presetNormal: string;
     presetTalkative: string;
-    consentTitle: string;
     consentTelemetry: string;
     consentTelemetryHint: string;
-    consentVision: string;
-    consentVisionHint: string;
     diaryBtn: string;
     diaryDone: string;
     diaryEmpty: string;
@@ -100,6 +97,7 @@ export interface CompanionTranslations {
     scenarioNeedTriggerToast: string;
     scenarioRunToast: string;
     scNotRunnable: string;
+    scOpenCompanionFirst: string;
     scTriggerShortToast: string;
     scDuplicateToast: string;
     scNoTtsNote: string;
@@ -145,6 +143,12 @@ export interface CompanionTranslations {
     stepType: string;
     stepHotkey: string;
     stepMedia: string;
+    scMediaPlay: string;
+    scMediaPause: string;
+    scMediaStop: string;
+    scMediaToggle: string;
+    scMediaNext: string;
+    scMediaPrev: string;
     stepSay: string;
     stepDelay: string;
     stepPhOpenApp: string;
@@ -430,11 +434,8 @@ export const ruCompanion: CompanionTranslations = {
     presetQuiet: 'Тихий',
     presetNormal: 'Обычный',
     presetTalkative: 'Болтливый',
-    consentTitle: 'Что видит компаньон',
     consentTelemetry: 'Контекст активности',
     consentTelemetryHint: 'Только заголовок активного окна и простой — локально, без отправки. Можно отключить.',
-    consentVision: 'Автовзгляд на экран',
-    consentVisionHint: 'Скриншот только при смене картинки, уходит провайдеру. Хранится лишь короткий текстовый пересказ.',
     diaryBtn: 'Дневник дня из увиденного',
     diaryDone: 'Дневник записан',
     diaryEmpty: 'Пока нечего записывать: нет эпизодов зрения и мыслей.',
@@ -472,6 +473,7 @@ export const ruCompanion: CompanionTranslations = {
     scenarioNeedTriggerToast: 'Нужно слово-триггер и хотя бы один шаг.',
     scenarioRunToast: 'Готово',
     scNotRunnable: 'Сценарий выключен или пуст.',
+    scOpenCompanionFirst: 'Сначала откройте окно Soul Companion на экране — сценарий запускается из него.',
     scTriggerShortToast: 'Слово-триггер слишком короткое — минимум 4 символа.',
     scDuplicateToast: 'Такое слово-триггер уже занято другим сценарием.',
     scNoTtsNote: ' (сказать вслух не вышло: нет голоса)',
@@ -517,6 +519,12 @@ export const ruCompanion: CompanionTranslations = {
     stepType: 'Напечатать текст',
     stepHotkey: 'Нажать клавиши',
     stepMedia: 'Музыка',
+    scMediaPlay: 'Воспроизвести',
+    scMediaPause: 'Пауза',
+    scMediaStop: 'Стоп',
+    scMediaToggle: 'Переключить',
+    scMediaNext: 'Следующий трек',
+    scMediaPrev: 'Предыдущий трек',
     stepSay: 'Сказать фразу',
     stepDelay: 'Пауза',
     stepPhOpenApp: 'Steam',
@@ -528,8 +536,8 @@ export const ruCompanion: CompanionTranslations = {
     stepPhHotkey: 'Enter',
     stepPhSay: 'Доброе утро',
     wakeSectionTitle: 'Wake-слова персонажа',
-    wakeSectionDesc: 'Через запятую. В режиме «По зову» персонаж отвечает только когда его позвали.',
-    wakeNameOnly: 'Обычный',
+    wakeSectionDesc: 'Через запятую. «По имени» — голосовой ответ только при обращении по имени; «По зову» — по имени или фразе; «Всегда» — на любую голосовую реплику. Текстовый чат работает всегда.',
+    wakeNameOnly: 'По имени',
     wakeWord: 'По зову',
     wakeAlways: 'Всегда',
     wakePhrasesPh: 'Мира, эй Мира, послушай',
@@ -699,9 +707,9 @@ export const ruCompanion: CompanionTranslations = {
     stateBtn: 'Состояние',
     startAnimationPlaceholder: '▷ Запустить анимацию...',
     closeMenuTooltip: 'Закрыть меню',
-    wakeHintNormal: 'Обычный режим: отвечает как всегда, имя знает',
+    wakeHintNormal: 'На голос отвечает, только когда назовёшь имя персонажа',
     wakeHintOnCall: 'Молчит, пока не позовёшь по имени или фразе',
-    wakeHintAlways: 'Отвечает на всё подряд, имя не проверяет',
+    wakeHintAlways: 'Отвечает на любую голосовую реплику, имя не проверяет',
     wakeSaveHint: 'Сохраняет фразы и режим для этого персонажа',
     presetHintOff: 'Без самостоятельных реплик. Ответы на запросы и напоминания остаются включёнными.',
     presetHintQuiet: 'Тихий режим: только значимые поводы',
@@ -802,11 +810,8 @@ export const enCompanion: CompanionTranslations = {
     presetQuiet: 'Quiet',
     presetNormal: 'Normal',
     presetTalkative: 'Talkative',
-    consentTitle: 'What the companion sees',
     consentTelemetry: 'Active window context',
     consentTelemetryHint: 'Window title and idle only — processed locally, never sent. Can be turned off.',
-    consentVision: 'Auto-look at the screen',
-    consentVisionHint: 'Screenshot only on picture change, sent to the provider. Only a short text recap is kept.',
     diaryBtn: 'Diary of the day from what was seen',
     diaryDone: 'Diary entry saved',
     diaryEmpty: 'Nothing to record yet: no vision episodes or thoughts.',
@@ -844,6 +849,7 @@ export const enCompanion: CompanionTranslations = {
     scenarioNeedTriggerToast: 'Need a trigger word and at least one step.',
     scenarioRunToast: 'Done',
     scNotRunnable: 'Scenario is disabled or empty.',
+    scOpenCompanionFirst: 'Open the Soul Companion overlay first — scenarios run inside it.',
     scTriggerShortToast: 'Trigger word too short — at least 4 characters.',
     scDuplicateToast: 'This trigger word is already used by another scenario.',
     scNoTtsNote: ' (could not speak aloud: no voice)',
@@ -889,6 +895,12 @@ export const enCompanion: CompanionTranslations = {
     stepType: 'Type text',
     stepHotkey: 'Press keys',
     stepMedia: 'Media',
+    scMediaPlay: 'Play',
+    scMediaPause: 'Pause',
+    scMediaStop: 'Stop',
+    scMediaToggle: 'Toggle',
+    scMediaNext: 'Next track',
+    scMediaPrev: 'Previous track',
     stepSay: 'Say line',
     stepDelay: 'Delay',
     stepPhOpenApp: 'Steam',
@@ -900,8 +912,8 @@ export const enCompanion: CompanionTranslations = {
     stepPhHotkey: 'Enter',
     stepPhSay: 'Good morning',
     wakeSectionTitle: 'Character wake words',
-    wakeSectionDesc: 'Comma-separated. In "On call" mode the character answers only when called.',
-    wakeNameOnly: 'Normal',
+    wakeSectionDesc: 'Comma-separated. "By name" answers voice only when called by name; "On call" accepts the name or a phrase; "Always" answers any voice input. Typed chat always works.',
+    wakeNameOnly: 'By name',
     wakeWord: 'On call',
     wakeAlways: 'Always',
     wakePhrasesPh: 'Mira, hey Mira, listen',
@@ -1071,9 +1083,9 @@ export const enCompanion: CompanionTranslations = {
     stateBtn: 'State',
     startAnimationPlaceholder: '▷ Play animation...',
     closeMenuTooltip: 'Close menu',
-    wakeHintNormal: 'Normal mode: answers as usual, knows the name',
+    wakeHintNormal: 'Answers voice only when you call the character by name',
     wakeHintOnCall: 'Stays silent until called by name or phrase',
-    wakeHintAlways: 'Answers everything, name is not checked',
+    wakeHintAlways: 'Answers any voice input, name is not checked',
     wakeSaveHint: 'Saves phrases and mode for this character',
     presetHintOff: 'No spontaneous speech. Direct requests and scheduled reminders still work.',
     presetHintQuiet: 'Quiet: speaks only for highly relevant reasons',

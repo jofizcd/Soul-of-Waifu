@@ -273,6 +273,10 @@
       }, 1500);
     }
   }
+  const tokenText = (text: string | null | undefined) =>
+    `${tokenStore.approximate(text) ? '≈' : ''}${tokenStore.count(text)}`;
+  const tokenHint = (text: string | null | undefined) =>
+    tokenStore.approximate(text) ? i18n.t.common.approxHint : undefined;
 </script>
 <div class="h-full flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] overflow-hidden font-sans">
   <header
@@ -454,7 +458,7 @@
                       aria-label={details.label + ' · ' + i18n.t.editorPrompts.guideTitle}
                       class="w-full rounded-lg bg-black/15 border border-white/10 p-2 text-xs leading-relaxed text-white/90 focus:border-[var(--accent)] outline-none resize-y"></textarea>
                     <div class="flex justify-between items-center py-1 gap-2 text-white/60">
-                      <span>{tokenStore.count(instructions[key])} {i18n.t.editorPrompts.tokens}</span>
+                      <span title={tokenHint(instructions[key])}>{tokenText(instructions[key])} {i18n.t.editorPrompts.tokens}</span>
                       <button type="button" class="flex gap-1 items-center hover:text-white cursor-pointer disabled:opacity-40"
                         disabled={instructions[key] === DEFAULT_BLOCK_DESCRIPTIONS[key]}
                         onclick={() => instructions[key] = DEFAULT_BLOCK_DESCRIPTIONS[key]}>
@@ -501,8 +505,9 @@
               </div>
               <span
                 class="px-2.5 py-1 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-bright)] border border-[var(--accent-glow)] text-[11px] font-mono font-semibold self-start sm:self-auto"
+                title={tokenHint(presetPromptText)}
               >
-                {tokenStore.count(presetPromptText)} {i18n.t.editorPrompts.tokens}
+                {tokenText(presetPromptText)} {i18n.t.editorPrompts.tokens}
               </span>
             </div>
             <div class="flex flex-wrap items-center gap-1.5 py-1 border-t border-b border-white/5">

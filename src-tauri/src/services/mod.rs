@@ -23,6 +23,7 @@ pub mod discord;
 pub mod discord_bot;
 pub mod image_gen;
 pub mod local_server;
+pub mod gguf;
 pub mod engine_updater;
 pub mod model_downloader;
 pub mod content_pack;

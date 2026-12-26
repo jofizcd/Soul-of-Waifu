@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { Brush, Eraser, Lasso, RotateCcw, Scissors, Wand2 } from 'lucide-svelte';
   import { i18n } from '../../i18n/translations.svelte';
   import { decodeImage } from '../../sowlive/image';
@@ -19,6 +20,7 @@
 
   let {
     layers = [],
+    portrait = null,
     canvasW = 512,
     canvasH = 768,
     initialSourceId = '',
@@ -27,6 +29,7 @@
     onEraseFromLayer = async () => {},
   }: {
     layers: SowStudioLayer[];
+    portrait?: ImageBitmap | null;
     canvasW?: number;
     canvasH?: number;
     initialSourceId?: string;
@@ -90,7 +93,16 @@
   let panning = false;
   let lastPan: { x: number; y: number } | null = null;
 
-  const sourceLayer = $derived(layers.find((l) => l.id === sourceId) || layers[0] || null);
+  const portraitId = ':portrait-source:';
+  const fromPortrait = $derived(!!portrait && sourceId === portraitId);
+  const sourceLayer = $derived(fromPortrait && portrait
+    ? { id: portraitId, x: 0, y: 0, w: canvasW, h: canvasH, blob: portrait }
+    : layers.find(l => l.id === sourceId) ?? null);
+  let loadRevision = 0;
+  onDestroy(() => {
+    loadRevision++;
+    srcBmp?.close();
+  });
 
   $effect(() => {
     if (initialTargetSlot) {
@@ -100,11 +112,8 @@
   });
 
   $effect(() => {
-    if ((!sourceId || !layers.some((l) => l.id === sourceId)) && (initialSourceId || layers.length > 0)) {
-      sourceId = (initialSourceId && layers.some((l) => l.id === initialSourceId))
-        ? initialSourceId
-        : (layers[0]?.id || '');
-    }
+    if (fromPortrait || layers.some(l => l.id === sourceId)) return;
+    sourceId = portrait ? portraitId : layers.find(l => l.id === initialSourceId)?.id ?? layers[0]?.id ?? '';
   });
 
   function slotLabel(labelKey: string): string {
@@ -118,7 +127,8 @@
     })),
   );
 
-  async function loadSourceLayer(layer: SowStudioLayer | null) {
+  async function loadSourceLayer(layer: typeof sourceLayer) {
+    const revision = ++loadRevision;
     srcBmp?.close();
     srcBmp = null;
     srcPixels = null;
@@ -128,7 +138,11 @@
     maskHasInk = false;
     lassoPts = [];
     if (!layer) return;
-    const bmp = await decodeImage(layer.blob);
+    const bmp = layer.blob instanceof Blob ? await decodeImage(layer.blob) : await createImageBitmap(layer.blob);
+    if (revision !== loadRevision) {
+      bmp.close();
+      return;
+    }
     srcBmp = bmp;
     maskW = Math.max(1, Math.round(layer.w));
     maskH = Math.max(1, Math.round(layer.h));
@@ -374,6 +388,7 @@
     statusMsg = '';
     busy = true;
     try {
+      const mode = fromPortrait ? 'keep' : holeMode;
       const res = await cutoutLayerFromMask({
         sourceBlob: sourceLayer.blob,
         layerX: sourceLayer.x,
@@ -384,7 +399,7 @@
         maskW,
         maskH,
         featherPx,
-        holeMode,
+        holeMode: mode,
       });
       if (!res) {
         statusMsg = t.sowliveCutoutEmpty;
@@ -393,10 +408,10 @@
       await onCommitCutout({
         sourceLayerId: sourceLayer.id,
         targetSlot,
-        holeMode,
+        holeMode: mode,
         result: res,
       });
-      mask.fill(0);
+      mask?.fill(0);
       lassoPts = [];
       statusMsg = t.sowliveCutoutDone.replace('{name}', targetSlot);
       await loadSourceLayer(sourceLayer);
@@ -406,7 +421,7 @@
   }
 
   async function eraseFromSourceOnly() {
-    if (!sourceLayer || !mask || busy) return;
+    if (!sourceLayer || !(sourceLayer.blob instanceof Blob) || !mask || busy) return;
     statusMsg = '';
     busy = true;
     try {
@@ -425,7 +440,7 @@
         sourceLayerId: sourceLayer.id,
         updatedSourceBlob: updated,
       });
-      mask.fill(0);
+      mask?.fill(0);
       lassoPts = [];
       statusMsg = t.sowliveCutoutErasedDone;
       await loadSourceLayer(sourceLayer);
@@ -531,7 +546,8 @@
       <span class="text-white/55 shrink-0">{t.sowliveCutoutSourceLayer}:</span>
       <SowSelect
         value={sourceId}
-        options={layers.map((l) => ({ value: l.id, label: l.id }))}
+        disabled={busy}
+        options={[...(portrait ? [{ value: portraitId, label: t.sowliveCutoutPortrait }] : []), ...layers.map(l => ({ value: l.id, label: l.id }))]}
         onChange={(v) => (sourceId = String(v))}
       />
     </label>
@@ -550,7 +566,8 @@
     <label class="flex items-center gap-1.5 min-w-[180px]">
       <span class="text-white/55 shrink-0">{t.sowliveCutoutHoleMode}:</span>
       <SowSelect
-        value={holeMode}
+        disabled={fromPortrait || busy}
+        value={fromPortrait ? 'keep' : holeMode}
         options={[
           { value: 'erase', label: t.sowliveCutoutHoleErase },
           { value: 'skin', label: t.sowliveCutoutHoleSkin },
@@ -566,7 +583,7 @@
     <div class="ml-auto flex items-center gap-1.5">
       <button
         type="button"
-        disabled={busy || !sourceLayer}
+        disabled={busy || !sourceLayer || fromPortrait}
         class="h-8 px-3 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-white/90 font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
         onclick={() => void eraseFromSourceOnly()}
       >

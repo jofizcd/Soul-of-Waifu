@@ -9,6 +9,8 @@ export interface ChainOptions {
   limit: number;
 }
 export interface ChainState {
+  remainder?: number;
+  restX?: number[];
   base: ChainPoint;
   points: ChainPoint[];
   prev: ChainPoint[];
@@ -26,6 +28,7 @@ export function createChain(points: ChainPoint[], opts: Partial<ChainOptions> = 
   const base = { x: pts[0].x, y: pts[0].y };
   return {
     base,
+    restX: pts.map(p => p.x - base.x),
     points: pts.map((p) => ({ ...p })),
     prev: pts.map((p) => ({ ...p })),
     lengths,
@@ -36,7 +39,7 @@ export function createChain(points: ChainPoint[], opts: Partial<ChainOptions> = 
       limit: clamp(opts.limit ?? DEFAULT_CHAIN_OPTIONS.limit, 1, 200),
     },
     tip: {
-      x: (pts[pts.length - 1]?.x ?? 0) - base.x,
+      x: 0,
       y: (pts[pts.length - 1]?.y ?? 0) - base.y,
     },
   };
@@ -53,8 +56,10 @@ export function stepChain(
 ): void {
   const step = clamp(dt, 0, 0.05);
   if (step <= 0 || state.points.length < 2) return;
-  const sub = Math.max(1, Math.ceil(step / (1 / 120)));
-  const h = step / sub;
+  const h = 1 / 120;
+  const elapsed = (state.remainder ?? 0) + step;
+  const sub = Math.floor(elapsed / h + 1e-9);
+  state.remainder = Math.max(0, elapsed - sub * h);
   const gravity = Number(input.gravity) || 0;
   const wind = Number(input.wind) || 0;
   const driveX = (Number(input.angleX) || 0) * state.opts.drive * 55;
@@ -69,7 +74,8 @@ export function stepChain(
       prev.x = p.x;
       prev.y = p.y;
       const depth = i / (state.points.length - 1);
-      p.x += vx + (driveX * depth + wind) * g;
+      const offset = p.x - state.base.x - (state.restX?.[i] ?? 0);
+      p.x += vx + (driveX * depth + wind - offset * (36 + 84 * state.opts.k)) * g;
       p.y += vy + (driveY * depth + gravity) * g;
     }
     for (let pass = 0; pass < 3; pass++) {
@@ -86,13 +92,13 @@ export function stepChain(
         const kx = state.opts.k * diff;
         b.x -= dx * kx;
         b.y -= dy * kx;
-        if (b.x < state.base.x - state.opts.limit) b.x = state.base.x - state.opts.limit;
-        if (b.x > state.base.x + state.opts.limit) b.x = state.base.x + state.opts.limit;
+        const rest = state.base.x + (state.restX?.[i] ?? 0);
+        b.x = clamp(b.x, rest - state.opts.limit, rest + state.opts.limit);
       }
     }
   }
   const last = state.points[state.points.length - 1];
-  state.tip.x = last.x - state.base.x;
+  state.tip.x = last.x - state.base.x - (state.restX?.[state.points.length - 1] ?? 0);
   state.tip.y = last.y - state.base.y;
 }
 export function chainTipOffset(state: ChainState): ChainPoint {

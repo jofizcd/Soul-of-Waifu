@@ -393,7 +393,8 @@
         isLoaded: m.isLoaded,
         isActive: m.id === selectedId,
         estimatedVramGb: Number((m.sizeBytes / (1024 ** 3) * 1.15).toFixed(1)),
-        recommendedFor: i18n.t.models.view.localRecommendedFor
+        recommendedFor: i18n.t.models.view.localRecommendedFor,
+        gguf: m.gguf,
       }));
     } else {
       localModels = [];
@@ -1303,7 +1304,15 @@
                     </span>
                   {/if}
                 </div>
-                <span class="font-mono text-[11px] text-white/40 truncate mt-0.5" use:tooltip={{ text: model.fileName, position: 'top' }}>{model.fileName} • {model.sizeFormatted} • {model.quantization} • {tModels.vramEstimate.replace('{v}', String(model.estimatedVramGb))}</span>
+                <span class="font-mono text-[11px] text-white/40 truncate mt-0.5" use:tooltip={{ text: model.fileName, position: 'top' }}>{model.fileName}</span>
+                <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 font-mono text-[10px] text-white/40 min-w-0" use:tooltip={{ text: [model.sizeFormatted, model.quantization, model.gguf?.architecture, model.gguf?.contextLength ? tModels.ggufContext.replace('{n}', String(model.gguf.contextLength)) : '', model.gguf?.blockCount ? tModels.ggufLayers.replace('{n}', String(model.gguf.blockCount)) : '', tModels.vramEstimate.replace('{v}', String(model.estimatedVramGb))].filter(Boolean).join(' • '), position: 'top' }}>
+                  <span>{model.sizeFormatted}</span>
+                  <span>{model.quantization}</span>
+                  {#if model.gguf?.architecture}<span>{model.gguf.architecture}</span>{/if}
+                  {#if model.gguf?.contextLength}<span>{tModels.ggufContext.replace('{n}', String(model.gguf.contextLength))}</span>{/if}
+                  {#if model.gguf?.blockCount}<span>{tModels.ggufLayers.replace('{n}', String(model.gguf.blockCount))}</span>{/if}
+                  <span>{tModels.vramEstimate.replace('{v}', String(model.estimatedVramGb))}</span>
+                </div>
               </div>
               <div class="flex items-center gap-2 shrink-0">
                 <button

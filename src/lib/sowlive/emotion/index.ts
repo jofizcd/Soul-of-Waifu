@@ -26,18 +26,18 @@ export { EMOTION_ACCENTS, EMOTION_FAMILY, canonicalEmotion };
 export function filterEmotionFrame(frame: EmotionBodyOutput, claims: EmotionBodyClaims): EmotionBodyOutput {
   const bones: Record<string, number> = {};
   for (const [id, value] of Object.entries(frame.bones)) {
-    if ((claims.bones?.get(id) ?? 0) > 0.02) continue;
-    bones[id] = value;
+    const available = 1 - (claims.bones?.get(id) ?? 0);
+    if (available > 0) bones[id] = value * available;
   }
   const params: Record<string, number> = {};
   for (const [id, value] of Object.entries(frame.params)) {
-    if ((claims.params?.get(id) ?? 0) > 0.02) continue;
-    params[id] = value;
+    const available = 1 - (claims.params?.get(id) ?? 0);
+    if (available > 0) params[id] = value * available;
   }
   const ik: EmotionBodyOutput['ik'] = {};
   for (const [id, value] of Object.entries(frame.ik)) {
-    if ((claims.ik?.get(id) ?? 0) > 0.02) continue;
-    ik[id] = value;
+    const available = 1 - (claims.ik?.get(id) ?? 0);
+    if (available > 0) ik[id] = { ...value, weight: value.weight * available };
   }
   const hasAny = Object.keys(bones).length > 0 || Object.keys(params).length > 0 || Object.keys(ik).length > 0;
   return { bones, params, ik, weight: hasAny ? frame.weight : 0 };
@@ -48,22 +48,19 @@ export function filterEmotionFrameForRig(
   skeleton: SowSkeleton | null | undefined,
   claims: EmotionBodyClaims,
 ): EmotionBodyOutput {
-  const out = filterEmotionFrame(frame, claims);
-  for (const chain of skeleton?.ik || []) {
+  if (!skeleton?.ik?.length || (!claims.bones?.size && !claims.ik?.size)) return filterEmotionFrame(frame, claims);
+  const bones = new Map(claims.bones);
+  const ik = new Map(claims.ik);
+  for (const chain of skeleton.ik) {
+    const weight = Math.max(ik.get(chain.id) ?? 0, bones.get(chain.upper) ?? 0, bones.get(chain.lower) ?? 0);
+    if (!weight) continue;
+    ik.set(chain.id, weight);
     const side = chain.upper.endsWith('_L') || chain.id.endsWith('_L') ? 'L' : 'R';
-    const chainClaimed = (claims.ik?.get(chain.id) ?? 0) > 0.02;
-    const upperClaimed = (claims.bones?.get(chain.upper) ?? 0) > 0.02;
-    const lowerClaimed = (claims.bones?.get(chain.lower) ?? 0) > 0.02;
-    if (!chainClaimed && !upperClaimed && !lowerClaimed) continue;
-    delete out.ik[chain.id];
-    for (const [id] of Object.entries(out.bones)) {
-      if (id === chain.upper || id === chain.lower) delete out.bones[id];
-      if (id === `shoulder_${side}` || id === `upperarm_${side}` || id === `forearm_${side}` || id === `hand_${side}`) delete out.bones[id];
+    for (const id of [chain.upper, chain.lower, `shoulder_${side}`, `hand_${side}`]) {
+      bones.set(id, Math.max(weight, bones.get(id) ?? 0));
     }
   }
-  const hasAny = Object.keys(out.bones).length > 0 || Object.keys(out.params).length > 0 || Object.keys(out.ik).length > 0;
-  out.weight = hasAny ? out.weight : 0;
-  return out;
+  return filterEmotionFrame(frame, { ...claims, bones, ik });
 }
 
 export function compensateEmotionIk(

@@ -45,7 +45,7 @@ export const EMOTION_EYE_PROFILES: Readonly<Record<string, EmotionEyeProfile>> =
   disgust: PROFILE(0.28, -0.12, 0.46, -0.05, [3, 6], 0.92, 1.0),
   embarrassment: PROFILE(0.18, -0.18, 0.46, -0.24, [3, 6], 1.12, 0.7),
   excitement: PROFILE(0, 0.1, 0.22, 0.08, [3, 6], 1.08, 0.8),
-  fear: PROFILE(0.24, 0.08, 0.5, 0.18, [2, 4], 1.18, 0.65),
+  fear: PROFILE(0.09, 0.05, 0.19, 0.1, [3, 6], 1.12, 0.82),
   gratitude: PROFILE(0, -0.02, 0.1, 0.04, [5, 8], 1.04, 1.0),
   grief: PROFILE(-0.22, -0.48, -0.42, -0.4, [6, 10], 0.92, 1.5),
   love: PROFILE(0, 0.08, 0.06, 0.04, [5, 8], 1.12, 1.0),
@@ -159,7 +159,7 @@ export class EmotionEyeEngine {
 
   update(dt: number, now: number): EmotionEyeFrame {
     const step = Math.max(0, Math.min(0.5, Number(dt) || 0));
-    this.blend = Math.min(1, this.blend + step / 0.3);
+    this.blend = Math.min(1, this.blend + step / 0.42);
     const profile = this.currentProfile();
     if (!this.glance && now >= this.nextGlanceAt) {
       this.glance = { start: now, duration: 0.9, x: profile.glanceX, y: profile.glanceY };

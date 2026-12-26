@@ -22,7 +22,9 @@ import {
 } from '../utils/reasoning-tags';
 import { appLogger } from '../utils/logger';
 import { estimateTokenCount } from '../utils/chat-parsers';
+import { countNativeChatTokens, type NativeChatTokenOptions } from '../utils/tokens';
 import { tryTauriFetch, describeNetworkTarget } from './transport';
+import { normalizeLocalBase, probeLocalServerSlots, runBackgroundSlotTask } from './local-llama';
 import { genSpeedStore } from '../stores/gen-speed.svelte';
 import {
   getBrainResponseFormat,
@@ -158,6 +160,8 @@ export interface ChatRequestOpts {
   onLongToolLoop?: (info: { billedCalls: number; toolCalls: number }) => Promise<boolean>;
   promptTokens?: number;
   overflowRecovery?: OverflowRecovery;
+  background?: boolean;
+  cachePrompt?: boolean;
 }
 export function clampGenerationTokens(
   maxTokens: number,
@@ -188,6 +192,9 @@ export interface ProviderSettingsSnapshot extends LocalAdvancedSampling {
   frequencyPenalty: number; presencePenalty: number;
   stopStrings: string;
   sessionIdHack?: string;
+  slotIsolation?: boolean;
+  slotIsolationActive?: boolean;
+  managedLocalPort?: number;
 }
 export const REASONING_EFFORT_TO_BUDGET: Record<string, number> = {
   low: 1000,
@@ -520,6 +527,62 @@ export function resolveLocalEndpoint(configured: string | undefined, statusPort?
   if (raw) return raw;
   if (statusPort && Number.isFinite(statusPort) && statusPort > 0) return `http://127.0.0.1:${statusPort}`;
   return 'http://127.0.0.1:48596';
+}
+function isManagedLocalEndpoint(endpoint: string, managedPort: number | undefined): boolean {
+  if (!managedPort || !Number.isFinite(managedPort)) return false;
+  try {
+    const url = new URL(endpoint);
+    const host = url.hostname.toLowerCase();
+    if (!['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host)) return false;
+    const port = Number(url.port || (url.protocol === 'https:' ? 443 : 80));
+    return port === managedPort;
+  } catch {
+    return false;
+  }
+}
+function canUseLocalSlotIsolation(snapshot: ProviderSettingsSnapshot, endpoint: string): boolean {
+  return snapshot.slotIsolation === true &&
+    snapshot.slotIsolationActive === true &&
+    isManagedLocalEndpoint(endpoint, snapshot.managedLocalPort);
+}
+export function localChatFormattingOptions(
+  snapshot: ProviderSettingsSnapshot,
+  disableTools = false,
+  enabledToolIds?: string[],
+): NativeChatTokenOptions {
+  let chat_template_kwargs: Record<string, unknown> | undefined;
+  try {
+    const resolved = resolveActiveProvider(snapshot);
+    if (resolved.method === 'Local LLM') {
+      const candidate = (resolved.extraBody as any)?.chat_template_kwargs;
+      if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+        chat_template_kwargs = { ...candidate };
+      }
+    }
+  } catch {}
+  const ids = disableTools ? [] : (enabledToolIds ?? safeEnabledToolIds());
+  const fns = ids.length > 0 ? toOpenAIFunctionsWithExternal(ids) : [];
+  const tools = fns.length > 0 ? fns.map((fn) => ({ type: 'function', function: fn })) : undefined;
+  return {
+    tools,
+    ...(tools ? { tool_choice: 'auto' } : {}),
+    ...(chat_template_kwargs ? { chat_template_kwargs } : {}),
+  };
+}
+function conservativeFormattingTokens(options: NativeChatTokenOptions | undefined): number {
+  if (!options) return 0;
+  let total = 0;
+  if (Array.isArray(options.tools) && options.tools.length > 0) {
+    total += estimateTokenCount(JSON.stringify(options.tools));
+  }
+  if (options.chat_template_kwargs && Object.keys(options.chat_template_kwargs).length > 0) {
+    total += estimateTokenCount(JSON.stringify(options.chat_template_kwargs));
+  }
+  return total;
+}
+function isNearContextLimit(promptTokens: number, contextSize: number | undefined): boolean {
+  if (!contextSize || contextSize <= 0) return false;
+  return promptTokens >= contextSize * 0.7;
 }
 
 
@@ -1397,6 +1460,142 @@ export async function fetchAnthropicSse(
   }
 }
 
+const LOCAL_TEMPLATE_CAPS = new Map<string, { supported: boolean; expiresAt: number }>();
+const LOCAL_TEMPLATE_PROBE_TTL = 30_000;
+function extraSystemMessageIndices(messages: ChatCompletionMessage[] | LlmMessage[]): number[] {
+  const indices: number[] = [];
+  for (let i = 1; i < messages.length; i++) {
+    if ((messages[i] as any)?.role === 'system') indices.push(i);
+  }
+  return indices;
+}
+async function applyLocalTemplateProbe(
+  base: string,
+  messages: Array<{ role: string; content: string }>,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  if (signal?.aborted) return null;
+  const controller = new AbortController();
+  const onAbort = () => {
+    try { controller.abort(); } catch {}
+  };
+  const timer = setTimeout(() => {
+    try { controller.abort(); } catch {}
+  }, 1800);
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    const res = await fetch(`${base}/apply-template`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages }),
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const data: any = await res.json();
+    return typeof data?.prompt === 'string' ? data.prompt : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
+async function supportsTrailingSystemMessages(endpoint: string, model: string, signal?: AbortSignal): Promise<boolean> {
+  const base = normalizeLocalBase(endpoint);
+  if (!base) return false;
+  const key = `${base}|${model}`;
+  const now = Date.now();
+  const cached = LOCAL_TEMPLATE_CAPS.get(key);
+  if (cached && cached.expiresAt > now) return cached.supported;
+  const probe = [
+    { role: 'system', content: 'SYS_STATIC' },
+    { role: 'user', content: 'USER_ONE' },
+    { role: 'assistant', content: 'ASSISTANT_ONE' },
+    { role: 'system', content: 'SYS_DYNAMIC_PROBE' },
+    { role: 'user', content: 'USER_TWO' },
+  ];
+  const control = probe.map((m) => (m.content === 'SYS_DYNAMIC_PROBE' ? { ...m, role: 'user' } : m));
+  const [rendered, controlRendered] = await Promise.all([
+    applyLocalTemplateProbe(base, probe, signal),
+    applyLocalTemplateProbe(base, control, signal),
+  ]);
+  const sentinelIndex = rendered === null ? -1 : rendered.indexOf('SYS_DYNAMIC_PROBE');
+  const assistantIndex = rendered === null ? -1 : rendered.indexOf('ASSISTANT_ONE');
+  const finalUserIndex = rendered === null ? -1 : rendered.indexOf('USER_TWO');
+  const keptInPlace = sentinelIndex >= 0 && assistantIndex >= 0 && finalUserIndex >= 0 && sentinelIndex > assistantIndex && sentinelIndex < finalUserIndex;
+  const supported =
+    rendered !== null &&
+    controlRendered !== null &&
+    rendered !== controlRendered &&
+    keptInPlace;
+  if (LOCAL_TEMPLATE_CAPS.size >= 32) LOCAL_TEMPLATE_CAPS.clear();
+  LOCAL_TEMPLATE_CAPS.set(key, { supported, expiresAt: now + LOCAL_TEMPLATE_PROBE_TTL });
+  return supported;
+}
+function mergeTrailingSystemIntoUser(messages: ChatCompletionMessage[] | LlmMessage[]): ChatCompletionMessage[] | LlmMessage[] {
+  const extra: string[] = [];
+  const kept: any[] = [];
+  for (let i = 0; i < messages.length; i++) {
+    const m: any = messages[i];
+    if (i > 0 && m?.role === 'system') {
+      if (typeof m.content === 'string') extra.push(m.content);
+      else if (Array.isArray(m.content)) {
+        const text = m.content.map((part: any) => (part?.type === 'text' && typeof part.text === 'string' ? part.text : '')).filter(Boolean).join('\n');
+        if (text) extra.push(text);
+      } else if (m.content != null) extra.push(String(m.content));
+    } else {
+      kept.push(m);
+    }
+  }
+  if (extra.length === 0) return messages;
+  const contextText = extra.join('\n\n');
+  let lastUser = -1;
+  for (let i = kept.length - 1; i >= 0; i--) {
+    if (kept[i]?.role === 'user') {
+      lastUser = i;
+      break;
+    }
+  }
+  if (lastUser < 0) {
+    kept.push({ role: 'user', content: contextText });
+    return kept as any;
+  }
+  const target = kept[lastUser];
+  if (typeof target.content === 'string') {
+    kept[lastUser] = { ...target, content: target.content ? `${contextText}\n\n${target.content}` : contextText };
+  } else if (Array.isArray(target.content)) {
+    let merged = false;
+    const content = target.content.map((part: any) => {
+      if (!merged && part?.type === 'text' && typeof part.text === 'string') {
+        merged = true;
+        return { ...part, text: part.text ? `${contextText}\n\n${part.text}` : contextText };
+      }
+      return part;
+    });
+    if (!merged) content.unshift({ type: 'text', text: contextText });
+    kept[lastUser] = { ...target, content };
+  } else {
+    kept[lastUser] = { ...target, content: contextText };
+  }
+  return kept as any;
+}
+async function prepareOutgoingMessagesForProvider(
+  messages: ChatCompletionMessage[] | LlmMessage[],
+  resolved: ReturnType<typeof resolveActiveProvider>,
+  signal?: AbortSignal,
+): Promise<ChatCompletionMessage[] | LlmMessage[]> {
+  if (extraSystemMessageIndices(messages).length === 0) return messages;
+  if (resolved.method === 'Local LLM') {
+    const supported = await supportsTrailingSystemMessages(resolved.endpoint, resolved.model, signal);
+    return supported ? messages : mergeTrailingSystemIntoUser(messages);
+  }
+  if (resolved.kind === 'anthropic-sse') return messages;
+  return mergeTrailingSystemIntoUser(messages);
+}
+export function __resetLocalPromptFormatCacheForTests(): void {
+  LOCAL_TEMPLATE_CAPS.clear();
+}
+
 export async function sendViaActiveProvider(
   messages: ChatCompletionMessage[] | LlmMessage[],
   snapshot: ProviderSettingsSnapshot,
@@ -1435,6 +1634,12 @@ async function sendViaActiveProviderOnce(
   opts?: ChatRequestOpts,
 ): Promise<{ text: string; thought: string; fallback: boolean; toolCalls?: CollectedToolCall[] }> {
   const resolved = resolveActiveProvider(snapshot);
+  messages = await prepareOutgoingMessagesForProvider(messages, resolved, cb.signal);
+  const localIsolation = resolved.method === 'Local LLM' && canUseLocalSlotIsolation(snapshot, resolved.endpoint);
+  const localSlots = localIsolation ? await probeLocalServerSlots(resolved.endpoint) : 1;
+  const useSlotIsolation = localIsolation && localSlots >= 2;
+  const backgroundRequest = opts?.background === true;
+  const useBackgroundSlot = useSlotIsolation && backgroundRequest;
 
 
   if (messages.some(hasImagePart) && visionPolicy(resolved.method, resolved.model) === 'skip') throw new Error('VISION_UNAVAILABLE');
@@ -1442,9 +1647,42 @@ async function sendViaActiveProviderOnce(
     opts?.maxTokens !== undefined
       ? opts.maxTokens
       : (Number(resolved.extraBody?.max_tokens) || Number(snapshot.maxTokens) || 4096);
+  const enabledIds = opts?.disableTools ? [] : safeEnabledToolIds();
+  const toolFns = enabledIds.length > 0 ? toOpenAIFunctionsWithExternal(enabledIds) : [];
+  const toolDefinitions = toolFns.length > 0
+    ? toolFns.map((fn) => ({ type: 'function', function: fn }))
+    : undefined;
+  const localFormatting: NativeChatTokenOptions | undefined = resolved.method === 'Local LLM'
+    ? {
+        ...(toolDefinitions ? { tools: toolDefinitions, tool_choice: 'auto' } : {}),
+        ...((resolved.extraBody as any)?.chat_template_kwargs
+          ? { chat_template_kwargs: { ...(resolved.extraBody as any).chat_template_kwargs } }
+          : {}),
+      }
+    : undefined;
+  let promptTokens = opts?.promptTokens ?? (estimatePromptTokens(messages) + 4 * messages.length);
+  if (opts?.promptTokens === undefined) {
+    promptTokens += conservativeFormattingTokens(localFormatting);
+  }
+  if (
+    resolved.method === 'Local LLM' &&
+    isNearContextLimit(promptTokens, snapshot.contextSize) &&
+    !messages.some(hasImagePart)
+  ) {
+    const refined = await countNativeChatTokens(
+      messages as Array<{ role: string; content: unknown }>,
+      { ...localFormatting, signal: cb.signal },
+    );
+    if (refined !== null && refined > 0) {
+      if ((snapshot.contextSize ?? 0) > 0 && refined > (snapshot.contextSize as number)) {
+        throw new Error(`HTTP_400 context overflow: prompt exceeds context window (${refined}/${snapshot.contextSize})`);
+      }
+      promptTokens = refined;
+    }
+  }
   const maxTokens = clampGenerationTokens(
     providerMaxTokens,
-    opts?.promptTokens ?? (estimatePromptTokens(messages) + 4 * messages.length),
+    promptTokens,
     snapshot.contextSize,
   );
 
@@ -1477,28 +1715,32 @@ async function sendViaActiveProviderOnce(
 
   if (resolved.method === 'Local LLM') {
     (payload as any).n_predict = maxTokens;
+    if (useSlotIsolation) {
+      (payload as any).id_slot = backgroundRequest ? 1 : 0;
+      (payload as any).cache_prompt = backgroundRequest ? opts?.cachePrompt === true : true;
+    }
   }
   if (snapshot.sessionIdHack) payload.session_id = snapshot.sessionIdHack;
-  const enabledIds = opts?.disableTools ? [] : safeEnabledToolIds();
-  if (enabledIds.length > 0) {
-    const fns = toOpenAIFunctionsWithExternal(enabledIds);
-    if (fns.length > 0) {
-      payload.tools = fns.map((fn) => ({ type: 'function', function: fn }));
-      payload.tool_choice = 'auto';
-    }
+  if (toolDefinitions) {
+    payload.tools = toolDefinitions;
+    payload.tool_choice = 'auto';
   }
   if (cb.sessionId && (resolved.method === 'OpenRouter' || resolved.method === 'Local LLM')) {
     resolved.headers = { ...resolved.headers, 'x-session-id': String(cb.sessionId).slice(0, 256) };
     payload.session_id = String(cb.sessionId).slice(0, 256);
   }
-  const { text, thought, toolCalls } = await fetchOpenAiSse(resolved.endpoint, resolved.headers, requestSampling(payload, resolved.method, snapshot.useEndpointSamplers), cb, {
+  const runRequest = () => fetchOpenAiSse(resolved.endpoint, resolved.headers, requestSampling(payload, resolved.method, snapshot.useEndpointSamplers), cb, {
     method: resolved.method,
   });
+  const { text, thought, toolCalls } = useBackgroundSlot
+    ? await runBackgroundSlotTask(cb.signal, runRequest)
+    : await runRequest();
   return { text, thought, fallback: false, ...(toolCalls?.length ? { toolCalls } : {}) };
 }
 
 
 export interface SummaryCallOpts {
+  cachePrompt?: boolean;
   strictMaxTokens?: boolean;
   frequencyPenalty?: number;
   presencePenalty?: number;
@@ -1545,7 +1787,7 @@ export function resolveAgentMaxTokens(configured: unknown, floor = 1024, fallbac
 
 
 
-export async function sendSummaryDetailed(
+async function sendSummaryDetailedInner(
   messages: ChatCompletionMessage[] | LlmMessage[],
   snapshot: ProviderSettingsSnapshot,
   signal?: AbortSignal,
@@ -1554,6 +1796,10 @@ export async function sendSummaryDetailed(
   let finishRequest: (() => void) | undefined;
   try {
     const resolved = resolveActiveProvider(snapshot);
+    const summarySlotCount = resolved.method === 'Local LLM' && canUseLocalSlotIsolation(snapshot, resolved.endpoint)
+      ? await probeLocalServerSlots(resolved.endpoint)
+      : 1;
+    const useSummarySlot = resolved.method === 'Local LLM' && summarySlotCount >= 2;
     finishRequest = genSpeedStore.beginRequest(resolved.method);
 
 
@@ -1566,9 +1812,34 @@ export async function sendSummaryDetailed(
       4096;
 
 
+    let summaryPromptTokens = estimatePromptTokens(messages);
+    const summaryFormatting: NativeChatTokenOptions | undefined = resolved.method === 'Local LLM'
+      ? { chat_template_kwargs: { enable_thinking: false } }
+      : undefined;
+    if (
+      resolved.method === 'Local LLM' &&
+      isNearContextLimit(summaryPromptTokens, snapshot.contextSize) &&
+      !messages.some(hasImagePart)
+    ) {
+      const refined = await countNativeChatTokens(
+        messages as Array<{ role: string; content: unknown }>,
+        { ...summaryFormatting, signal },
+      );
+      if (refined !== null && refined > 0) {
+        if ((snapshot.contextSize ?? 0) > 0 && refined > (snapshot.contextSize as number)) {
+          return {
+            ok: false,
+            text: '',
+            reason: 'context',
+            error: `prompt exceeds context window (${refined}/${snapshot.contextSize})`,
+          };
+        }
+        summaryPromptTokens = refined;
+      }
+    }
     const maxTokens = clampGenerationTokens(
       desiredMaxTokens,
-      estimatePromptTokens(messages),
+      summaryPromptTokens,
       snapshot.contextSize,
     );
     const temperature = opts?.temperature ?? 0.5;
@@ -1666,6 +1937,10 @@ export async function sendSummaryDetailed(
       if (presencePenalty === undefined) (payload as any).presence_penalty = 0.3;
       (payload as any).chat_template_kwargs = { enable_thinking: false };
       (payload as any).n_predict = maxTokens;
+      if (useSummarySlot) {
+        (payload as any).id_slot = 1;
+        (payload as any).cache_prompt = opts?.cachePrompt === true;
+      }
     }
 
 
@@ -1781,6 +2056,35 @@ export async function sendSummaryDetailed(
   } finally {
     finishRequest?.();
   }
+}
+
+export async function sendSummaryDetailed(
+  messages: ChatCompletionMessage[] | LlmMessage[],
+  snapshot: ProviderSettingsSnapshot,
+  signal?: AbortSignal,
+  opts?: SummaryCallOpts,
+): Promise<SummaryCallResult> {
+  let useBackgroundSlot = false;
+  try {
+    const resolved = resolveActiveProvider(snapshot);
+    if (resolved.method === 'Local LLM' && canUseLocalSlotIsolation(snapshot, resolved.endpoint)) {
+      useBackgroundSlot = (await probeLocalServerSlots(resolved.endpoint)) >= 2;
+    }
+  } catch {}
+  if (useBackgroundSlot) {
+    try {
+      return await runBackgroundSlotTask(signal, () => sendSummaryDetailedInner(messages, snapshot, signal, opts));
+    } catch (err) {
+      const message = String((err as any)?.message || err || 'request failed');
+      return {
+        ok: false,
+        text: '',
+        reason: looksLikeContextOverflow(message) ? 'context' : 'network',
+        error: message.slice(0, 300),
+      };
+    }
+  }
+  return sendSummaryDetailedInner(messages, snapshot, signal, opts);
 }
 
 
@@ -1900,10 +2204,25 @@ export async function runToolLoop(
   opts?: ToolLoopOptions,
 ): Promise<ToolLoopResult> {
   const resolved = resolveActiveProvider(snapshot);
+  const localIsolation = resolved.method === 'Local LLM' && canUseLocalSlotIsolation(snapshot, resolved.endpoint);
+  const localSlots = localIsolation ? await probeLocalServerSlots(resolved.endpoint) : 1;
+  const useMainSlot = localIsolation && localSlots >= 2;
   const runTool = opts?.execute
     ?? ((id: string, args: Record<string, unknown>, o?: { approved?: boolean }) => executeTool(id, args, o));
   const toolIds = opts?.enabledTools ?? safeEnabledToolIds();  const maxIter = Math.min(Math.max(opts?.maxIterations ?? MAX_TOOL_LOOP_ITERATIONS, 1), 10);
   const signal = onEvent?.signal;
+  const localToolFns = toolIds.length > 0 ? toOpenAIFunctionsWithExternal(toolIds) : [];
+  const localToolDefinitions = localToolFns.length > 0
+    ? localToolFns.map((fn) => ({ type: 'function', function: fn }))
+    : undefined;
+  const localFormatting: NativeChatTokenOptions | undefined = resolved.method === 'Local LLM'
+    ? {
+        ...(localToolDefinitions ? { tools: localToolDefinitions, tool_choice: 'auto' } : {}),
+        ...((resolved.extraBody as any)?.chat_template_kwargs
+          ? { chat_template_kwargs: { ...(resolved.extraBody as any).chat_template_kwargs } }
+          : {}),
+      }
+    : undefined;
   const headers: Record<string, string> = { 'Content-Type': 'application/json', ...resolved.headers };
   const emitText = opts?.onText ?? onEvent?.onText;
   const emitThought = opts?.onThought ?? onEvent?.onThought;
@@ -1961,7 +2280,25 @@ export async function runToolLoop(
         throw new Error('VISION_UNAVAILABLE');
       }
 
-      const roundPromptTokens = estimatePromptTokens(roundMessages) + schemaTokens + 4 * roundMessages.length;
+      let roundPromptTokens = estimatePromptTokens(roundMessages) + schemaTokens + 4 * roundMessages.length;
+      let refinedOverflowMessage: string | null = null;
+      if (
+        resolved.method === 'Local LLM' &&
+        isNearContextLimit(roundPromptTokens, snapshot.contextSize) &&
+        !roundMessages.some(hasImagePart)
+      ) {
+        const refined = await countNativeChatTokens(
+          roundMessages as Array<{ role: string; content: unknown }>,
+          { ...localFormatting, signal },
+        );
+        if (refined !== null && refined > 0) {
+          if ((snapshot.contextSize ?? 0) > 0 && refined > (snapshot.contextSize as number)) {
+            refinedOverflowMessage = `HTTP_400 context overflow: prompt exceeds context window (${refined}/${snapshot.contextSize})`;
+          } else {
+            roundPromptTokens = refined;
+          }
+        }
+      }
       const roundMaxTokens = clampGenerationTokens(
         Number(resolved.extraBody?.max_tokens) || Number(snapshot.maxTokens) || 4096,
         roundPromptTokens,
@@ -1991,6 +2328,7 @@ export async function runToolLoop(
       }
 
       try {
+        if (refinedOverflowMessage) throw new Error(refinedOverflowMessage);
         if (resolved.kind === 'anthropic-sse') {
           const payload = toAnthropicPayload(
             roundMessages as ChatCompletionMessage[],
@@ -2013,6 +2351,10 @@ export async function runToolLoop(
           };
           if (resolved.method === 'Local LLM') {
             (payload as any).n_predict = roundMaxTokens;
+            if (useMainSlot) {
+              (payload as any).id_slot = 0;
+              (payload as any).cache_prompt = true;
+            }
           }
           {
             const fns = toOpenAIFunctionsWithExternal(toolIds);

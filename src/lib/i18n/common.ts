@@ -1,4 +1,5 @@
 export interface CommonTranslations {
+  approxHint: string;
   close: string;
   notifications: string;
   closeNotification: string;
@@ -33,6 +34,7 @@ export interface CommonTranslations {
   platformFeatureShortcut: string;
 };
 export const ruCommon: CommonTranslations = {
+  approxHint: 'Приблизительная оценка: точное количество токенов станет известно после загрузки токенизатора.',
   close: 'Закрыть',
   notifications: 'Уведомления',
   closeNotification: 'Закрыть уведомление',
@@ -67,6 +69,7 @@ export const ruCommon: CommonTranslations = {
   platformFeatureShortcut: 'разбор ярлыков .lnk'
 };
 export const enCommon: CommonTranslations = {
+  approxHint: 'Approximate estimate: the exact token count will be available once the tokenizer is ready.',
   close: 'Close',
   notifications: 'Notifications',
   closeNotification: 'Dismiss notification',

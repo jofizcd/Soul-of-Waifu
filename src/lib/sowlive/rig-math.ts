@@ -295,7 +295,7 @@ export function computeVertexBaseWeights(x: number, y: number, g: RigGeometry): 
   const hairFalloff = Math.max(0, Math.min(1, faceExclude * belowCrown * (1 - sstep(g.canvasH * 0.85, g.canvasH, y))));
 
   const neckY = anchors.neck_y;
-  const neckBand = Math.max(14, Math.min(64, head.ry * 0.28));
+  const neckBand = Math.max(12, Math.min(head.ry * 0.44, Math.max(head.ry * 0.27, (neckY - anchors.jaw.chin) * 1.15)));
   const headSplit = 1 - sstep(neckY - neckBand * 0.7, neckY + neckBand * 1.15, y);
 
   return {
@@ -451,7 +451,8 @@ export function deformBasePoint(
       }
     }
     if (s.includeJaw !== false && w.jaw > 0.001 && s.mouthOpen > 0.01) {
-      const djy = s.mouthOpen * 3.2 * k * w.jaw;
+      const opening = Math.max(0, Math.min(1, s.mouthOpen));
+      const djy = opening * (2.35 + opening * 0.85) * k * w.jaw;
       if (Math.abs(ang) > 1e-4) {
         x += -djy * sHead;
         y += djy * cHead;

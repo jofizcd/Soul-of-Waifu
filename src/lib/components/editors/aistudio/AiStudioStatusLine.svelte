@@ -24,10 +24,10 @@
 
   const tf = $derived(i18n.pick(ruAiStudioFolio, enAiStudioFolio));
 
-  const tokenCount = $derived.by(() => {
+  const tokenSource = $derived.by(() => {
     if (draft.kind === 'character') {
       const data = draft.data;
-      return tokenStore.count([
+      return [
         data.name,
         data.description,
         data.personality,
@@ -35,13 +35,15 @@
         data.first_message,
         data.alternate_greetings.join('\n'),
         data.example_messages,
-      ].join('\n'));
+      ].join('\n');
     }
     if (draft.kind === 'lorebook') {
-      return tokenStore.count(draft.data.entries.map((entry) => entry.content).join('\n'));
+      return draft.data.entries.map((entry) => entry.content).join('\n');
     }
-    return tokenStore.count(`${draft.data.title}\n${draft.data.description}\n${draft.data.gmNarration}`);
+    return `${draft.data.title}\n${draft.data.description}\n${draft.data.gmNarration}`;
   });
+  const tokenCount = $derived(tokenStore.count(tokenSource));
+  const tokenApproximate = $derived(tokenStore.approximate(tokenSource));
 
   const elapsedLabel = $derived(
     `${String(Math.floor(elapsed / 60)).padStart(2, '0')}:${String(elapsed % 60).padStart(2, '0')}`,
@@ -56,7 +58,7 @@
       <span class="rp-status-mono">{elapsedLabel}</span>
     {/if}
     <span class="rp-status-divider" aria-hidden="true"></span>
-    <span class="rp-status-mono">{tokenCount.toLocaleString()} {tf.status.tokens}</span>
+    <span class="rp-status-mono" title={tokenApproximate ? i18n.t.common.approxHint : undefined}>{tokenApproximate ? '≈' : ''}{tokenCount.toLocaleString()} {tf.status.tokens}</span>
   </div>
   <div class="rp-status-right">
     <button

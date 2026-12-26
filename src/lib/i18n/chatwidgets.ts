@@ -149,6 +149,7 @@ export interface ChatWidgetsTranslations {
     truncated: string;
     inspectorHint: string;
     summaryCovers: string;
+    approxHint: string;
   };
   ambient: {
     noTracks: string;
@@ -331,7 +332,8 @@ export const ruChatwidgets: ChatWidgetsTranslations = {
     inContextC: 'сообщ.',
     truncated: 'Обрезано',
     inspectorHint: 'Нажмите для подробного инспектора промпта',
-    summaryCovers: 'Покрывает до #{seq}'
+    summaryCovers: 'Покрывает до #{seq}',
+    approxHint: 'Приблизительная оценка: блоки считаются отдельно и могут отличаться от размера полного запроса.'
   },
   ambient: {
     noTracks: 'Нет треков: положите .mp3/.wav в assets/ambient',
@@ -515,7 +517,8 @@ export const enChatwidgets: ChatWidgetsTranslations = {
     inContextC: 'messages',
     truncated: 'Truncated',
     inspectorHint: 'Click for the detailed prompt inspector',
-    summaryCovers: 'Covers up to #{seq}'
+    summaryCovers: 'Covers up to #{seq}',
+    approxHint: 'Approximate estimate: blocks are counted separately and may differ from the full request size.'
   },
   ambient: {
     noTracks: 'No tracks: drop .mp3/.wav into assets/ambient',

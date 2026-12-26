@@ -2,11 +2,13 @@ import { memoryLimit, memoryFloors, type MemoryTask } from './utils/memory-limit
 import { withoutRefs, evidenceId } from './utils/memory-reference';
 import { charactersStore, getMirrorShard } from './stores/characters.svelte';
 import { settingsStore } from './stores/settings.svelte';
+import { modelsStore } from './stores/models.svelte';
 import { memoryStore, type SoulMemoryResponse } from './stores/memory.svelte';
 import { sow_toast } from './stores/toast.svelte';
 import { i18n } from './i18n/translations.svelte';
 import { invoke } from '@tauri-apps/api/core';
 import { sendSummaryDetailed, resolveLocalEndpoint, resolveChatProvider, resolveAgentMaxTokens } from './api/chat-client';
+import { configureNativeTokenizer } from './utils/tokens';
 import { getCharacterShard, isTauri, updateSoulMemory } from './ipc';
 import { appLogger } from './utils/logger';
 import { resolveContextSize } from './core/context';
@@ -1978,13 +1980,19 @@ export function fitAgentPrompt(sections: { text: string; weight: number }[], max
 export function buildAgentSnapshot(provider: string | null | undefined = charactersStore.activeCharacter?.provider) {
   const api: any = (settingsStore as any).apiProviders;
   const llm: any = (settingsStore as any).localLlm;
+  const serverStatus: any = modelsStore.serverStatus;
+  const resolvedProvider = resolveChatProvider(provider, api?.activeProvider);
+  configureNativeTokenizer(llm?.serverEndpoint, resolvedProvider === 'Local LLM');
   return {
-    activeProvider: resolveChatProvider(provider, api?.activeProvider),
+    activeProvider: resolvedProvider,
     apiKeys: api?.apiKeys || {},
     baseUrls: api?.baseUrls || {},
     models: api?.models || {},
     useEndpointSamplers: llm?.useEndpointSamplers === true,
     localEndpoint: resolveLocalEndpoint(llm?.serverEndpoint),
+    slotIsolation: llm?.isolateBackgroundSlots === true,
+    slotIsolationActive: serverStatus?.status === 'running' && serverStatus?.slotIsolationActive === true,
+    managedLocalPort: serverStatus?.status === 'running' ? serverStatus.port : undefined,
     temperature: 0.5,
     topP: 0.9,
     maxTokens: resolveAgentMaxTokens(llm?.maxTokens, 2048),

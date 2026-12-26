@@ -5,6 +5,8 @@ import type {
   CharactersIndex,
   CharacterShard,
   ChubSearchResult,
+  TagSuggestion,
+  BotbooruAuthResult,
   SoulStageScene,
   AmbientTrackInfo,
   AmbientStatus,
@@ -459,6 +461,7 @@ export async function searchChubCards(
   nsfw: boolean = false,
   sort?: string,
   topics?: string,
+  excludeTopics?: string,
 ): Promise<ChubSearchResult> {
   if (!isTauri()) {
     return { nodes: [], has_more: false, total_count: 0 };
@@ -469,7 +472,29 @@ export async function searchChubCards(
     nsfw,
     sort: sort || null,
     topics: topics || null,
+    excludeTopics: excludeTopics || null,
   });
+}
+
+export async function searchChubTags(query: string, limit: number = 30): Promise<TagSuggestion[]> {
+  if (!isTauri()) {
+    try {
+      const url = `https://gateway.chub.ai/tags?search=${encodeURIComponent(query.trim())}&limit=${limit}`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+      if (!res.ok) return [];
+      const data = await res.json();
+      if (!data || !Array.isArray(data.tags)) return [];
+      return data.tags
+        .map((t: any) => ({
+          name: String(t?.name || '').trim(),
+          project_count: Number(t?.non_private_projects_count) || 0,
+        }))
+        .filter((t: TagSuggestion) => t.name.length > 0);
+    } catch {
+      return [];
+    }
+  }
+  return await invoke<TagSuggestion[]>('search_chub_tags', { query, limit });
 }
 
 export async function downloadChubCard(fullPath: string): Promise<Uint8Array> {
@@ -491,6 +516,10 @@ export async function searchBotbooruCards(
   nsfl: boolean = false,
   sort?: string,
   tag?: string,
+  excludeTags?: string,
+  token?: string,
+  timeWindow?: string,
+  curatedSort?: string,
 ): Promise<BotbooruSearchResult> {
   if (!isTauri()) {
     try {
@@ -498,17 +527,38 @@ export async function searchBotbooruCards(
       const offset = (page - 1) * limit;
       const sortParam = sort || 'latest';
       const sfwOnly = !nsfw;
+      const normalizeTag = (raw: string) =>
+        raw.trim().replace(/^[-~+]+/, '').trim().toLowerCase().replace(/\s+/g, '_');
       const qParts: string[] = [];
       if (query.trim()) qParts.push(query.trim());
       if (tag && tag !== 'Все теги' && tag !== 'All Tags' && tag.toLowerCase() !== 'all') {
-        qParts.push(tag.trim().toLowerCase().replace(/\s+/g, '_'));
+        for (const part of tag.split(',')) {
+          const normalized = normalizeTag(part);
+          if (normalized) qParts.push(normalized);
+        }
+      }
+      if (excludeTags) {
+        for (const part of excludeTags.split(',')) {
+          const normalized = normalizeTag(part);
+          if (normalized) qParts.push(`-${normalized}`);
+        }
       }
       if (!nsfl) qParts.push('-nsfl');
       let url = `https://botbooru.com/posts/?limit=${limit}&offset=${offset}&sort=${sortParam}&sfw_only=${sfwOnly}`;
       if (qParts.length > 0) {
         url += `&q=${encodeURIComponent(qParts.join(' '))}`;
       }
-      const res = await fetch(url, { signal: AbortSignal.timeout(2500) });
+      if (['favorites', 'views', 'downloads'].includes(sortParam)) {
+        const win = ['day', 'week', 'month'].includes(timeWindow || '') ? timeWindow : 'all';
+        url += `&time_window=${win}`;
+      }
+      if (sortParam === 'curated') {
+        const cs = ['score', 'followed', 'random'].includes(curatedSort || '') ? curatedSort : 'recent';
+        url += `&curated_sort=${cs}`;
+      }
+      const headers: Record<string, string> = {};
+      if (token && token.trim()) headers.Authorization = `Bearer ${token.trim()}`;
+      const res = await fetch(url, { headers, signal: AbortSignal.timeout(2500) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       const total = data.total || 0;
@@ -525,6 +575,10 @@ export async function searchBotbooruCards(
     nsfl,
     sort: sort || null,
     tag: tag || null,
+    excludeTags: excludeTags || null,
+    token: token || null,
+    timeWindow: timeWindow || null,
+    curatedSort: curatedSort || null,
   });
   const total = res?.total || 0;
   const posts = res?.posts || [];
@@ -535,6 +589,82 @@ export async function searchBotbooruCards(
     posts,
     has_more: offset + posts.length < total,
   };
+}
+
+export async function botbooruMe(token: string): Promise<BotbooruAuthResult> {
+  if (!isTauri()) throw new Error('BOTBOORU_DESKTOP_ONLY');
+  return await invoke<BotbooruAuthResult>('botbooru_me', { token });
+}
+
+export async function botbooruSetShowNsfw(token: string, enabled: boolean): Promise<BotbooruAuthResult> {
+  if (!isTauri()) throw new Error('BOTBOORU_DESKTOP_ONLY');
+  return await invoke<BotbooruAuthResult>('botbooru_set_show_nsfw', { token, enabled });
+}
+
+export async function searchBotbooruTags(
+  query: string,
+  limit: number = 30,
+  includeNsfw: boolean = false,
+): Promise<TagSuggestion[]> {
+  if (!isTauri()) {
+    try {
+      const res = await fetch('https://botbooru.com/tags/', {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!res.ok) return [];
+      const raw = await res.json();
+      if (!Array.isArray(raw)) return [];
+      const q = query
+        .trim()
+        .replace(/^[-~+]+/, '')
+        .split(/\s+/)
+        .filter(Boolean)
+        .join('_')
+        .toLowerCase();
+      const needle = `_${q}`;
+      const seen = new Set<string>();
+      const items: (TagSuggestion & { tier: number })[] = [];
+      for (const t of raw) {
+        const name = String(t?.name || '').trim();
+        const lower = name.toLowerCase();
+        if (!name || t?.alias_of || seen.has(lower)) continue;
+        if (/^[-~#]/.test(name) || /[\s,]/.test(name)) continue;
+        const total = Number(t?.count) || 0;
+        const nsfw = Number(t?.count_nsfw) || 0;
+        const nsfl = Number(t?.count_nsfl) || 0;
+        const visible = includeNsfw
+          ? Math.max(0, total - nsfl)
+          : Math.max(0, total - nsfw - nsfl);
+        let tier = -1;
+        if (!q) tier = 1;
+        else if (lower === q) tier = 0;
+        else if (lower.startsWith(q)) tier = 1;
+        else if (lower.includes(needle)) tier = 2;
+        if (tier < 0) continue;
+        seen.add(lower);
+        items.push({
+          name,
+          category: String(t?.category || ''),
+          project_count: visible,
+          tier,
+        });
+      }
+      items.sort(
+        (a, b) =>
+          a.tier - b.tier ||
+          b.project_count - a.project_count ||
+          a.name.length - b.name.length ||
+          a.name.localeCompare(b.name),
+      );
+      return items
+        .slice(0, Math.max(1, Math.min(200, limit)))
+        .map(({ name, category, project_count }) => ({ name, category, project_count }));
+    } catch {
+      return [];
+    }
+  }
+  return await invoke<TagSuggestion[]>('search_botbooru_tags', { query, limit, includeNsfw });
 }
 
 export async function downloadBotbooruCard(cardId: number | string): Promise<Uint8Array> {

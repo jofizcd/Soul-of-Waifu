@@ -353,7 +353,8 @@ export class EmotionBodyEngine {
       this.pending.intensity = clamped;
       return;
     }
-    if (this.current === key && !this.pending) {
+    if (this.current === key) {
+      this.pending = null;
       this.toIntensity = clamped;
       return;
     }
@@ -384,7 +385,7 @@ export class EmotionBodyEngine {
     this.current = act.id;
     this.pending = null;
     this.accent = null;
-    this.holdUntil = act.id === 'neutral' ? now : now + 1.5;
+    this.holdUntil = act.id === 'neutral' ? now : now + Math.min(0.35, this.blendDuration);
     this.nextAccentAt = act.id === 'neutral' ? now + 8 : now + 0.08;
     this.lastAccent = null;
   }
@@ -456,16 +457,9 @@ export class EmotionBodyEngine {
       const amp = envelope * Math.min(1.15, intensity + 0.18);
       pose = addPose(pose, this.accent.pose, amp);
       const hfGain = step <= 1 / 50 ? 1 : Math.max(0.35, Math.min(1, 1 / 50 / step));
-      if (this.accent.spec.tremble) {
-        const tremble = this.accent.spec.tremble * envelope * hfGain;
-        const wave = Math.sin(now * Math.PI * 2 * 2.6);
-        pose.bones.spine = (pose.bones.spine ?? 0) + wave * tremble;
-        pose.bones.neck = (pose.bones.neck ?? 0) + wave * tremble * 0.65;
-        pose.bones.head = (pose.bones.head ?? 0) + wave * tremble * 0.4;
-      }
-      if (this.accent.spec.shake) {
-        const wave = Math.sin(now * Math.PI * 2 * 2.0);
-        pose.params.SowAngleX = (pose.params.SowAngleX ?? 0) + wave * this.accent.spec.shake * envelope * hfGain;
+      if (this.accent.spec.tremble || this.accent.spec.shake) {
+        pose.params.SowShoulderY = (pose.params.SowShoulderY ?? 0) - 0.09 * envelope;
+        pose.bones.head = (pose.bones.head ?? 0) + 0.6 * envelope;
       }
       if (this.accent.spec.wristOsc) {
         const wave = Math.sin(now * Math.PI * 2 * 1.9) * this.accent.spec.wristOsc * envelope * hfGain;
@@ -481,7 +475,7 @@ export class EmotionBodyEngine {
 
   private smoothOutput(raw: EmotionBodyOutput, dt: number): EmotionBodyOutput {
     if (dt <= 0) return raw;
-    const alpha = 1 - Math.exp(-dt * 55);
+    const alpha = 1 - Math.exp(-dt * 18);
     const blendMap = (
       prev: Map<string, number>,
       target: Record<string, number>,

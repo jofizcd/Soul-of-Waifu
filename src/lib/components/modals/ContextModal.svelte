@@ -8,7 +8,7 @@
   import { charactersStore } from '../../stores/characters.svelte';
   import { settingsStore } from '../../stores/settings.svelte';
   import { memoryStore } from '../../stores/memory.svelte';
-  import { countTokensBatch, countTokensHeuristic } from '../../utils/tokens';
+  import { countTokensBatch, countTokensHeuristic, isApproximateTokenCount } from '../../utils/tokens';
   import { tooltip } from '../../utils/tooltip';
   import { sow_toast } from '../../stores/toast.svelte';
   import { i18n } from '../../i18n/translations.svelte';
@@ -40,6 +40,7 @@
   let activeTab = $state<TabType>('prompt');
   let messagesQuery = $state('');
   let perMessageExact = $state<Record<string, number>>({});
+  let perMessageApprox = $state<Record<string, boolean>>({});
   const char = $derived(chatStore.activeCharacter);
   const persona = $derived(chatStore.activePersona);
   const assemblyState = $derived.by(() => {
@@ -88,7 +89,7 @@
   const pctState = $derived(stateTok > 0 ? Math.max(0.5, (stateTok / budgetBase) * 100) : 0);
   const pctHist = $derived(historyTok > 0 ? Math.max(0.5, (historyTok / budgetBase) * 100) : 0);
   let blockQuery = $state('');
-  let blockList = $state<HTMLDivElement>();
+  let expandedBlocks = $state<Record<string, boolean>>({});
   const query = $derived(blockQuery.trim().toLowerCase());
   function plainContent(content: LlmContent) {
     return typeof content === 'string' ? content : content.map(part => part.type === 'text' ? part.text : '[image]').join('\n');
@@ -101,7 +102,7 @@
       content: block.content,
       tokens: block.tokens
     }));
-    const turns = (assembled?.messages ?? []).slice(assembled?.mergedSystem ? 1 : 0).map((message, index) => {
+    const turns = (assembled?.messages ?? []).filter((message) => message.role !== 'system').map((message, index) => {
       const content = plainContent(message.content);
       return {
         id: 'turn-' + index,
@@ -119,9 +120,30 @@
       items: section.items.filter(item => !query || (item.title + '\n' + item.content).toLowerCase().includes(query))
     })).filter(section => section.items.length);
   });
-  function toggleSections(open: boolean) {
-    blockList?.querySelectorAll('details').forEach(detail => detail.open = open);
+  function setBlockOpen(id: string, open: boolean) {
+    if (open) expandedBlocks[id] = true;
+    else delete expandedBlocks[id];
   }
+  function setAllSections(open: boolean) {
+    if (!open) {
+      expandedBlocks = {};
+      return;
+    }
+    const next: Record<string, boolean> = {};
+    for (const section of promptSections) {
+      for (const item of section.items) next[item.id] = true;
+    }
+    expandedBlocks = next;
+  }
+  $effect(() => {
+    if (!query) {
+      expandedBlocks = {};
+      return;
+    }
+    for (const section of promptSections) {
+      for (const item of section.items) expandedBlocks[item.id] = true;
+    }
+  });
   const actionClass = 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--ui-radius-sm)] border border-[var(--glass-border)] text-[var(--text-secondary)] hover:bg-[var(--accent-soft)] hover:text-[var(--text-primary)] transition-colors cursor-pointer';
   async function copyPrompt(text: string) {
     const title = activeTab === 'request' ? t.tabs.lastRequest : t.tabs.raw;
@@ -160,6 +182,7 @@
         preview: m.text || '',
         thought: m.thought || '',
         tokens: perMessageExact[m.id] ?? countTokensHeuristic(textToCount),
+        approximate: perMessageExact[m.id] === undefined ? true : (perMessageApprox[m.id] ?? true),
         inContext,
         covered,
         status,
@@ -258,10 +281,14 @@
         const counts = await countTokensBatch(texts);
         if (!cancelled) {
           const next: Record<string, number> = {};
+          const approx: Record<string, boolean> = {};
           validMsgs.forEach((m, idx) => {
-            next[m.id] = counts[idx] ?? countTokensHeuristic(m.text || '');
+            const text = m.text || '';
+            next[m.id] = counts[idx] ?? countTokensHeuristic(text);
+            approx[m.id] = counts[idx] === undefined ? true : isApproximateTokenCount(text);
           });
           perMessageExact = next;
+          perMessageApprox = approx;
         }
       } catch {}
     })();
@@ -283,7 +310,7 @@
           <div class="flex items-center gap-2.5">
             <span class="text-sm text-white font-semibold flex items-center gap-2">
               {t.activeContext}
-              <span class="font-mono text-white font-bold">
+              <span class="font-mono text-white font-bold" use:tooltip={{ text: t.approxHint, position: 'top' }}>
                 ≈{contentFitted.toLocaleString()}
               </span>
               <span class="text-white/40 font-normal">/</span>
@@ -298,8 +325,8 @@
                 {t.percentFilled.replace('{percent}', String(percent))}
               </span>
             {/if}
-            <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-white/5 text-white/50 border border-white/10">
-              {t.freeTokens.replace('{count}', isUnlimited ? '∞' : `${freeTokens.toLocaleString()} tok`)}
+            <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-white/5 text-white/50 border border-white/10" title={t.approxHint}>
+              {t.freeTokens.replace('{count}', isUnlimited ? '∞' : `≈${freeTokens.toLocaleString()} tok`)}
             </span>
           </div>
         </div>
@@ -334,47 +361,47 @@
             <div class="bg-slate-400 h-full transition-all" style="width: {pctHist}%" use:tooltip={{ text: t.tooltips.history.replace('{tokens}', String(historyTok)), position: 'top' }}></div>
           {/if}
         </div>
-        <div class="flex flex-wrap items-center gap-1.5 pt-1 text-[10.5px]">
+        <div class="flex flex-wrap items-center gap-1.5 pt-1 text-[10.5px]" title={t.approxHint}>
           <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white/[0.04] text-white/80 border border-white/10">
-            <span class="w-1.5 h-1.5 rounded-full bg-sky-400"></span> {t.pills.system} <b class="font-mono text-white">{sysTok}</b>
+            <span class="w-1.5 h-1.5 rounded-full bg-sky-400"></span> {t.pills.system} <b class="font-mono text-white">≈{sysTok}</b>
           </span>
           {#if personaTok > 0}
             <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white/[0.04] text-white/80 border border-white/10">
-              <span class="w-1.5 h-1.5 rounded-full bg-teal-400"></span> {t.pills.persona} <b class="font-mono text-white">{personaTok}</b>
+              <span class="w-1.5 h-1.5 rounded-full bg-teal-400"></span> {t.pills.persona} <b class="font-mono text-white">≈{personaTok}</b>
             </span>
           {/if}
           {#if loreTok > 0}
             <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white/[0.04] text-white/80 border border-white/10">
-              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> {t.pills.lore} <b class="font-mono text-white">{loreTok}</b> <span class="text-white/40">{t.pills.articlesCount.replace('{count}', String(bd?.lore_active_entries || 0))}</span>
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> {t.pills.lore} <b class="font-mono text-white">≈{loreTok}</b> <span class="text-white/40">{t.pills.articlesCount.replace('{count}', String(bd?.lore_active_entries || 0))}</span>
             </span>
           {/if}
           {#if summaryTok > 0}
             <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white/[0.04] text-white/80 border border-white/10">
-              <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span> {t.pills.summary} <b class="font-mono text-white">{summaryTok}</b>
+              <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span> {t.pills.summary} <b class="font-mono text-white">≈{summaryTok}</b>
             </span>
           {/if}
           {#if memoryTok > 0}
             <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white/[0.04] text-white/80 border border-white/10">
-              <span class="w-1.5 h-1.5 rounded-full bg-pink-400"></span> {t.pills.memory} <b class="font-mono text-white">{memoryTok}</b>
+              <span class="w-1.5 h-1.5 rounded-full bg-pink-400"></span> {t.pills.memory} <b class="font-mono text-white">≈{memoryTok}</b>
             </span>
           {/if}
           {#if toolsTok > 0}
             <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white/[0.04] text-white/80 border border-white/10">
-              <span class="w-1.5 h-1.5 rounded-full bg-violet-400"></span> {t.pills.tools} <b class="font-mono text-white">{toolsTok}</b>
+              <span class="w-1.5 h-1.5 rounded-full bg-violet-400"></span> {t.pills.tools} <b class="font-mono text-white">≈{toolsTok}</b>
             </span>
           {/if}
           {#if authorTok > 0}
             <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white/[0.04] text-white/80 border border-white/10">
-              <span class="w-1.5 h-1.5 rounded-full bg-rose-400"></span> {t.pills.author} <b class="font-mono text-white">{authorTok}</b>
+              <span class="w-1.5 h-1.5 rounded-full bg-rose-400"></span> {t.pills.author} <b class="font-mono text-white">≈{authorTok}</b>
             </span>
           {/if}
           {#if stateTok > 0}
             <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white/[0.04] text-white/80 border border-white/10">
-              <span class="w-1.5 h-1.5 rounded-full bg-orange-400"></span> {t.pills.state} <b class="font-mono text-white">{stateTok}</b>
+              <span class="w-1.5 h-1.5 rounded-full bg-orange-400"></span> {t.pills.state} <b class="font-mono text-white">≈{stateTok}</b>
             </span>
           {/if}
           <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white/[0.04] text-white/80 border border-white/10">
-            <span class="w-1.5 h-1.5 rounded-full bg-slate-400"></span> {t.pills.history} <b class="font-mono text-white">{historyTok}</b> tok
+            <span class="w-1.5 h-1.5 rounded-full bg-slate-400"></span> {t.pills.history} <b class="font-mono text-white">≈{historyTok}</b> tok
           </span>
           <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white/5 text-white/45 border border-white/10 ml-auto">
             {t.pills.reserve} <b class="font-mono text-white/70">{reserveTok}</b> tok
@@ -445,8 +472,8 @@
                       {t.messagesTab.notCoveredBadge}
                     {/if}
                   </span>
-                  <span class="ml-auto shrink-0 font-mono text-[11px] font-bold text-white">
-                    {msg.tokens}
+                  <span class="ml-auto shrink-0 font-mono text-[11px] font-bold text-white" title={msg.approximate ? t.approxHint : undefined}>
+                    {msg.approximate ? '≈' : ''}{msg.tokens}
                     <span class="text-[9px] font-normal text-white/40">{t.messagesTab.tokLabel}</span>
                   </span>
                 </div>
@@ -488,7 +515,7 @@
                       <span class="font-bold text-white/90 truncate">
                         {detail.name || t.modulesTab.entryUntitled}
                       </span>
-                      <span class="text-white/50 shrink-0">~{countTokensHeuristic(detail.text)} tok</span>
+                      <span class="text-white/50 shrink-0" title={t.approxHint}>≈{countTokensHeuristic(detail.text)} tok</span>
                     </div>
                     {#if detail.triggerType || detail.matchedKeys.length > 0 || detail.viaSticky}
                       <div class="flex flex-wrap items-center gap-1.5 text-[10px]">
@@ -523,7 +550,7 @@
                       <span class="font-bold text-white/80 truncate">
                         {detail.name || t.modulesTab.entryUntitled}
                       </span>
-                      <span class="text-white/50 shrink-0">~{countTokensHeuristic(detail.text)} tok</span>
+                      <span class="text-white/50 shrink-0" title={t.approxHint}>≈{countTokensHeuristic(detail.text)} tok</span>
                     </div>
                     {#if detail.triggerType || detail.matchedKeys.length > 0 || detail.viaSticky}
                       <div class="flex flex-wrap items-center gap-1.5 text-[10px]">
@@ -619,7 +646,7 @@
                           <span class="text-xs font-bold text-white/90 truncate">{topic.name}</span>
                           <p class="text-[11px] text-white/50 leading-snug line-clamp-2">{topic.content.trim().slice(0, 140)}…</p>
                         </div>
-                        <span class="font-mono text-[10px] text-white/40 shrink-0">~{countTokensHeuristic(topic.content)} tok</span>
+                        <span class="font-mono text-[10px] text-white/40 shrink-0" title={t.approxHint}>≈{countTokensHeuristic(topic.content)} tok</span>
                       </div>
                     {/each}
                   </div>
@@ -641,7 +668,7 @@
                           <span class="text-xs font-bold text-white/90 truncate">{diary.name.replace(/^diary_/i, '')}</span>
                           <details class="text-[11px] text-white/60"><summary class="cursor-pointer">{promptText[i18n.localeCode].fullDay}</summary><p class="select-text whitespace-pre-wrap break-words">{diary.content}</p></details>
                         </div>
-                        <span class="font-mono text-[10px] text-white/40 shrink-0">~{countTokensHeuristic(diary.content)} tok</span>
+                        <span class="font-mono text-[10px] text-white/40 shrink-0" title={t.approxHint}>≈{countTokensHeuristic(diary.content)} tok</span>
                       </div>
                     {/each}
                   </div>
@@ -665,12 +692,12 @@
           {#if assembled}
             <SowSearch bind:value={blockQuery} placeholder={t.rawTab.searchPlaceholder} class="w-full" />
             <div class="flex flex-wrap gap-1.5 items-center text-[11px]">
-              <button type="button" class={actionClass} onclick={() => toggleSections(true)}><ChevronDown class="size-3.5" />{t.rawTab.expandAll}</button>
-              <button type="button" class={actionClass} onclick={() => toggleSections(false)}><ChevronRight class="size-3.5" />{t.rawTab.collapseAll}</button>
+              <button type="button" class={actionClass} onclick={() => setAllSections(true)}><ChevronDown class="size-3.5" />{t.rawTab.expandAll}</button>
+              <button type="button" class={actionClass} onclick={() => setAllSections(false)}><ChevronRight class="size-3.5" />{t.rawTab.collapseAll}</button>
               <button type="button" class={actionClass + ' ml-auto'} onclick={() => copyPrompt(assembled.messages.map(m => '[' + m.role + ']\n' + plainContent(m.content)).join('\n\n'))}><Copy class="size-3.5" />{t.rawTab.copyAll}</button>
               <button type="button" class={actionClass} onclick={() => copyPrompt(toChatMlPreview(assembled.messages))}><FileCode class="size-3.5" />{t.rawTab.copyChatMl}</button>
             </div>
-            <div bind:this={blockList} class="flex-1 min-h-0 overflow-y-auto sow-scroll pr-1 space-y-4">
+            <div class="flex-1 min-h-0 overflow-y-auto sow-scroll pr-1 space-y-4">
               {#each promptSections as section (section.title)}
                 <section class="space-y-1.5">
                   <h4 class="flex items-center gap-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
@@ -678,7 +705,7 @@
                   </h4>
                   {#each section.items as item (item.id)}
                     <div class="relative rounded-[var(--ui-radius-sm)] border border-[var(--glass-border)] bg-[var(--surface-glass-card)]">
-                      <details class="group" open={!!query}>
+                      <details class="group" open={!!expandedBlocks[item.id]} ontoggle={(event) => setBlockOpen(item.id, event.currentTarget.open)}>
                         <summary class="flex items-center gap-2 cursor-pointer list-none rounded-[var(--ui-radius-sm)] py-2.5 pl-3 pr-12 hover:bg-white/[0.04]" title={item.description}>
                           <ChevronRight class="size-3.5 shrink-0 transition-transform group-open:rotate-90 text-[var(--accent)]" />
                           <span class="font-semibold">{item.title}</span>

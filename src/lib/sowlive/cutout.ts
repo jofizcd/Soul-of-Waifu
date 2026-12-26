@@ -362,7 +362,7 @@ export function inpaintHoleFromBorders(
 }
 
 export async function cutoutLayerFromMask(opts: {
-  sourceBlob: Blob;
+  sourceBlob: Blob | ImageBitmap;
   layerX: number;
   layerY: number;
   layerW: number;
@@ -373,7 +373,7 @@ export async function cutoutLayerFromMask(opts: {
   featherPx: number;
   holeMode: CutoutHoleMode;
 }): Promise<CutoutResult | null> {
-  const bmp = await decodeImage(opts.sourceBlob);
+  const bmp = opts.sourceBlob instanceof Blob ? await decodeImage(opts.sourceBlob) : await createImageBitmap(opts.sourceBlob);
   try {
     const w = bmp.width;
     const h = bmp.height;

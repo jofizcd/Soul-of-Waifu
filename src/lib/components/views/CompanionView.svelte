@@ -268,6 +268,18 @@
     }
   }
 
+  function mediaActionLabel(action: string): string {
+    switch (action) {
+      case 'play': return t.view.scMediaPlay;
+      case 'pause': return t.view.scMediaPause;
+      case 'stop': return t.view.scMediaStop;
+      case 'toggle': return t.view.scMediaToggle;
+      case 'next': return t.view.scMediaNext;
+      case 'prev': return t.view.scMediaPrev;
+      default: return action;
+    }
+  }
+
   function stepPlaceholder(kind: string): string {
     switch (kind) {
       case 'open_app': return t.view.stepPhOpenApp;
@@ -291,6 +303,7 @@
       const found = appForProcessImage(value);
       if (found) return found.name;
     }
+    if (kind === 'media' && value) return mediaActionLabel(value);
     return value;
   }
 
@@ -483,7 +496,7 @@
   }
 
   async function runScenario(id: string) {
-    const r = await companionStore.runScenario(id);
+    const r = await companionStore.runScenarioFromMain(id);
     sow_toast(r.text, t.view.toastCompanionTitle, r.ok ? 'success' : 'error', 5000);
   }
 
@@ -781,7 +794,7 @@
                     <div class="flex-1 min-w-0">
                       <SowSelect
                         bind:value={draftSteps[i].value}
-                        options={MEDIA_ACTIONS.map((m) => ({ value: m, label: m }))}
+                        options={MEDIA_ACTIONS.map((m) => ({ value: m, label: mediaActionLabel(m) }))}
                       />
                     </div>
                   {:else if st.kind === 'delay'}

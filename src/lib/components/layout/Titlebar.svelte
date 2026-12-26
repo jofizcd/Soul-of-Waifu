@@ -9,9 +9,14 @@
   import { updater } from '../../stores/updater.svelte';
   import { commandPalette } from '../../stores/command-palette.svelte';
   import { tooltip } from '../../utils/tooltip';
+  import { fly } from 'svelte/transition';
+  import { cubicOut } from 'svelte/easing';
   import NoelLights from '../common/NoelLights.svelte';
-  import { Snowflake, Minus, Square, Copy, X, Globe, Palette, PanelLeft, Sun, Search, FileText } from 'lucide-svelte';
+  import { Snowflake, Minus, Square, Copy, X, Globe, Palette, PanelLeft, Sun, Search, FileText, Check, SlidersHorizontal } from 'lucide-svelte';
   let isMaximized = $state(false);
+  let themePanelOpen = $state(false);
+  let themeBtnEl = $state<HTMLButtonElement | null>(null);
+  let themePanelEl = $state<HTMLDivElement | null>(null);
   onMount(() => {
     let disposed = false;
     let unlisten: (() => void) | null = null;
@@ -70,10 +75,24 @@
       appLogger.debug('Titlebar', `Close window: ${String((err as Error)?.message || err)}`);
     }
   }
-  function cycleTheme() {
-    const curIdx = WINDOW_THEMES.findIndex(t => t.id === theme.currentThemeId);
-    const nextIdx = (curIdx + 1) % WINDOW_THEMES.length;
-    theme.setWindowTheme(WINDOW_THEMES[nextIdx].id);
+  function toggleThemePanel() {
+    themePanelOpen = !themePanelOpen;
+  }
+  function handleWindowPointerDown(e: PointerEvent) {
+    if (!themePanelOpen) return;
+    const target = e.target as Node | null;
+    if (target && (themeBtnEl?.contains(target) || themePanelEl?.contains(target))) return;
+    themePanelOpen = false;
+  }
+  function handleWindowKeydown(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || !themePanelOpen) return;
+    e.preventDefault();
+    themePanelOpen = false;
+  }
+  function openThemeSettings() {
+    nav.pendingAppearanceTab = 'windows';
+    nav.openSettings('appearance');
+    themePanelOpen = false;
   }
   function handleLanguageToggle() {
     settingsStore.setProgramLanguage(
@@ -81,8 +100,9 @@
     );
   }
 </script>
+<svelte:window onpointerdown={handleWindowPointerDown} onkeydown={handleWindowKeydown} />
 <header 
-  class="h-[var(--titlebar-height)] select-none flex items-center justify-between px-3 bg-[var(--surface-glass)] backdrop-blur-md border-b border-[var(--glass-border)] z-50 transition-colors duration-200"
+  class="relative h-[var(--titlebar-height)] select-none flex items-center justify-between px-3 bg-[var(--surface-glass)] backdrop-blur-md border-b border-[var(--glass-border)] z-50 transition-colors duration-200"
   data-tauri-drag-region
 >
   <div class="flex items-center gap-2 select-none" data-tauri-drag-region>
@@ -150,10 +170,17 @@
     {/if}
     <div class="w-[1px] h-4 bg-[var(--glass-border)] mx-1"></div>
     <button
-      onclick={cycleTheme}
+      bind:this={themeBtnEl}
+      type="button"
+      onclick={toggleThemePanel}
       aria-label={i18n.t.titlebar.theme}
+      aria-haspopup="dialog"
+      aria-expanded={themePanelOpen}
       use:tooltip={{ text: `${i18n.t.titlebar.theme}: ${theme.currentWindowTheme.name}`, position: 'bottom' }}
-      class="w-7 h-6 rounded flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-white/5 transition-all cursor-pointer"
+      class="w-7 h-6 rounded flex items-center justify-center transition-all cursor-pointer
+             {themePanelOpen
+               ? 'text-[var(--text-primary)] bg-white/10'
+               : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-white/5'}"
     >
       <Palette class="w-3.5 h-3.5 text-[var(--accent)]" />
     </button>
@@ -204,4 +231,155 @@
       </button>
     </div>
   </div>
+  {#if themePanelOpen}
+    <div
+      bind:this={themePanelEl}
+      role="dialog"
+      aria-label={i18n.t.titlebar.themePanelTitle}
+      transition:fly={{ y: -6, duration: 160, easing: cubicOut }}
+      class="theme-panel absolute right-2 top-[calc(100%+4px)] z-[70] w-[520px] max-w-[calc(100vw-16px)] flex flex-col overflow-hidden rounded-[var(--ui-radius)] border border-[var(--glass-border-strong)] bg-[var(--bg-secondary)] shadow-[var(--glass-shadow)] text-[var(--text-primary)]"
+    >
+      <div class="flex items-center justify-between gap-3 px-3.5 py-3 border-b border-[var(--glass-border)]">
+        <div class="flex items-center gap-2 min-w-0">
+          <Palette class="w-4 h-4 text-[var(--accent)] shrink-0" />
+          <div class="flex flex-col min-w-0">
+            <span class="theme-panel-title">{i18n.t.titlebar.themePanelTitle}</span>
+            <span class="theme-panel-sub truncate">
+              {i18n.t.titlebar.themePanelCurrent.replace('{name}', theme.currentWindowTheme.name)}
+            </span>
+          </div>
+        </div>
+        <button
+          type="button"
+          onclick={() => (themePanelOpen = false)}
+          aria-label={i18n.t.common.close}
+          class="theme-panel-close w-6 h-6 rounded-md flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+        >
+          <X class="w-3.5 h-3.5" />
+        </button>
+      </div>
+      <div class="theme-panel-grid p-2.5 grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-[min(62vh,520px)] overflow-y-auto">
+        {#each WINDOW_THEMES as wt (wt.id)}
+          {@const isSel = theme.currentThemeId === wt.id}
+          {@const [r1, g1, b1] = wt.bgPrimary.split(',')}
+          {@const [r2, g2, b2] = wt.bgSecondary.split(',')}
+          {@const catLabel = i18n.t.settings.appearance.windows.categories[wt.category]}
+          <button
+            type="button"
+            onclick={() => theme.setWindowTheme(wt.id)}
+            aria-pressed={isSel}
+            title={wt.name}
+            class="theme-tile flex items-center gap-2.5 p-2 text-left cursor-pointer min-w-0 {isSel ? 'active' : ''}"
+          >
+            <span class="theme-swatch shrink-0" style="background: linear-gradient(135deg, rgb({r1},{g1},{b1}) 0%, rgb({r2},{g2},{b2}) 100%);">
+              <span class="theme-swatch-side" style="background-color: {wt.sidebarAccent};"></span>
+              <span class="theme-swatch-accent" style="background-color: {wt.accent};"></span>
+            </span>
+            <span class="flex flex-col min-w-0 flex-1">
+              <span class="theme-tile-name truncate">{wt.name.split(' (')[0]}</span>
+              <span class="theme-tile-cat truncate">{catLabel}</span>
+            </span>
+            {#if isSel}
+              <Check class="w-3.5 h-3.5 shrink-0" style="color: var(--accent-bright);" />
+            {/if}
+          </button>
+        {/each}
+      </div>
+      <div class="flex items-center justify-end px-3 py-2 border-t border-[var(--glass-border)]">
+        <button type="button" onclick={openThemeSettings} class="theme-settings-link">
+          <SlidersHorizontal class="w-3.5 h-3.5" />
+          <span>{i18n.t.titlebar.themePanelSettings}</span>
+        </button>
+      </div>
+    </div>
+  {/if}
 </header>
+
+<style>
+  .theme-panel {
+    font-family: var(--font-ui);
+  }
+  .theme-panel-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  .theme-panel-sub {
+    font-size: 10px;
+    color: var(--text-muted);
+  }
+  .theme-panel-close {
+    color: var(--text-muted);
+  }
+  .theme-panel-close:hover {
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  }
+  .theme-tile {
+    border: 1px solid var(--glass-border);
+    border-radius: calc(var(--ui-radius-sm) + 1px);
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+  }
+  .theme-tile:hover {
+    border-color: var(--glass-border-strong);
+    background: color-mix(in srgb, var(--bg-primary) 88%, var(--text-primary) 12%);
+  }
+  .theme-tile.active {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--bg-primary) 86%, var(--accent) 14%);
+  }
+  .theme-swatch {
+    position: relative;
+    display: block;
+    width: 42px;
+    height: 30px;
+    border-radius: calc(var(--ui-radius-sm) - 1px);
+    overflow: hidden;
+    border: 1px solid color-mix(in srgb, var(--text-primary) 14%, transparent);
+  }
+  .theme-swatch-side {
+    position: absolute;
+    left: 4px;
+    top: 4px;
+    bottom: 4px;
+    width: 4px;
+    border-radius: 2px;
+    opacity: 0.9;
+  }
+  .theme-swatch-accent {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    width: 14px;
+    height: 6px;
+    border-radius: 2px;
+    opacity: 0.9;
+  }
+  .theme-tile-name {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  .theme-tile-cat {
+    font-size: 9.5px;
+    color: var(--text-muted);
+  }
+  .theme-settings-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    border-radius: var(--ui-radius-sm);
+    color: var(--text-muted);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: color 0.15s ease, background-color 0.15s ease;
+  }
+  .theme-settings-link:hover {
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  }
+</style>

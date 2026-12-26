@@ -111,6 +111,7 @@ export interface SowBoneWeight {
 }
 
 export interface SowIrisMeta {
+  separateStates?: string[];
   cx: number;
   cy: number;
   radius: number;
@@ -235,6 +236,7 @@ export interface SowMotionRef {
   groups?: string[];
 }
 export interface SowPortraitInfo {
+  splitPortrait?: boolean;
   headBox: [number, number, number, number];
   eyeBoxes?: [[number, number, number, number], [number, number, number, number]];
   mouthBox?: [number, number, number, number];

@@ -1,0 +1,95 @@
+.character-dialog {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 18px;
+  flex: 1;
+  min-height: 0;
+  overflow-wrap: anywhere;
+}
+.character-dialog .dialog-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow: auto;
+  background: var(--surface-glass-card);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--ui-radius);
+  padding: 10px;
+}
+.character-dialog .profile {
+  padding: 6px 5px 16px;
+  border-bottom: 1px solid var(--glass-border);
+}
+.character-dialog .profile img { flex-shrink: 0; }
+.character-dialog :is(.nav-caption,.profile span:first-child,.profile div.uppercase,.provider span.uppercase) {
+  color: var(--accent-bright);
+  font-size: 10px;
+  letter-spacing: .08em;
+}
+.character-dialog .sections {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.character-dialog .sections button {
+  flex-shrink: 0;
+  min-height: 42px;
+  height: auto;
+  padding-block: 9px;
+}
+.character-dialog .sections button span {
+  white-space: normal;
+}
+.character-dialog .sections button svg { flex-shrink: 0; }
+.character-dialog .provider { margin-top: auto; }
+.character-dialog .dialog-workspace {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.character-dialog .dialog-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: 13px;
+  padding: 1px 6px 4px 1px;
+}
+.character-dialog .dialog-content > * { flex-shrink: 0; min-width: 0; }
+.character-dialog .dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  border-top: 1px solid var(--glass-border);
+  padding-top: 14px;
+  margin-top: 12px;
+  font-size: 12px;
+}
+.character-dialog .dialog-actions > div:last-child { margin-left: auto; }
+.character-dialog .dialog-actions > div { flex-wrap: wrap; }
+@media (max-width: 767px), (max-height: 540px) {
+  .character-dialog {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 10px;
+  }
+  .character-dialog .dialog-rail {
+    flex-direction: row;
+    padding: 4px;
+    align-items: center;
+  }
+  .character-dialog .nav-caption,
+  .character-dialog .profile { display: none; }
+  .character-dialog .sections { flex-direction: row; }
+  .character-dialog .sections button { width: auto; white-space: nowrap; }
+  .character-dialog .sections button span { white-space: nowrap; }
+  .character-dialog .provider { min-width: 165px; margin: auto 0; }
+  .character-dialog .provider > span { display: none; }
+  .character-dialog .dialog-actions { margin-top: 6px; padding-top: 6px; gap: 6px; }
+}

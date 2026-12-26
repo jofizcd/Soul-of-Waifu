@@ -366,7 +366,8 @@ export function computeBonePose(
       const parentBone = upper.parent ? byId.get(upper.parent) : undefined;
       const parentPoseAngle = parentBone ? affineAngle(pose.get(parentBone.id) || IDENTITY_AFFINE) : 0;
       const parentBindAngle = parentBone ? (parentBone.angle * Math.PI) / 180 : 0;
-      const solved = solveTwoBoneIk(skeleton, chain, target.x, target.y, {
+      const [sx, sy] = applyAffine(pose.get(upper.id) || bind.get(upper.id)!, 0, 0);
+      const solved = solveTwoBoneIk(skeleton, chain, target.x + upper.x - sx, target.y + upper.y - sy, {
         preferOutward: false,
         torsoX,
         bend: target.bend,
@@ -385,9 +386,8 @@ export function computeBonePose(
       );
       const clampBone = (bone: SowBone, value: number) =>
         Math.max(bone.min ?? -180, Math.min(bone.max ?? 180, value));
-      const clampIkBone = (_bone: SowBone, value: number) => Math.max(-180, Math.min(180, value));
-      effective.set(upper.id, clampIkBone(upper, (effective.get(upper.id) || 0) * (1 - weight) + du * weight));
-      effective.set(lower.id, clampIkBone(lower, (effective.get(lower.id) || 0) * (1 - weight) + dl * weight));
+      effective.set(upper.id, clampBone(upper, (effective.get(upper.id) || 0) * (1 - weight) + du * weight));
+      effective.set(lower.id, clampBone(lower, (effective.get(lower.id) || 0) * (1 - weight) + dl * weight));
     }
     pose = buildPose();
   }

@@ -7,7 +7,7 @@
   import { sizePresetForWidth, petSizeFor } from './menu-model';
   import CompanionMenuPanel from './CompanionMenuPanel.svelte';
   import { companionFocus } from '../../stores/companion-focus.svelte';
-  import { isToolDenied } from '../../tools/registry';
+  import { isCompanionToolAllowed } from '../../tools/registry';
   import { resolveAvatarUrl } from '../../utils/avatar';
   import { resolveVisualMode } from '../../utils/visual-mode';
   import { i18n } from '../../i18n/translations.svelte';
@@ -183,7 +183,7 @@
   async function dispatchAction(action: string) {
     if (action === 'sleep') sleepGuess = !sleepGuess;
     if (action === 'vision.toggle') {
-      petPrefs = { ...petPrefs, passiveVisionEnabled: !petPrefs.passiveVisionEnabled, visionOnboarded: true };
+      petPrefs = { ...petPrefs, passiveVisionEnabled: !petPrefs.passiveVisionEnabled };
     }
     if (action === 'vision.semantic') petPrefs = { ...petPrefs, semanticVisionEnabled: !petPrefs.semanticVisionEnabled };
     if (action === 'vision.remote') petPrefs = { ...petPrefs, remoteVisionEnabled: !petPrefs.remoteVisionEnabled };
@@ -424,8 +424,8 @@
       motionGroups={motionGroups}
       scenarios={scenarios as any}
       reminders={reminders as any}
-      screenDenied={isToolDenied('take_screenshot')}
-      clipboardDenied={isToolDenied('read_clipboard')}
+      screenDenied={!isCompanionToolAllowed('take_screenshot')}
+      clipboardDenied={!isCompanionToolAllowed('read_clipboard')}
       bind:panelHeight
       bind:wakePhrases
       bind:wakeMode={wakeModeSel}

@@ -13,6 +13,7 @@ import {
   deriveRigGeometry,
   mouthInnerWeight,
   shouldLockFaceToHead,
+  sstep,
   type DeformFrameState,
   type Head25DParams,
   type RigGeometry,
@@ -133,6 +134,7 @@ void main() {
   vec2 uv = vUv;
   vec4 c = texture2D(uTex, uv);
   if (uCutout > 0.5 && c.a < 0.5) discard;
+  if (uCutout > 1.5 && c.g < 0.53) discard;
   vec3 rgb = c.rgb;
 
   // Face blush: seamlessly applied across base portrait (1.0), eye overlays & skin patches (2.0), and mouth (3.0)
@@ -277,6 +279,7 @@ export class SoWLiveRenderer {
   private ambientStrength = 0;
   blushConfig: SowBlushConfig | null = null;
   previewEffects: SowPreviewEffects = {};
+  previewHideIrises = false;
   forcedEyeState: SowEyeStateId | null = null;
   forcedMouthState: string | null = null;
   private rand: () => number = mulberry32(0x51f15e);
@@ -322,7 +325,9 @@ export class SoWLiveRenderer {
   private breathT = 0;
   private breathPhase = 0;
   private lastT = 0;
-  private lastWallT = 0;
+  private speechWeight = 0;
+  private speechTime = 0;
+  private motionRequest = 0;
   private blinkT = 2.5;
   private blinkPhase = 0;
   private eyeTrackerL: EyeTransitionTracker = createEyeTransitionTracker();
@@ -355,7 +360,10 @@ export class SoWLiveRenderer {
   private emotionIntensity = 1;
   private activeCalibration = new Map<string, { weight: number; value: number }>();
   private emotionCalibration = new Map<string, number>();
+  private splitPortrait = false;
   private modelPortrait = false;
+  private portraitBaseId: string | null = null;
+  private waistY = 0;
   private faceLockToHead = false;
   private turnLimit = 22;
   private physics: SowPhysics | null = null;
@@ -370,7 +378,7 @@ export class SoWLiveRenderer {
   private defaultBonePose = new Map<string, number>();
   private defaultIk = new Map<string, { x: number; y: number; weight: number }>();
   private editorIk = new Map<string, { x: number; y: number; weight: number }>();
-  private lastBonePose = new Map<string, number>();
+  private displayedPose = new Map<string, Affine2>();
   private lastEditorBonePose = new Map<string, number>();
   private lastEditorParams: Record<string, number> = {};
   private emotionBody = new EmotionBodyEngine();
@@ -413,7 +421,7 @@ export class SoWLiveRenderer {
 
   private constructor(canvas: HTMLCanvasElement, targetFps: number) {
     this.canvas = canvas;
-    this.targetFps = Math.max(15, Math.min(120, Math.round(targetFps) || 60));
+    this.targetFps = Math.max(15, Math.min(144, Math.round(targetFps) || 60));
   }
 
   static async create(canvas: HTMLCanvasElement, targetFps = 60): Promise<SoWLiveRenderer> {
@@ -466,7 +474,7 @@ export class SoWLiveRenderer {
 
   setTargetFps(fps: number): void {
     const n = Math.round(Number(fps));
-    if (Number.isFinite(n) && n > 0) this.targetFps = Math.max(15, Math.min(120, n));
+    if (Number.isFinite(n) && n > 0) this.targetFps = Math.max(15, Math.min(144, n));
   }
 
   setExpressionSource(expBaseUrl: string, bundle?: Map<string, SowExpressionFile>): void {
@@ -491,7 +499,8 @@ export class SoWLiveRenderer {
     this.bundleMotions = bundle || new Map();
   }
 
-  async playMotion(idOrGroup: string, index = 0): Promise<boolean> {
+  async playMotion(idOrGroup: string, index = 0, loop?: boolean): Promise<boolean> {
+    const request = ++this.motionRequest;
     const key = String(idOrGroup || '').toLowerCase();
     this.scrubState = null;
     if (!key || key === 'neutral') {
@@ -509,13 +518,18 @@ export class SoWLiveRenderer {
     }
     const generation = this.loadToken;
     const file = await this.fetchMotion(id);
-    if (!file || generation !== this.loadToken || this.disposed) return false;
+    if (!file || request !== this.motionRequest || generation !== this.loadToken || this.disposed) return false;
     const priority = Number(file.priority) || 1;
-    this.mixer.play(id, file, 0, { priority, loop: !!file.loop && /^(?:idle|sleep)(?:$|[_-])/i.test(id) });
+    this.mixer.play(id, file, 0, { priority, loop: loop ?? !!file.loop });
     return true;
   }
 
+  motionPosition(id: string): number | null {
+    return this.mixer.position(id.toLowerCase());
+  }
+
   stopMotion(id?: string): void {
+    this.motionRequest++;
     if (id) this.mixer.stop(String(id).toLowerCase());
     else this.mixer.stopAll();
   }
@@ -562,7 +576,7 @@ export class SoWLiveRenderer {
       this.saccadeTX = this.saccadeTY = 0;
       this.microSaccadeX = this.microSaccadeY = 0;
       this.microSaccadeTargetX = this.microSaccadeTargetY = 0;
-      this.fpsAccum = this.lastWallT = 0;
+      this.fpsAccum = this.speechWeight = this.speechTime = 0;
       this.gazeX = 0;
       this.gazeY = 0;
       this.gazeVX = 0;
@@ -578,7 +592,7 @@ export class SoWLiveRenderer {
       this.emotionEyes.reset();
       this.emotionPupil = 1;
       this.emotionBlinkRate = 1;
-      this.lastBonePose.clear();
+      this.displayedPose.clear();
       this.lastEditorBonePose.clear();
       this.lastEditorParams = {};
       this.rand = mulberry32(0x51f15e);
@@ -596,6 +610,7 @@ export class SoWLiveRenderer {
       this.rigGeo = this.modelAnchors ? deriveRigGeometry(this.modelW, this.modelH, this.modelAnchors) : null;
       this.modelRig = loaded.model.rig ?? null;
       this.modelEmotionMap = (loaded.model.emotionMap || {}) as Record<string, { expression?: string; motion?: string; intensity?: number }>;
+      this.splitPortrait = loaded.model.autoRig?.splitPortrait === true;
       this.modelPortrait = loaded.model.portrait === true;
       this.emotionBodyConfig = sanitizeBodyEmotionConfig(loaded.model.bodyEmotion) || {};
       this.emotionBodyProjectEnabled = this.emotionBodyConfig.enabled !== false;
@@ -603,7 +618,7 @@ export class SoWLiveRenderer {
       const turnLimitVal = Number(loaded.model.physics?.maxTurn ?? loaded.model.rig?.yaw);
       this.turnLimit = Math.max(4, Math.min(30, Number.isFinite(turnLimitVal) && turnLimitVal > 0 ? turnLimitVal : 14));
       this.parts = Array.isArray(loaded.model.rig?.parts) ? (loaded.model.rig!.parts as SowPartGroup[]) : [];
-      this.setSkeleton(loaded.model.skeleton ?? null);
+      this.setSkeleton(loaded.model);
       this.applyModelDefaults(loaded.model);
       this.modelCamera = loaded.model.camera ?? null;
       if (!this.framingExplicit) this.framing = this.modelCamera ?? 'bust';
@@ -666,8 +681,29 @@ export class SoWLiveRenderer {
     }
   }
 
-  private setSkeleton(skeleton: SowSkeleton | null): void {
+  private setSkeleton(model: SowModel): void {
+    const skeleton = model.skeleton;
+    const anchors = this.modelAnchors;
+    const base = anchors && model.layers.find(l => {
+      if (!(l.w > 0 && l.h > 0) || l.y > anchors.head.cy || l.y + l.h < anchors.head.cy) return false;
+      const named = l.id === 'portrait' || l.id === 'base' || (l.role as string) === 'portrait';
+      const canvas = l.group === 'body' && !l.role && l.w >= this.modelW * 0.9 && l.h >= this.modelH * 0.9;
+      if (!named && !canvas) return false;
+      if (!this.modelPortrait && !model.autoRig && l.id !== 'portrait') return false;
+      return !model.layers.some(other => other !== l && other.visible !== false &&
+        (other.part === 'head_base' || other.id === 'head_base' || other.part === 'torso' || other.id === 'torso'));
+    });
+    this.portraitBaseId = base?.id ?? null;
+    this.waistY = anchors ? Math.min(this.modelH, anchors.chest.cy + Math.max(anchors.head.ry * 1.8, (anchors.chest.cy - anchors.neck_y) * 1.35)) : this.modelH;
+    if (base) this.faceLockToHead = true;
     this.skeleton = skeleton && Array.isArray(skeleton.bones) && skeleton.bones.length > 0 ? skeleton : null;
+    if (this.skeleton && base && anchors) {
+      this.skeleton = { ...this.skeleton, bones: this.skeleton.bones.map(b => {
+        if (b.id === 'neck' || b.id === 'head') return { ...b, x: anchors.head.cx, y: anchors.neck_y };
+        if (b.id === 'spine') return { ...b, x: anchors.chest.cx, y: this.waistY };
+        return b;
+      }) };
+    }
     if (this.skeleton) ensureArmIkChains(this.skeleton);
     this.boneChildren = new Map();
     if (this.skeleton) {
@@ -679,7 +715,7 @@ export class SoWLiveRenderer {
       }
     }
     this.boneDelta.clear();
-    this.lastBonePose.clear();
+    this.displayedPose.clear();
   }
 
   private applyModelDefaults(model: SowModel): void {
@@ -820,11 +856,7 @@ export class SoWLiveRenderer {
 
   boneScreenPoints(): Array<{ id: string; parent?: string; x: number; y: number; angle: number }> {
     if (!this.skeleton) return [];
-    const ik = new Map<string, { x: number; y: number; weight: number }>();
-    for (const [id, target] of this.editorIk) {
-      ik.set(id, { x: target.x * this.modelW, y: target.y * this.modelH, weight: target.weight });
-    }
-    const pose = computeBonePose(this.skeleton, this.lastBonePose, ik).pose;
+    const pose = this.displayedPose.size ? this.displayedPose : computeBonePose(this.skeleton, this.editorBonePose).pose;
     const out: Array<{ id: string; parent?: string; x: number; y: number; angle: number }> = [];
     for (const bone of this.skeleton.bones) {
       const m = pose.get(bone.id);
@@ -872,6 +904,7 @@ export class SoWLiveRenderer {
     this.modelAnchors = model.anchors ?? this.modelAnchors;
     this.rigGeo = this.modelAnchors ? deriveRigGeometry(this.modelW, this.modelH, this.modelAnchors) : null;
     this.modelRig = model.rig ?? this.modelRig;
+    this.splitPortrait = model.autoRig?.splitPortrait === true;
     this.modelPortrait = model.portrait === true;
     this.faceLockToHead = shouldLockFaceToHead(model.layers, this.modelPortrait);
     this.modelEmotionMap = (model.emotionMap || {}) as Record<string, { expression?: string; motion?: string; intensity?: number }>;
@@ -880,7 +913,7 @@ export class SoWLiveRenderer {
     this.turnLimit = Math.max(4, Math.min(30, Number.isFinite(turnLimitVal) && turnLimitVal > 0 ? turnLimitVal : 14));
     this.effectDefs = Array.isArray(model.effects) ? [...model.effects] : this.effectDefs;
     this.parts = Array.isArray(model.rig?.parts) ? (model.rig!.parts as SowPartGroup[]) : [];
-    this.setSkeleton(model.skeleton ?? null);
+    this.setSkeleton(model);
     this.emotionBodyConfig = sanitizeBodyEmotionConfig(model.bodyEmotion) || {};
     this.emotionBodyProjectEnabled = this.emotionBodyConfig.enabled !== false;
     const nextSafety = detectArmSafety(
@@ -1046,7 +1079,7 @@ export class SoWLiveRenderer {
     const hasDedicatedChildLayer =
       !!childBone &&
       this.layers.some(
-        (l) => l.def.id !== rt.def.id && (l.boneId || inferBoneForLayer(l.def.id, l.def.role, l.def.group)) === childBone.id,
+        (l) => l.def.id !== rt.def.id && (l.def.bone || l.boneId || inferBoneForLayer(l.def.id, l.def.role, l.def.group)) === childBone.id,
       );
     let maxReach = 0;
     for (let i = 0; i < rt.baseX.length; i++) {
@@ -1054,7 +1087,10 @@ export class SoWLiveRenderer {
     }
     const segment = childBone ? Math.hypot(childBone.x - bone.x, childBone.y - bone.y) : 0;
     const spansChild = !!childBone && segment > 1 && maxReach > segment * 1.25;
-    const childMax = hasDedicatedChildLayer && !spansChild ? 0.5 : 1.0;
+    const separateElbow = bone.id.startsWith('upperarm_') && hasDedicatedChildLayer;
+    const separateSleeve = bone.id.startsWith('forearm_') && this.layers.some(l =>
+      l !== rt && (l.def.bone || l.boneId || inferBoneForLayer(l.def.id, l.def.role, l.def.group)) === parentBone?.id);
+    const childMax = separateElbow ? 0.12 : hasDedicatedChildLayer && !spansChild ? 0.5 : 1.0;
     const proximalR = parentBone ? limbJointRadius(parentBone, bone) : 0;
     const distalR = childBone ? limbJointRadius(bone, childBone) : 0;
     rt.boneId = bone.id;
@@ -1064,7 +1100,7 @@ export class SoWLiveRenderer {
       const bx = rt.baseX[i];
       const by = rt.baseY[i];
       let wp = parentBone
-        ? jointBlendWeight(Math.hypot(bx - bone.x, by - bone.y), proximalR, 0.5)
+        ? jointBlendWeight(Math.hypot(bx - bone.x, by - bone.y), proximalR, separateSleeve ? 0.12 : 0.5)
         : 0;
       let wc = childBone
         ? jointBlendWeight(Math.hypot(bx - childBone.x, by - childBone.y), distalR, childMax)
@@ -1229,7 +1265,7 @@ export class SoWLiveRenderer {
 
   private effectiveEmotionBodyStrength(): number {
     const model = Number(this.emotionBodyConfig.strength);
-    if (Number.isFinite(model)) return Math.max(0, Math.min(1.5, model));
+    if (Number.isFinite(model)) return Math.max(0, Math.min(1.5, model * this.emotionBodyStrength));
     return this.emotionBodyStrength;
   }
 
@@ -1603,7 +1639,7 @@ export class SoWLiveRenderer {
       const distL = Math.hypot(lx - geo.eyeLCx, ly - geo.eyeLCy);
       const distR = Math.hypot(lx - geo.eyeRCx, ly - geo.eyeRCy);
       if (distL < (geo.eyeLRx || 30) * 1.3 || distR < (geo.eyeRRx || 30) * 1.3) {
-        this.blinkPhase = 0.11;
+        this.blinkPhase = 0.16;
         return { zone: 'eye', action: 'blink' };
       }
 
@@ -1744,7 +1780,8 @@ export class SoWLiveRenderer {
       if (this.fpsAccum + 0.0005 < interval) return;
       const step = Math.max(1, Math.floor((this.fpsAccum + 0.0005) / interval)) * interval;
       this.fpsAccum = Math.max(0, this.fpsAccum - step);
-      this.update(step);
+      const slices = Math.min(6, Math.max(1, Math.ceil(step * 60 - 1e-6)));
+      for (let i = 0; i < slices; i++) this.update(step / slices);
       this.draw();
     };
     this.lastT = performance.now();
@@ -1768,10 +1805,12 @@ export class SoWLiveRenderer {
     
     
     
-    const nowWall = performance.now();
-    const wallDt = this.lastWallT > 0 ? Math.min(0.25, Math.max(0.001, (nowWall - this.lastWallT) / 1000)) : Math.min(0.25, dt);
-    this.lastWallT = nowWall;
-    this.smoothMouth += (this.mouth - this.smoothMouth) * (1 - Math.exp(-32 * dt));
+    const wallDt = dt;
+    this.smoothMouth += (this.mouth - this.smoothMouth) * (1 - Math.exp(-(this.mouth > this.smoothMouth ? 28 : 17) * dt));
+    const speaking = this.mouth > 0.045;
+    this.speechWeight += ((speaking ? 1 : 0) - this.speechWeight) * (1 - Math.exp(-(speaking ? 6 : 3.2) * dt));
+    if (this.speechWeight < 0.005) this.speechTime = 0;
+    else this.speechTime += dt;
     if (Math.abs(this.smoothMouth) < 0.005 && this.mouth <= 0.005) this.smoothMouth = 0;
     this.smoothVowel += (this.vowel - this.smoothVowel) * (1 - Math.exp(-26 * dt));
     if (Math.abs(this.smoothVowel) < 0.01 && Math.abs(this.vowel) <= 0.01) this.smoothVowel = 0;
@@ -1822,8 +1861,8 @@ export class SoWLiveRenderer {
     const follow = 1 - Math.exp(-5 * dt);
     this.headGazeX += (this.gazeX - this.headGazeX) * follow;
     this.headGazeY += (this.gazeY - this.headGazeY) * follow;
-    this.livingGazeX = this.gazeX + this.microSaccadeX + microTremorX;
-    this.livingGazeY = this.gazeY + this.microSaccadeY + microTremorY;
+    this.livingGazeX = this.gazeX + this.microSaccadeX + microTremorX * 0.15;
+    this.livingGazeY = this.gazeY + this.microSaccadeY + microTremorY * 0.15;
 
     this.emotionClock += dt;
     this.breathT += dt;
@@ -1838,7 +1877,7 @@ export class SoWLiveRenderer {
     }
     this.expressions = this.expressions.filter((e) => e.weight > 0.001 || e.target > 0);
 
-    const blend = 1 - Math.exp(-12 * dt);
+    const blend = 1 - Math.exp(-8 * dt);
     for (const [id, value] of this.emotionCalibration) {
       if (!this.activeCalibration.has(id)) this.activeCalibration.set(id, { value, weight: 0 });
     }
@@ -1858,7 +1897,7 @@ export class SoWLiveRenderer {
       (eyeLBase < EYE_CLOSED_MAX && eyeRBase < EYE_CLOSED_MAX) ||
       (smileLBase >= 0.75 && smileRBase >= 0.75);
 
-    const BLINK_DUR = 0.11;
+    const BLINK_DUR = 0.16;
     const effectiveBodyStrength = this.effectiveEmotionBodyStrength();
     const eyeActive =
       this.emotionBodyEnabled &&
@@ -1871,7 +1910,7 @@ export class SoWLiveRenderer {
     this.emotionBlinkRate = Math.max(0.45, Math.min(1.8, 1 + (eyeFrame.blinkRate - 1) * eyeStrength));
     if (eyeFrame.blinkNow && !eyesAlreadyClosed) {
       this.blinkPhase = BLINK_DUR;
-      this.blinkT = (7.5 + this.rand() * 6.5) * this.emotionBlinkRate;
+      this.blinkT = (3.7 + this.rand() * 4.6) * this.emotionBlinkRate;
     }
     if (eyesAlreadyClosed) {
       this.blinkPhase = 0;
@@ -1880,7 +1919,7 @@ export class SoWLiveRenderer {
       this.blinkT -= wallDt;
       if (this.blinkT <= 0) {
         this.blinkPhase = BLINK_DUR;
-        this.blinkT = (7.5 + this.rand() * 6.5) * this.emotionBlinkRate;
+        this.blinkT = (3.7 + this.rand() * 4.6) * this.emotionBlinkRate;
       }
       if (this.blinkPhase > 0) this.blinkPhase = Math.max(0, this.blinkPhase - wallDt);
     }
@@ -1889,9 +1928,9 @@ export class SoWLiveRenderer {
     const blinkOpen =
       this.blinkPhase <= 0
         ? 1
-        : elapsed < 0.035
-          ? 1 - elapsed / 0.035
-          : Math.min(1, (elapsed - 0.035) / 0.075);
+        : elapsed < 0.055
+          ? 0.5 + 0.5 * Math.cos(Math.PI * elapsed / 0.055)
+          : 0.5 - 0.5 * Math.cos(Math.PI * (elapsed - 0.055) / 0.105);
     const params = eyesAlreadyClosed ? baseParams : this.composeParams(blinkOpen);
 
     
@@ -1982,7 +2021,7 @@ export class SoWLiveRenderer {
         params[`SowPart_${partId}`] = Math.max(0, (params[`SowPart_${partId}`] ?? paramDefault(`SowPart_${partId}`)) + v);
       }
       for (const [id, v] of motion.bones) {
-        boneDeltas.set(id, v);
+        boneDeltas.set(id, v + (this.defaultBonePose.get(id) ?? 0) * (1 - (motion.boneWeights.get(id) ?? 1)));
         motionBoneClaims.set(id, Math.max(motionBoneClaims.get(id) ?? 0, motion.boneWeights.get(id) ?? 1));
       }
       for (const [id, v] of motion.ik) {
@@ -2014,18 +2053,31 @@ export class SoWLiveRenderer {
       }
     }
     if (eyeStrength > 0.001) {
-      if ((motionParamClaims.get('SowEyeBallX') ?? 0) <= 0.02) {
-        params.SowEyeBallX = clampSowParam('SowEyeBallX', (params.SowEyeBallX ?? 0) + eyeFrame.gazeX * eyeStrength);
+      if ((motionParamClaims.get('SowEyeBallX') ?? 0) < 1) {
+        params.SowEyeBallX = clampSowParam('SowEyeBallX', (params.SowEyeBallX ?? 0) + eyeFrame.gazeX * eyeStrength * (1 - (motionParamClaims.get('SowEyeBallX') ?? 0)));
       }
-      if ((motionParamClaims.get('SowEyeBallY') ?? 0) <= 0.02) {
-        params.SowEyeBallY = clampSowParam('SowEyeBallY', (params.SowEyeBallY ?? 0) + eyeFrame.gazeY * eyeStrength);
+      if ((motionParamClaims.get('SowEyeBallY') ?? 0) < 1) {
+        params.SowEyeBallY = clampSowParam('SowEyeBallY', (params.SowEyeBallY ?? 0) + eyeFrame.gazeY * eyeStrength * (1 - (motionParamClaims.get('SowEyeBallY') ?? 0)));
       }
     }
     this.lastEmotionBody = emotionFrame;
-    this.lastBonePose = new Map(boneDeltas);
-    this.boneDelta = this.skeleton
-      ? computeBonePose(this.skeleton, boneDeltas, ikTargets).delta
-      : new Map();
+    if (!editorActive && !this.scrubState && eyeActive && this.speechWeight > 0.005) {
+      const phrase = this.speechTime;
+      const weight = this.speechWeight * effectiveBodyStrength;
+      const nod = Math.max(0, Math.sin(phrase * 2.45 + 0.45 * Math.sin(phrase * 1.6))) ** 3;
+      const lean = Math.sin(phrase * 1.2) * Math.sin(phrase * 0.58);
+      params.SowAngleY = clampSowParam('SowAngleY', (params.SowAngleY ?? 0) + nod * 1.55 * weight * (1 - (motionParamClaims.get('SowAngleY') ?? 0)));
+      params.SowAngleZ = clampSowParam('SowAngleZ', (params.SowAngleZ ?? 0) + lean * 1.45 * weight * (1 - (motionParamClaims.get('SowAngleZ') ?? 0)));
+      params.SowBodyAngleY = clampSowParam('SowBodyAngleY', (params.SowBodyAngleY ?? 0) + 0.55 * nod * weight * (1 - (motionParamClaims.get('SowBodyAngleY') ?? 0)));
+    }
+    if (this.skeleton) {
+      const solved = computeBonePose(this.skeleton, boneDeltas, ikTargets);
+      this.displayedPose = solved.pose;
+      this.boneDelta = solved.delta;
+    } else {
+      this.displayedPose.clear();
+      this.boneDelta.clear();
+    }
     if (this.drivers.length > 0) {
       const frame: SowDriverFrame = {
         params,
@@ -2045,8 +2097,8 @@ export class SoWLiveRenderer {
       }
     }
     const sizeRef = Math.max(1, Math.max(this.modelW, this.modelH) / 900);
-    const rigSway = Math.max(0.1, Number(this.modelRig?.sway) || 1);
-    const rigBreath = Math.max(0.1, Number(this.modelRig?.breath) || 1);
+    const rigSway = Math.max(0, this.modelRig?.sway ?? 1);
+    const rigBreath = Math.max(0, this.modelRig?.breath ?? 1);
 
     
     const deepBreathCycle = Math.max(0, Math.sin(this.breathT * 0.14 - 1.0) - 0.72) * 2.5;
@@ -2070,10 +2122,11 @@ export class SoWLiveRenderer {
 
     const lagPhase = (bPhase + 0.92) % 1.0;
     const lagWave = lagPhase < 0.42 ? Math.sin((lagPhase / 0.42) * Math.PI * 0.5) : Math.cos(((lagPhase - 0.42) / 0.58) * Math.PI * 0.5);
-    const headBreathY = (lagWave - 0.5) * (1.35 + deepBreathCycle * 0.55) * sizeRef;
+    const headBreathY = (lagWave - 0.5) * (1.35 + deepBreathCycle * 0.55) * sizeRef * rigBreath;
     const idleScale = 1 - 0.7 * emotionWeight;
-    const driftX = (Math.sin(this.breathT * 0.24) * 0.85 + Math.sin(this.breathT * 0.12 + 1.2) * 0.45) * rigSway * (1 - 0.5 * emotionWeight);
-    const driftZ = (Math.sin(this.breathT * 0.18 + 0.8) * 1.15 + this.headGazeX * 1.55) * rigSway * (1 - 0.5 * emotionWeight);
+    const stillness = 0.25 + 0.75 * Math.sin(this.breathT * 0.19) ** 2;
+    const driftX = stillness * (Math.sin(this.breathT * 0.24) * 0.85 + Math.sin(this.breathT * 0.12 + 1.2) * 0.45) * rigSway * (1 - 0.5 * emotionWeight);
+    const driftZ = (stillness * Math.sin(this.breathT * 0.18 + 0.8) * 1.15 + this.headGazeX * 1.55) * rigSway * (1 - 0.5 * emotionWeight);
 
     const yawLimit = Math.max(1, Number(this.turnLimit ?? this.modelRig?.yaw) || 14);
     const pitchLimit = Math.max(1, Number(this.modelRig?.pitch) || 20);
@@ -2121,8 +2174,11 @@ export class SoWLiveRenderer {
         wind: (this.physics?.wind ?? 0) * 120,
       });
     }
+    const portrait = this.portraitBaseId ? this.maskIndex.get(this.portraitBaseId) : undefined;
+    const frame = { angleX, angleY, angleZ, breath, params, dt, blinkOpen };
+    if (portrait) this.deformLayer(portrait, frame);
     for (const rt of this.layers) {
-      this.deformLayer(rt, { angleX, angleY, angleZ, breath, params, dt, blinkOpen });
+      if (rt !== portrait) this.deformLayer(rt, frame);
     }
   }
 
@@ -2173,15 +2229,15 @@ export class SoWLiveRenderer {
     };
   }
 
-  private srtChainFor(id: string): Array<{ srt: LayerSRT; px: number; py: number }> {
-    const chain: Array<{ srt: LayerSRT; px: number; py: number }> = [];
+  private srtChainFor(id: string): Array<{ id: string; srt: LayerSRT; px: number; py: number }> {
+    const chain: Array<{ id: string; srt: LayerSRT; px: number; py: number }> = [];
     const seen = new Set<string>();
     let cur: string | undefined = id;
     while (cur && !seen.has(cur)) {
       seen.add(cur);
       const node: SowLayer | undefined = this.maskIndex.get(cur)?.def;
       if (!node) break;
-      chain.push({ srt: this.localSRT(cur), px: this.layerPivot(node)[0], py: this.layerPivot(node)[1] });
+      chain.push({ id: cur, srt: this.localSRT(cur), px: this.layerPivot(node)[0], py: this.layerPivot(node)[1] });
       cur = node.parent;
     }
     const self: SowLayer | undefined = this.maskIndex.get(id)?.def;
@@ -2193,7 +2249,7 @@ export class SoWLiveRenderer {
         fseen.add(fcur);
         const fnode: SowLayer | undefined = this.maskIndex.get(fcur)?.def;
         if (!fnode) break;
-        chain.push({ srt: this.localSRT(fcur), px: this.layerPivot(fnode)[0], py: this.layerPivot(fnode)[1] });
+        chain.push({ id: fcur, srt: this.localSRT(fcur), px: this.layerPivot(fnode)[0], py: this.layerPivot(fnode)[1] });
         fcur = fnode.parent;
       }
     }
@@ -2292,7 +2348,10 @@ export class SoWLiveRenderer {
     const isBrow = def.role === 'brow_L' || def.role === 'brow_R';
     const isNeckLayer = def.part === 'neck' || def.bone === 'neck';
     const neckRef = anchors?.neck_y ?? this.modelH * 0.42;
-    const isCombinedPortrait = isPortraitBaseLayer(def, this.modelPortrait, neckRef, this.modelH);
+    const isCombinedPortrait = def.id === this.portraitBaseId || (!this.portraitBaseId && isPortraitBaseLayer(def, this.modelPortrait, neckRef, this.modelH));
+    const torso = rt.boneId === 'spine' || def.id === 'torso' || def.part === 'torso';
+    const pinLower = !!anchors && (isCombinedPortrait || torso) && def.y + def.h > this.waistY;
+    const fadeStart = this.waistY - Math.max(12, (this.waistY - neckRef) * 0.42);
     const isDedicatedHeadLayer =
       def.group === 'head' ||
       def.group === 'hair_front' ||
@@ -2333,6 +2392,14 @@ export class SoWLiveRenderer {
       def.role === 'tears' ||
       def.role === 'sweat';
     const facialLocked = isFacialFeature && this.faceLockToHead;
+    const surface = isFacialFeature && !isCombinedPortrait && this.portraitBaseId ? this.maskIndex.get(this.portraitBaseId) : undefined;
+    const surfaceAngle = surface?.def.angle ?? 0;
+    const cosSurface = Math.cos(surfaceAngle);
+    const sinSurface = Math.sin(surfaceAngle);
+    const joined = this.splitPortrait && (def.part === 'head_base' || def.part === 'torso' || def.part === 'neck');
+    const sharedPose = joined || (this.portraitBaseId !== null && isCombinedPortrait);
+    const headPose = sharedPose ? this.boneDelta.get('head') : undefined;
+    const bodyPose = sharedPose ? this.boneDelta.get('spine') : undefined;
     const planeMode: Head25DParams['planeMode'] =
       group === 'hair_back'
         ? 'back'
@@ -2357,7 +2424,7 @@ export class SoWLiveRenderer {
           ? (params.SowEyeROpen ?? 1.0)
           : Math.min(params.SowEyeLOpen ?? 1.0, params.SowEyeROpen ?? 1.0);
 
-      const isBlinkingAnimation = this.blinkPhase > 0 || s.blinkOpen < 0.999;
+      const isBlinkingAnimation = !this.forcedEyeState && (this.blinkPhase > 0 || s.blinkOpen < 0.999);
       if (isBlinkingAnimation) {
         const v = Math.max(0, Math.min(1, s.blinkOpen));
         if (v >= 0.45) {
@@ -2366,13 +2433,14 @@ export class SoWLiveRenderer {
           eyeShiftY = 0.15 * eyeH * (1.0 - t);
         } else {
           const t = v / 0.45;
-          eyeScaleY = 1.0 - 0.7 * t;
+          eyeScaleY = 1.0 - 0.9 * t;
           eyeShiftY = 0.15 * eyeH * t;
         }
       }
     }
 
     const irisSide = def.role === 'iris_L' ? 'L' : def.role === 'iris_R' ? 'R' : '';
+    const separateGaze = isEye && this.layers.some(l=>l.def.mask===def.id && l.def.iris?.separateStates?.length);
     const irisMeta = def.iris;
     const irisRadiusPx = Math.max(2, Math.min(def.w, def.h) * (irisMeta?.radius ?? 0.3));
     const irisCx = def.x + (irisMeta?.cx ?? 0.5) * def.w;
@@ -2384,8 +2452,8 @@ export class SoWLiveRenderer {
       const rangeY = Math.max(1, Math.min(def.h * 0.16, def.h * 0.5 - irisRadiusPx * 0.82));
       const ballX = Math.max(-1, Math.min(1, (params.SowEyeBallX ?? 0) + this.livingGazeX));
       const ballY = Math.max(-1, Math.min(1, (params.SowEyeBallY ?? 0) - this.livingGazeY));
-      irisDX = ballX * rangeX;
-      irisDY = ballY * rangeY;
+      irisDX = ballX * (irisMeta?.separateStates?.length ? Math.min(rangeX,irisRadiusPx*.48) : rangeX);
+      irisDY = ballY * (irisMeta?.separateStates?.length ? Math.min(rangeY,irisRadiusPx*.32) : rangeY);
     }
 
     const mCx = this.rigGeo?.mouthCx ?? this.modelAnchors?.mouthCenter?.[0] ?? def.x + def.w / 2;
@@ -2464,13 +2532,13 @@ export class SoWLiveRenderer {
       }
 
       const skipRigidFaceDeform = isEye || isLid || isBrow || irisSide;
-      if (frameState && rt.weights[i] && !skipRigidFaceDeform) {
+      if (!surface && frameState && rt.weights[i] && !skipRigidFaceDeform) {
         const [dx, dy] = deformBasePoint(x, y, rt.weights[i], frameState);
         x = dx;
         y = dy;
       }
 
-      if (isEye && !irisSide && Math.abs(eyeScaleY - 1.0) < 0.25) {
+      if (isEye && !separateGaze && Math.abs(eyeScaleY - 1.0) < 0.25) {
         const pivotX = isEyeL && g ? g.pupilLCx : isEyeR && g ? g.pupilRCx : eyeCx;
         const pivotY = isEyeL && g ? g.pupilLCy : isEyeR && g ? g.pupilRCy : def.y + def.h / 2;
         const distCenter = Math.hypot(bx - pivotX, by - pivotY);
@@ -2504,12 +2572,19 @@ export class SoWLiveRenderer {
       }
 
       for (const link of srtChain) {
+        if (surface && link.id === surface.def.id) break;
         const r = this.applySRT(x, y, link.srt, link.px, link.py);
         x = r[0];
         y = r[1];
       }
 
-      if (rt.boneId) {
+      if (sharedPose && (headPose || bodyPose)) {
+        const blend = rt.weights[i]?.headSplit ?? 1;
+        const [tx, ty] = bodyPose ? applyAffine(bodyPose, x, y) : [x, y];
+        const [hx, hy] = headPose ? applyAffine(headPose, x, y) : [tx, ty];
+        x = tx + (hx - tx) * blend;
+        y = ty + (hy - ty) * blend;
+      } else if (!surface && rt.boneId) {
         const upper = this.boneDelta.get(rt.boneId);
         if (upper) {
           const [ux, uy] = applyAffine(upper, x, y);
@@ -2560,8 +2635,32 @@ export class SoWLiveRenderer {
         y = centerY + dx * sa + dy * ca - byOff * 5.5 * sizeRef;
       }
 
+      if (surface) {
+        const { cols, rows, packed, def: base } = surface;
+        const dx = x - base.x - base.w / 2;
+        const dy = y - base.y - base.h / 2;
+        const u = (0.5 + (dx * cosSurface + dy * sinSurface) / base.w) * (cols - 1);
+        const v = (0.5 + (dy * cosSurface - dx * sinSurface) / base.h) * (rows - 1);
+        const col = Math.max(0, Math.min(cols - 2, Math.floor(u)));
+        const row = Math.max(0, Math.min(rows - 2, Math.floor(v)));
+        const du = u - col;
+        const dv = v - row;
+        const second = du + dv > 1;
+        const a = 4 * (row * cols + col + (second ? cols + 1 : 0));
+        const b = a + (second ? -4 : 4);
+        const c = a + (second ? -4 : 4) * cols;
+        const wb = second ? 1 - du : du;
+        const wc = second ? 1 - dv : dv;
+        const wa = 1 - wb - wc;
+        rt.packed[i * 4] = packed[a] * wa + packed[b] * wb + packed[c] * wc;
+        rt.packed[i * 4 + 1] = packed[a + 1] * wa + packed[b + 1] * wb + packed[c + 1] * wc;
+        rt.packed[i * 4 + 2] = rt.uv[i * 2];
+        rt.packed[i * 4 + 3] = rt.uv[i * 2 + 1];
+        continue;
+      }
+
       if (isDedicatedHeadLayer) {
-        const headW = isCombinedPortrait || isNeckLayer || facialLocked ? (rt.weights[i]?.headSplit ?? 1) : 1;
+        const headW = joined || isCombinedPortrait || isNeckLayer || facialLocked ? (rt.weights[i]?.headSplit ?? 1) : 1;
         if (headW > 0.001) {
           const [hx25, hy25] = deformHead25D(x, y, {
             headCx,
@@ -2582,9 +2681,10 @@ export class SoWLiveRenderer {
         }
       }
 
-      if (weight !== 1) {
-        x = bx + (x - bx) * weight;
-        y = by + (y - by) * weight;
+      const influence = pinLower ? weight * (1 - sstep(fadeStart, this.waistY, by)) : weight;
+      if (influence !== 1) {
+        x = bx + (x - bx) * influence;
+        y = by + (y - by) * influence;
       }
 
       const scale = this.baseScale * this.user.scale;
@@ -2825,7 +2925,7 @@ export class SoWLiveRenderer {
     gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
 
-  private setupStencil(mask: SoWLiveLayerRuntime, invert: boolean, state: SowEyeStateId | null = null): void {
+  private setupStencil(mask: SoWLiveLayerRuntime, invert: boolean, state: SowEyeStateId | null = null, scleraOnly = false): void {
     const gl = this.gl;
     if (!gl || !this.program) return;
     gl.disable(gl.BLEND);
@@ -2840,7 +2940,7 @@ export class SoWLiveRenderer {
     const maskTexture = state ? this.pickEyeTextureForState(mask, state) : mask.texture;
     gl.bindTexture(gl.TEXTURE_2D, maskTexture);
     gl.uniform1f(this.locAlpha, 1);
-    gl.uniform1f(this.locCutout, 1);
+    gl.uniform1f(this.locCutout, scleraOnly ? 2 : 1);
     gl.uniform1f(this.locFaceMode, 0);
     const smw = Math.max(1, this.modelW);
     const smh = Math.max(1, this.modelH);
@@ -2895,9 +2995,9 @@ export class SoWLiveRenderer {
       const role = rt.def.role;
       const irisSide = role === 'iris_L' ? 'L' : role === 'iris_R' ? 'R' : '';
       const irisDraw = irisSide
-        ? resolveIrisDrawState(irisSide === 'L' ? this.eyeDrawL : this.eyeDrawR)
+        ? resolveIrisDrawState(irisSide === 'L' ? this.eyeDrawL : this.eyeDrawR,rt.def.iris?.separateStates)
         : null;
-      if (irisSide && (!irisDraw || irisDraw.visible <= 0.01)) continue;
+      if (irisSide && (this.previewHideIrises || !irisDraw || irisDraw.visible <= 0.01)) continue;
       const irisVisibility = irisDraw?.visible ?? 1;
       let needMask = typeof rt.def.mask === 'string' && rt.def.mask ? rt.def.mask : null;
       if (!needMask) {
@@ -2925,7 +3025,7 @@ export class SoWLiveRenderer {
       const maskKey = needMask ? `${needMask}:${rt.def.maskInvert ? 1 : 0}:${irisMaskState || ''}` : null;
       if (maskRt && maskRt !== rt) {
         if (this.activeMask !== maskKey) {
-          this.setupStencil(maskRt, !!rt.def.maskInvert, irisMaskState);
+          this.setupStencil(maskRt, !!rt.def.maskInvert, irisMaskState, !!irisMaskState && !!rt.def.iris?.separateStates?.length);
           this.activeMask = maskKey;
         }
       } else if (this.activeMask !== null) {
@@ -3074,19 +3174,12 @@ export class SoWLiveRenderer {
 
   scrubMotion(motion: SowMotionFile, time: number): void {
     this.scrubState = { motion, time: Math.max(0, time) };
-    this.mixer.stopAll();
-    this.clearScrubWeights();
+    this.motionRequest++;
+    this.mixer.clear();
   }
 
   clearScrub(): void {
     this.scrubState = null;
-  }
-
-  private clearScrubWeights(): void {
-    for (const a of (this.mixer as unknown as { active: Array<{ weight: number; target: number }> }).active) {
-      a.weight = 0;
-      a.target = 0;
-    }
   }
 
   private handleMotionEvent(id: string, value: string): void {

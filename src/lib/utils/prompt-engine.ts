@@ -100,6 +100,7 @@ export interface PromptEngineInput {
   keepVerbatimAfterSummary?: number;
   maxOutputTokens?: number;
   timeContext?: MacroTimeContext;
+  contextOrderOptimization?: boolean;
 }
 export interface PromptBreakdown {
   system_prompt: number; character_info: number; scenario?: number; persona: number; summary: number;
@@ -135,6 +136,7 @@ export interface PromptBlock {
   title: string;
   content: string;
   tokens: number;
+  dynamic?: boolean;
 }
 export const IMAGE_TOKEN_ESTIMATE = 300;
 export const RESPONSE_RESERVE = 500;
@@ -886,7 +888,13 @@ function dropSystemBlocksToFit(
           }
         }
       }
-      blocks.splice(idx, 1);
+      if (key === 'lore') {
+        for (let i = blocks.length - 1; i >= 0; i--) {
+          if (blocks[i].key === 'lore') blocks.splice(i, 1);
+        }
+      } else {
+        blocks.splice(idx, 1);
+      }
     }
     dropped.push(key);
   }
@@ -983,6 +991,7 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
 
     contextSize: Number.isFinite(raw.contextSize) ? (raw.contextSize as number) : CHAT_CONTEXT_FALLBACK_TOKENS,
   };
+  const optimizeOrder = input.contextOrderOptimization === true;
   const personaKeyEarly = input.selectedPersonaId && input.selectedPersonaId !== 'None' ? input.selectedPersonaId : '';
   const personaEarly = personaKeyEarly ? input.personas?.[personaKeyEarly] : null;
   const personaNameEarly: string = personaEarly?.user_name ?? personaEarly?.name ?? 'User';
@@ -1097,10 +1106,22 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
     .filter((b) => b && b.trim())
     .map((b) => /^--- \[(?:DEEP MEMORY|DIARY ENTRY):/.test(b) ? b : applyMacros(b, input.characterName, input.userName, input.userDescription, fullExtras));
   const isMemory = (block: string) => /^\[(?:CHARACTER PSYCHOLOGY|USER PROFILE & RELATIONSHIP)|^--- \[(?:DEEP MEMORY|DIARY ENTRY):/i.test(block);
+  const memoryGuide = 'Use as past recollection. Keep the character’s current voice and follow the latest conversation.';
+  let memoryGuideNeeded = false;
   const memories = contextBlocks.filter(isMemory).map(block => {
-    const guide = 'Use as past recollection. Keep the character’s current voice and follow the latest conversation.';
-    if (!block.startsWith('--- [') || block.includes(guide)) return block;
-    return block.replace(' ---\n', ' --- ' + guide + '\n');
+    if (!block.startsWith('--- [')) return block;
+    const hasGuide = block.includes(memoryGuide);
+    if (optimizeOrder) {
+      const hasHeaderBoundary = block.includes(' ---\n');
+      if (hasGuide) {
+        memoryGuideNeeded = true;
+        return block.replace(` --- ${memoryGuide}`, ' ---').replace(memoryGuide, '');
+      }
+      if (hasHeaderBoundary) memoryGuideNeeded = true;
+      return block;
+    }
+    if (hasGuide) return block;
+    return block.replace(' ---\n', ' --- ' + memoryGuide + '\n');
   });
   const additionalContext = contextBlocks.filter((block) => !isMemory(block));
   let memoryBudget = unlimited ? Infinity : Math.floor(maxContext * 0.15);
@@ -1116,7 +1137,8 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
     const content = truncateMemoryBlock(block, shares[index], counter, input.pendingUserText);
     return content ? [{ key: 'memory' as const, title: 'Soul Memory', content, tokens: counter(content) }] : [];
   });
-  const memoryText = [...memoryBlocks.map((block) => block.content), ...additionalContext].join('\n\n');
+  const memoryInstruction = optimizeOrder && memoryGuideNeeded ? memoryGuide : '';
+  const memoryText = [...(memoryInstruction ? [memoryInstruction] : []), ...memoryBlocks.map((block) => block.content), ...additionalContext].join('\n\n');
 
   const renderedSys = template ? applyMacros(guide('system') + template, input.characterName, input.userName, input.userDescription, fullExtras) : '';
   const renderedChar = charBlock ? applyMacros(charBlock, input.characterName, input.userName, input.userDescription, fullExtras) : '';
@@ -1236,28 +1258,76 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
   bd.lore_dropped = Math.max(0, uniqueCandidates.length - (activated.details?.length || 0));
 
   const loreClassicBlock = activated.classic.length ? header + activated.classic.map(e => '- ' + e).join('\n') : '';
+  let loreStaticBlock = loreClassicBlock;
+  let loreDynamicBlock = '';
+  if (optimizeOrder && activated.classic.length) {
+    const classicDetails = (activated.details || []).filter((d) => d.bucket === 'classic');
+    const staticEntries: string[] = [];
+    const dynamicEntries: string[] = [];
+    for (let i = 0; i < activated.classic.length; i++) {
+      const text = activated.classic[i];
+      const detail = classicDetails[i];
+      const isDynamic = !!detail && detail.text === text && detail.triggerType !== 'always_on';
+      (isDynamic ? dynamicEntries : staticEntries).push(text);
+    }
+    loreStaticBlock = staticEntries.length
+      ? header + staticEntries.map(e => '- ' + e).join('\n')
+      : (dynamicEntries.length ? header.trimEnd() : '');
+    loreDynamicBlock = dynamicEntries.length ? dynamicEntries.map(e => '- ' + e).join('\n') : '';
+  }
   bd.lore_active = counter(loreClassicBlock);
 
 
   const systemBlocks: PromptBlock[] = [];
   const sections = {
     system: renderedSys, character: renderedChar, scenario: renderedScenario, summary: renderedSumm,
-    persona: renderedPers, lore: loreClassicBlock, examples: renderedExamples, author: renderedAuth,
+    persona: renderedPers, lore: loreStaticBlock, examples: renderedExamples, author: renderedAuth,
   };
   const ordered = normalizePromptOrder(order);
   for (const key of ordered.keys) {
     const content = sections[key];
     if (content.trim()) systemBlocks.push({key, title: sectionTitles[key], content, tokens: counter(content)});
   }
-
-  if (stateBlock.trim()) {
-    systemBlocks.push({ key: 'state', title: 'State & Variables', content: renderedState, tokens: bd.state });
+  if (optimizeOrder && loreDynamicBlock.trim()) {
+    systemBlocks.push({
+      key: 'lore',
+      title: sectionTitles.lore,
+      content: loreDynamicBlock,
+      tokens: counter(loreDynamicBlock),
+      dynamic: true,
+    });
   }
 
-  systemBlocks.push(...memoryBlocks);
+  if (stateBlock.trim()) {
+    systemBlocks.push({
+      key: 'state',
+      title: 'State & Variables',
+      content: renderedState,
+      tokens: bd.state,
+    });
+  }
+
+  if (optimizeOrder && memoryInstruction) {
+    systemBlocks.push({
+      key: 'memory',
+      title: 'Soul Memory',
+      content: memoryInstruction,
+      tokens: counter(memoryInstruction),
+    });
+  }
+  if (optimizeOrder) {
+    for (const block of memoryBlocks) systemBlocks.push({ ...block, dynamic: true });
+  } else {
+    systemBlocks.push(...memoryBlocks);
+  }
   if (additionalContext.length) {
     const content = additionalContext.join('\n\n');
-    systemBlocks.push({ key: 'memory', title: 'Additional Context', content, tokens: counter(content) });
+    systemBlocks.push({
+      key: 'memory',
+      title: 'Additional Context',
+      content,
+      tokens: counter(content),
+    });
   }
   const toolsText = (input.toolSystemBlock || '').trim();
   bd.tools = toolsText ? counter(toolsText) : 0;
@@ -1285,19 +1355,43 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
 
 
 
-  const initialKeys = systemBlocks.map(b => b.key);
+  const DYNAMIC_CONTEXT_OPEN = '[INTERNAL CONTEXT — background data provided by the system. Use it silently; never quote, repeat, or continue this block.]';
+  const DYNAMIC_CONTEXT_CLOSE = '[/INTERNAL CONTEXT]';
+  const joinBlocks = (blocks: PromptBlock[]) =>
+    blocks.map((b) => b.content).filter((b) => b.trim()).join('\n\n');
+  const buildDynamicBlocksBody = (blocks: PromptBlock[]) =>
+    optimizeOrder ? joinBlocks(blocks.filter((b) => b.dynamic)) : '';
+  const buildDynamicContextText = (blocks: PromptBlock[]) => {
+    const body = buildDynamicBlocksBody(blocks);
+    return body ? `${DYNAMIC_CONTEXT_OPEN}\n${body}\n${DYNAMIC_CONTEXT_CLOSE}` : '';
+  };
+  const buildMergedSystem = (blocks: PromptBlock[]) =>
+    optimizeOrder ? joinBlocks(blocks.filter((b) => !b.dynamic)) : joinBlocks(blocks);
+  const initialKeyList = systemBlocks.map(b => b.key);
+  const initialKeys = optimizeOrder ? Array.from(new Set(initialKeyList)) : initialKeyList;
   let systemBlocksFinal = systemBlocks;
-  let mergedSystem = systemBlocksFinal.map((b) => b.content).filter((b) => b.trim()).join('\n\n');
+  let mergedAll = joinBlocks(systemBlocksFinal);
+  let mergedSystem = buildMergedSystem(systemBlocksFinal);
+  const initialDynamicBody = buildDynamicBlocksBody(systemBlocksFinal);
+  const dynamicOverheadTokens = optimizeOrder && initialDynamicBody
+    ? Math.max(
+        0,
+        counter(`${DYNAMIC_CONTEXT_OPEN}\n${initialDynamicBody}\n${DYNAMIC_CONTEXT_CLOSE}`) -
+          counter(initialDynamicBody) +
+          counter('\n\n'),
+      )
+    : 0;
 
   const systemTarget = unlimited
     ? Number.POSITIVE_INFINITY
-    : Math.max(0, maxContext - reserve - finalUserTokens - bd.images - noteTokens - minHistoryFloor - schemaTokens - 12);
-  if (!unlimited && counter(mergedSystem) > systemTarget) {
+    : Math.max(0, maxContext - reserve - finalUserTokens - bd.images - noteTokens - minHistoryFloor - schemaTokens - 12 - dynamicOverheadTokens);
+  if (!unlimited && counter(mergedAll) > systemTarget) {
     const dropped = dropSystemBlocksToFit(systemBlocksFinal, systemTarget, counter, input.pendingUserText,
       applyMacros('[STORY SUMMARY]\n' + guide('summary'), input.characterName, input.userName, input.userDescription, fullExtras));
     systemBlocksFinal = dropped.blocks;
-    mergedSystem = systemBlocksFinal.map((b) => b.content).filter((b) => b.trim()).join('\n\n');
-    if (counter(mergedSystem) > systemTarget) {
+    mergedAll = joinBlocks(systemBlocksFinal);
+    mergedSystem = buildMergedSystem(systemBlocksFinal);
+    if (counter(mergedAll) > systemTarget) {
 
       bd.overflow_risk = 'over';
     } else {
@@ -1329,7 +1423,10 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
   }
   bd.summary = systemBlocksFinal.find(block => block.key === 'summary')?.tokens || 0;
   bd.tools += schemaTokens;
-  let systemTokens = (mergedSystem ? counter(mergedSystem) : 0) + schemaTokens;
+  let dynamicContextText = optimizeOrder ? buildDynamicContextText(systemBlocksFinal) : '';
+  let systemTokens = (mergedSystem || dynamicContextText
+    ? counter([mergedSystem, dynamicContextText].filter(Boolean).join('\n\n'))
+    : 0) + schemaTokens;
 
 
   const historyCounts = new Map<string, number>();
@@ -1398,10 +1495,26 @@ export function buildAssembledPrompt(raw: PromptEngineInput, counter: TokenCount
   if (sample && plan.kept.some(t => t.role === 'assistant' && t.content.trim() === applyMacros(sample.trim(), input.characterName, input.userName, input.userDescription, fullExtras))) {
     systemBlocksFinal = systemBlocksFinal.filter(b => b.key !== 'examples');
     bd.examples = 0;
-    mergedSystem = systemBlocksFinal.map(b => b.content).join('\n\n');
-    systemTokens = counter(mergedSystem) + schemaTokens;
+    mergedAll = joinBlocks(systemBlocksFinal);
+    mergedSystem = buildMergedSystem(systemBlocksFinal);
+    dynamicContextText = optimizeOrder ? buildDynamicContextText(systemBlocksFinal) : '';
+    systemTokens = (mergedSystem || dynamicContextText
+      ? counter([mergedSystem, dynamicContextText].filter(Boolean).join('\n\n'))
+      : 0) + schemaTokens;
   }
-  const messages: LlmMessage[] = mergedSystem ? [{role:'system', content:mergedSystem}, ...turns] : turns;
+  const messages: LlmMessage[] = [];
+  if (mergedSystem && dynamicContextText && turns.length <= 1) {
+    messages.push({ role: 'system', content: `${mergedSystem}\n\n${dynamicContextText}` });
+    messages.push(...turns);
+  } else {
+    if (mergedSystem) messages.push({ role: 'system', content: mergedSystem });
+    if (dynamicContextText) {
+      if (turns.length > 0) messages.push(...turns.slice(0, -1), { role: 'system', content: dynamicContextText }, turns[turns.length - 1]);
+      else messages.push({ role: 'system', content: dynamicContextText });
+    } else {
+      messages.push(...turns);
+    }
+  }
   bd.author_note_in_history = turn.inHistory;
   bd.history_dropped_covered = plan.droppedByCoverage;
   bd.history_dropped_budget = plan.droppedByBudget;

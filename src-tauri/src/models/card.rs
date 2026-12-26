@@ -65,6 +65,39 @@ pub struct ChubSearchResult {
     pub total_count: u64,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ChubTagItem {
+    pub name: String,
+    #[serde(default)]
+    pub project_count: u64,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct BotbooruTagItem {
+    pub name: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub project_count: u64,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct BotbooruAccount {
+    #[serde(default)]
+    pub id: Option<u64>,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub show_nsfw: bool,
+    #[serde(default)]
+    pub show_nsfl: bool,
+    #[serde(default)]
+    pub use_tag_weights: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct BotbooruAuthResult {
+    pub token: String,
+    #[serde(default)]
+    pub account: BotbooruAccount,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SoulRegistryEntry {
     #[serde(default)]
     pub name: String,

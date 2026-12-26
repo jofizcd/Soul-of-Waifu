@@ -176,6 +176,10 @@
     }
     personaAvatarInput?.click();
   }
+  const tokenText = (text: string | null | undefined) =>
+    `${tokenStore.approximate(text) ? '≈' : ''}${tokenStore.count(text)}`;
+  const tokenHint = (text: string | null | undefined) =>
+    tokenStore.approximate(text) ? i18n.t.common.approxHint : undefined;
 </script>
 <div class="h-full flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] overflow-hidden font-sans">
   <header
@@ -463,8 +467,9 @@
           <div class="flex items-center gap-2 self-start sm:self-auto">
             <span
               class="px-2.5 py-1 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-bright)] border border-[var(--accent-glow)] text-[11px] font-mono font-semibold"
+              title={tokenHint(personaDescription)}
             >
-              {tokenStore.count(personaDescription)} {i18n.t.editorPersonas.tokens}
+              {tokenText(personaDescription)} {i18n.t.editorPersonas.tokens}
             </span>
           </div>
         </div>

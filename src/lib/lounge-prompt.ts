@@ -103,6 +103,8 @@ export interface LoungePromptInput {
   keepVerbatimAfterSummary?: number;
   allowPass?: boolean;
   turn?: LoungeTurnFrame;
+  contextOrderOptimization?: boolean;
+  tokenCounter?: (text: string) => number;
 }
 
 export function isMessageVisibleTo(
@@ -297,7 +299,8 @@ export function buildLoungePrompt(input: LoungePromptInput): AssembledPrompt {
     summaryCoverageSeq,
     keepVerbatimAfterSummary: input.keepVerbatimAfterSummary,
     timeContext,
-  });
+    contextOrderOptimization: input.contextOrderOptimization === true,
+  }, input.tokenCounter);
 }
 
 export function buildRelationLine(selfAlias: string, relations: { target: string; sentiment: string; notes: { text: string }[] }[]): string {

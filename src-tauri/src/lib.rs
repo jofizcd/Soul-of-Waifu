@@ -233,8 +233,12 @@ pub fn run() {
             commands::cards::import_soul_stage,
             commands::cards::export_soul_stage,
             commands::cards::search_chub_cards,
+            commands::cards::search_chub_tags,
             commands::cards::download_chub_card,
             commands::cards::search_botbooru_cards,
+            commands::cards::search_botbooru_tags,
+            commands::cards::botbooru_me,
+            commands::cards::botbooru_set_show_nsfw,
             commands::cards::search_botbooru_lorebooks,
             commands::cards::download_botbooru_lorebook,
             commands::cards::import_card_from_url,
@@ -259,11 +263,7 @@ pub fn run() {
             commands::companion::set_companion_tray_lang,
             commands::companion::set_companion_always_on_top,
             commands::companion::set_companion_window_size,
-            commands::companion::companion_speak_now,
-            commands::companion::companion_toggle_voice,
-            commands::companion::companion_take_screenshot,
             commands::companion::companion_get_system_info,
-            commands::companion::companion_media_control,
             commands::companion::companion_get_idle_ms,
             commands::companion::companion_get_cursor_pos,
             commands::voice::acquire_voice_owner,
@@ -485,6 +485,9 @@ pub fn run() {
                     tauri::WindowEvent::Destroyed => CompanionWindowSignal::Destroyed,
                     _ => CompanionWindowSignal::Other,
                 };
+                if csignal == CompanionWindowSignal::Destroyed {
+                    crate::commands::companion::clear_active_companion_character();
+                }
                 match companion_window_event_action(window.label(), csignal) {
                     CompanionWindowEventAction::AskOverlayToClose => {
                         if let tauri::WindowEvent::CloseRequested { api, .. } = event {

@@ -1218,6 +1218,8 @@ export function projectToEntries(project: SowStudioProject): ProjectFileEntry[] 
     parts: project.parts || [],
     framing: project.framing,
     portrait: project.portrait === true,
+    eyePatchVersion: project.eyePatchVersion,
+    irisPatchVersion: project.irisPatchVersion,
     autoRig: project.autoRig,
     useSkinPatch: project.useSkinPatch !== false,
     isManualRig: project.isManualRig === true,
@@ -1328,6 +1330,7 @@ async function parseProjectMeta(metaBlob: Blob, entries: Map<string, Blob>): Pro
       const radius = Number(iris.radius);
       if (Number.isFinite(cx) && Number.isFinite(cy) && Number.isFinite(radius)) {
         layer.iris = {
+          separateStates: Array.isArray(iris.separateStates) ? iris.separateStates.filter(v=>v==="half"||v==="sad") : undefined,
           cx: Math.max(0, Math.min(1, cx)),
           cy: Math.max(0, Math.min(1, cy)),
           radius: Math.max(0.02, Math.min(1, radius)),
@@ -1512,6 +1515,8 @@ async function parseProjectMeta(metaBlob: Blob, entries: Map<string, Blob>): Pro
   if (raw.camera === 'full' || raw.camera === 'bust' || raw.camera === 'face') project.framing = raw.camera;
   else if (raw.framing === 'full' || raw.framing === 'bust' || raw.framing === 'face') project.framing = raw.framing;
   if (raw.portrait === true) project.portrait = true;
+  if (typeof raw.eyePatchVersion === 'number') project.eyePatchVersion = raw.eyePatchVersion;
+  if (typeof raw.irisPatchVersion === 'number') project.irisPatchVersion = raw.irisPatchVersion;
   if (raw.autoRig && typeof raw.autoRig === 'object') project.autoRig = raw.autoRig as SowPortraitInfo;
   if (typeof raw.useSkinPatch === 'boolean') project.useSkinPatch = raw.useSkinPatch;
   if (raw.isManualRig === true) project.isManualRig = true;

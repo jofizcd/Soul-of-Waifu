@@ -1,6 +1,7 @@
 <script lang="ts">
   import { theme } from '../../stores/theme.svelte';
   import NoelSprig from '../common/NoelSprig.svelte';
+  import ModelQuickMenu from './ModelQuickMenu.svelte';
   import { memoryTasks } from '../../utils/memory-limits';
   import { promptText } from '../../i18n/prompt-system';
   import { i18n } from '../../i18n/translations.svelte';
@@ -227,46 +228,15 @@
     if (!name) return;
     sow_toast(tModels.dlCancelled.replace('{name}', name), tModels.toastDlManager, 'info', 2000);
   }
-  let sidebarStarting = $state(false);
-  async function handleEnginePanelClick() {
-    const st = modelsStore.serverStatus.status;
-    if (st === 'starting' || sidebarStarting) return;
-    if (st === 'running') {
-      nav.setTab('models');
-      return;
-    }
-    if (!modelsStore.isEngineInstalled) {
-      sow_toast(
-        i18n.t.settings.llm.engine.notInstalled.replace('{key}', modelsStore.engineKey),
-        tModels.toastHub,
-        'warning',
-        5000,
-      );
-      nav.setTab('models');
-      return;
-    }
-    const def =
-      modelsStore.models.find((m) => m.id === modelsStore.selectedModelId) ??
-      modelsStore.models.find((m) => m.isLoaded) ??
-      modelsStore.models[0];
-    if (!def) {
-      nav.setTab('models');
-      return;
-    }
-    const target = def.fullPath || def.fileName;
-    sidebarStarting = true;
-    sow_toast(`${def.fileName}: ${tModels.engineStarting}`, tModels.toastHub, 'info', 2500);
-    try {
-      await modelsStore.startServer(target);
-      await modelsStore.refreshModels();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      sow_toast(tModels.launchFailed.replace('{msg}', msg), tModels.toastHub, 'error', 5000);
-      nav.setTab('models');
-    } finally {
-      sidebarStarting = false;
-    }
+  let quickMenuOpen = $state(false);
+  let enginePanelEl = $state<HTMLButtonElement | null>(null);
+  function toggleQuickMenu() {
+    quickMenuOpen = !quickMenuOpen;
   }
+  $effect(() => {
+    void mode;
+    quickMenuOpen = false;
+  });
   function handleGlobalKey(e: KeyboardEvent) {
     const mod = e.ctrlKey || e.metaKey;
     if (!mod || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'b') return;
@@ -374,10 +344,16 @@
             </span>
           {/if}
 <button
+        bind:this={enginePanelEl}
         type="button"
-        onclick={handleEnginePanelClick}
+        onclick={toggleQuickMenu}
+        aria-haspopup="dialog"
+        aria-expanded={quickMenuOpen}
         use:tooltip={{ text: engineTooltip, position: 'right' }}
-        class="w-[185px] p-2.5 rounded-xl bg-white/[0.02] border border-white/[0.05] flex flex-col gap-1 text-xs cursor-pointer hover:bg-white/[0.05] transition-colors"
+        class="w-[185px] p-2.5 rounded-xl border flex flex-col gap-1 text-xs cursor-pointer transition-colors
+               {quickMenuOpen
+                 ? 'bg-white/[0.07] border-[var(--accent-glow)]'
+                 : 'bg-white/[0.02] border-white/[0.05] hover:bg-white/[0.05]'}"
       >
         <div class="flex items-center justify-center gap-1.5 text-[10.5px] min-h-[15px]">
           {#key genIcon && !genIconFailed ? genIcon : 'none'}
@@ -524,17 +500,24 @@
         </button>
       {/if}
       <button
+        bind:this={enginePanelEl}
         type="button"
-        onclick={handleEnginePanelClick}
+        onclick={toggleQuickMenu}
+        aria-haspopup="dialog"
+        aria-expanded={quickMenuOpen}
         use:tooltip={{ text: engineTooltip, position: 'right' }}
         aria-label={i18n.t.sidebar.engine.statusAria}
-        class="w-11 h-11 rounded-xl flex items-center justify-center hover:bg-white/[0.05] transition-colors cursor-pointer"
+        class="w-11 h-11 rounded-xl flex items-center justify-center transition-colors cursor-pointer
+               {quickMenuOpen ? 'bg-white/[0.07]' : 'hover:bg-white/[0.05]'}"
       >
         <span class="w-2.5 h-2.5 rounded-full transition-colors duration-500 {statusDotClass}"></span>
       </button>
     </div>
   {/if}
 </aside>
+{#if quickMenuOpen && enginePanelEl}
+  <ModelQuickMenu anchor={enginePanelEl} onclose={() => (quickMenuOpen = false)} />
+{/if}
 <style>
   .sidebar-nav-btn:not(.active):hover {
     background-color: var(--sidebar-hover) !important;

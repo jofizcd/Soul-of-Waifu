@@ -19,6 +19,10 @@
     getLorebooksRegistry,
     getScenesRegistry,
     downloadGatewayBytes,
+    botbooruMe,
+    botbooruSetShowNsfw,
+    getApiKeys,
+    saveApiKeys,
     isTauri,
   } from '../../ipc';
   import { parsePngChunks } from '../../cards';
@@ -26,12 +30,16 @@
   import { tooltip } from '../../utils/tooltip';
   import { i18n } from '../../i18n/translations.svelte';
   import SowSelect from '../ui/SowSelect.svelte';
+  import TagPicker from '../ui/TagPicker.svelte';
   import EditorNavItem from '../ui/EditorNavItem.svelte';
   import CharaVaultCatalog from './CharaVaultCatalog.svelte';
+  import BotbooruAccountModal from '../modals/BotbooruAccountModal.svelte';
   import type {
     SoulRegistryEntry,
     SharedLorebookEntry,
     SharedSceneEntry,
+    BotbooruAccount,
+    BotbooruAuthResult,
   } from '../../types/contracts';
   import {
     Globe,
@@ -43,6 +51,7 @@
     ShieldAlert,
     RefreshCw,
     Compass,
+    UserRound,
   } from 'lucide-svelte';
   type GatewayTab = 'soul' | 'chub' | 'botbooru' | 'botbooruLore' | 'charavault' | 'charavaultLore' | 'lore' | 'scenes';
   let activeTab = $state<GatewayTab>('soul');
@@ -56,70 +65,27 @@
   let nsfwEnabled = $state(
     typeof localStorage !== 'undefined' ? localStorage.getItem('sow_hub_nsfw') === 'true' : false,
   );
-  let selectedTag = $state('');
   let selectedSort = $state('popular');
-  const tagsList = [
-    '',
-    'Anime',
-    'Fantasy',
-    'Romance',
-    'Adventure',
-    'Sci-Fi',
-    'Horror',
-    'Comedy',
-    'Drama',
-    'Mystery',
-    'Slice of Life',
-    'Cyberpunk',
-    'School',
-    'RPG',
-    'Magic',
-    'Action',
-    'Wholesome',
-    'Yandere',
-    'Tsundere',
-    'OC',
-    'Female',
-    'Male',
-  ];
+  let chubIncludeTags = $state<string[]>([]);
+  let chubExcludeTags = $state<string[]>([]);
   const sortOptions = ['popular', 'default', 'trending', 'rating', 'new', 'favorites'];
-  let selectedBotbooruTag = $state('');
-  let selectedBotbooruSort = $state('popular');
-  const botbooruTagsList = [
-    '',
-    'Female',
-    'Male',
-    'Anime',
-    'Fantasy',
-    'Romance',
-    'Adventure',
-    'Sci-Fi',
-    'Horror',
-    'Comedy',
-    'Drama',
-    'Mystery',
-    'Cyberpunk',
-    'RPG',
-    'School',
-    'Action',
-    'Monster Girl',
-    'Furry',
-    'OC',
-    'Game Character',
-    'Yandere',
-    'Tsundere',
-    'Milf',
-    'Goth',
-    'Femboy',
-    'Wholesome',
-  ];
-  const botbooruSortOptions = [
-    'popular',
-    'new',
-    'views',
-    'favorites',
-    'random',
-  ];
+  let botbooruIncludeTags = $state<string[]>([]);
+  let botbooruExcludeTags = $state<string[]>([]);
+  let selectedBotbooruSort = $state('downloads');
+  let selectedBotbooruWindow = $state('all');
+  let selectedBotbooruCuratedSort = $state('recent');
+  let botbooruToken = $state('');
+  let botbooruAccount = $state<BotbooruAccount | null>(null);
+  let botbooruAccountOpen = $state(false);
+  let botbooruNsfwEnabled = $state(
+    typeof localStorage !== 'undefined' ? localStorage.getItem('sow_hub_botbooru_nsfw') === 'true' : false,
+  );
+  const botbooruNsfwActive = $derived(botbooruNsfwEnabled && !!botbooruAccount?.show_nsfw);
+  const botbooruHasTimeWindow = $derived(['favorites', 'views', 'downloads'].includes(selectedBotbooruSort));
+  const botbooruIsCurated = $derived(selectedBotbooruSort === 'curated');
+  const botbooruSortOptions = ['latest', 'curated', 'random', 'favorites', 'views', 'downloads'];
+  const botbooruTimeWindowOptions = ['day', 'week', 'month', 'all'];
+  const botbooruCuratedSortOptions = ['recent', 'score', 'followed', 'random'];
   let selectedBotbooruLoreSort = $state('popular');
   const botbooruLoreSortOptions = ['popular', 'new', 'views', 'favorites'];
   let soulEntries = $state<SoulRegistryEntry[]>([]);
@@ -310,6 +276,7 @@
     if (contentScroll) contentScroll.scrollTop = 0;
     if (tab === 'soul' && soulEntries.length === 0 && !soulLoading && !soulError) void loadSoul();
     if (tab === 'chub' && !chubSearched && !isChubLoading) void performChubSearch();
+    if (tab === 'botbooru' && !botbooruAccount) void ensureBotbooruAccount();
     if (tab === 'botbooru' && !botbooruSearched && !isBotbooruLoading) void performBotbooruSearch();
     if (tab === 'botbooruLore' && !botbooruLoreSearched && !isBotbooruLoreLoading) void performBotbooruLoreSearch();
     if (tab === 'lore' && loreEntries.length === 0 && !loreLoading && !loreError) void loadLore();
@@ -317,6 +284,7 @@
   }
   onMount(() => {
     void loadSoul();
+    void ensureBotbooruAccount();
   });
   const q = $derived(searchQuery.trim().toLowerCase());
   const filteredSoul = $derived(
@@ -575,7 +543,10 @@
     return i18n.t.gateway.sortPopular;
   }
   function chubTopics(): string {
-    return selectedTag.trim();
+    return chubIncludeTags.join(',');
+  }
+  function chubExcludeTopics(): string {
+    return chubExcludeTags.join(',');
   }
   function toggleNsfw() {
     nsfwEnabled = !nsfwEnabled;
@@ -584,6 +555,7 @@
     }
     if (activeTab === 'chub') void performChubSearch();
   }
+  let chubSearchSeq = 0;
   async function performChubSearch() {
     if (!isTauri()) {
       chubError = i18n.t.gateway.chubDesktopOnly;
@@ -591,6 +563,7 @@
       sow_toast(chubError, 'Chub AI', 'info');
       return;
     }
+    const seq = ++chubSearchSeq;
     isChubLoading = true;
     chubSearched = true;
     chubError = '';
@@ -601,7 +574,9 @@
         nsfwEnabled,
         chubSortApi(),
         chubTopics(),
+        chubExcludeTopics(),
       );
+      if (seq !== chubSearchSeq) return;
       chubPage = 1;
       chubTotal = res?.total_count || 0;
       chubHasMore = !!res?.has_more;
@@ -610,17 +585,19 @@
         chubError = i18n.t.gateway.chubNoneFound;
       }
     } catch (err) {
+      if (seq !== chubSearchSeq) return;
       console.error('Chub search error:', err);
       chubError = `${i18n.t.gateway.chubSearchFail}: ${err}. ${i18n.t.gateway.chubNetHint}`;
       liveChubCards = [];
       chubHasMore = false;
       sow_toast(chubError, 'Chub AI', 'error');
     } finally {
-      isChubLoading = false;
+      if (seq === chubSearchSeq) isChubLoading = false;
     }
   }
   async function loadMoreChub() {
     if (isChubLoading || isChubLoadingMore || !chubHasMore) return;
+    const seq = chubSearchSeq;
     isChubLoadingMore = true;
     try {
       const res = await searchChubCards(
@@ -629,7 +606,9 @@
         nsfwEnabled,
         chubSortApi(),
         chubTopics(),
+        chubExcludeTopics(),
       );
+      if (seq !== chubSearchSeq) return;
       const more = (res?.nodes || []).map(mapChubNode);
       const known = new Set(liveChubCards.map((c) => c.full_path));
       liveChubCards = [...liveChubCards, ...more.filter((c) => !known.has(c.full_path))];
@@ -637,6 +616,7 @@
       chubTotal = res?.total_count || chubTotal;
       chubHasMore = !!res?.has_more;
     } catch (err) {
+      if (seq !== chubSearchSeq) return;
       console.error('Chub load-more error:', err);
       sow_toast(`${i18n.t.gateway.chubMoreFail}: ${err}`, 'Chub AI', 'error');
     } finally {
@@ -688,10 +668,11 @@
   let botbooruPage = $state(1);
   let botbooruHasMore = $state(false);
   function botbooruSortApi(sort = selectedBotbooruSort): string {
-    if (sort === 'new') return 'latest';
+    if (sort === 'new' || sort === 'latest') return 'latest';
     if (sort === 'views') return 'views';
     if (sort === 'favorites') return 'favorites';
     if (sort === 'random') return 'random';
+    if (sort === 'curated') return 'curated';
     return 'downloads';
   }
   function botbooruSortLabel(sort: string): string {
@@ -701,8 +682,31 @@
     if (sort === 'random') return i18n.t.gateway.sortRandom;
     return i18n.t.gateway.sortPopular;
   }
+  function botbooruCardSortLabel(sort: string): string {
+    if (sort === 'latest') return i18n.t.gateway.sortNew;
+    if (sort === 'curated') return i18n.t.gateway.botbooruSortCurated;
+    if (sort === 'random') return i18n.t.gateway.sortRandom;
+    if (sort === 'favorites') return i18n.t.gateway.botbooruSortFavorites;
+    if (sort === 'views') return i18n.t.gateway.botbooruSortViews;
+    return i18n.t.gateway.botbooruSortDownloads;
+  }
+  function botbooruTimeWindowLabel(value: string): string {
+    if (value === 'day') return i18n.t.gateway.botbooruWindowDay;
+    if (value === 'week') return i18n.t.gateway.botbooruWindowWeek;
+    if (value === 'month') return i18n.t.gateway.botbooruWindowMonth;
+    return i18n.t.gateway.botbooruWindowAll;
+  }
+  function botbooruCuratedSortLabel(value: string): string {
+    if (value === 'score') return i18n.t.gateway.botbooruCuratedScore;
+    if (value === 'followed') return i18n.t.gateway.botbooruCuratedFollowed;
+    if (value === 'random') return i18n.t.gateway.sortRandom;
+    return i18n.t.gateway.botbooruCuratedRecent;
+  }
   function botbooruTopics(): string {
-    return selectedBotbooruTag.trim();
+    return botbooruIncludeTags.join(',');
+  }
+  function botbooruExcludeTopics(): string {
+    return botbooruExcludeTags.join(',');
   }
   function mapBotbooruNode(p: any) {
     const authorTag = (p.tags || []).find((t: any) => t.category === 'Writer')?.name;
@@ -729,7 +733,129 @@
       kind: 'botbooru',
     };
   }
+  async function readBotbooruToken(): Promise<string> {
+    if (isTauri()) {
+      try {
+        const keys = await getApiKeys();
+        const raw = keys?.['botbooru_token_api'] ?? keys?.['botbooru_token'];
+        return typeof raw === 'string' ? raw.trim() : '';
+      } catch {
+        return '';
+      }
+    }
+    if (typeof localStorage !== 'undefined') return (localStorage.getItem('sow_botbooru_token') || '').trim();
+    return '';
+  }
+  async function writeBotbooruToken(token: string) {
+    const value = token.trim();
+    if (isTauri()) {
+      try {
+        const keys = (await getApiKeys()) || {};
+        const next: Record<string, string> = { ...keys };
+        delete next['botbooru_token'];
+        if (value) next['botbooru_token_api'] = value;
+        else delete next['botbooru_token_api'];
+        await saveApiKeys(next);
+      } catch (err) {
+        console.warn('Failed to persist Botbooru token:', err);
+      }
+      return;
+    }
+    if (typeof localStorage !== 'undefined') {
+      if (value) localStorage.setItem('sow_botbooru_token', value);
+      else localStorage.removeItem('sow_botbooru_token');
+    }
+  }
+  let botbooruAuthPending: Promise<void> | null = null;
+  async function restoreBotbooruAccount() {
+    if (botbooruAccount) return;
+    const token = botbooruToken || (await readBotbooruToken());
+    if (!token) return;
+    botbooruToken = token;
+    try {
+      const res = await botbooruMe(token);
+      botbooruToken = res.token || token;
+      botbooruAccount = res.account;
+      if (botbooruToken !== token) await writeBotbooruToken(botbooruToken);
+      if (activeTab === 'botbooru' && botbooruNsfwEnabled && res.account.show_nsfw) {
+        void performBotbooruSearch();
+      }
+    } catch (err) {
+      if (String(err).includes('BOTBOORU_TOKEN_REJECTED')) {
+        botbooruToken = '';
+        botbooruAccount = null;
+        await writeBotbooruToken('');
+      }
+    }
+  }
+  function ensureBotbooruAccount(): Promise<void> {
+    if (botbooruAccount) return Promise.resolve();
+    if (!botbooruAuthPending) {
+      botbooruAuthPending = restoreBotbooruAccount().finally(() => {
+        botbooruAuthPending = null;
+      });
+    }
+    return botbooruAuthPending;
+  }
+  function openBotbooruAccountModal() {
+    botbooruAccountOpen = true;
+    if (!botbooruAccount) void ensureBotbooruAccount();
+  }
+  async function handleBotbooruSaved(res: BotbooruAuthResult) {
+    botbooruToken = res.token;
+    botbooruAccount = res.account;
+    await writeBotbooruToken(res.token);
+    botbooruAccountOpen = false;
+    sow_toast(
+      i18n.t.gateway.botbooruAuthWelcome.replace('{name}', res.account.username || 'BotBooru'),
+      'Botbooru',
+      'success',
+    );
+    if (activeTab === 'botbooru') void performBotbooruSearch();
+  }
+  async function handleBotbooruLogout() {
+    botbooruToken = '';
+    botbooruAccount = null;
+    botbooruNsfwEnabled = false;
+    if (typeof localStorage !== 'undefined') localStorage.removeItem('sow_hub_botbooru_nsfw');
+    await writeBotbooruToken('');
+    botbooruAccountOpen = false;
+    sow_toast(i18n.t.gateway.botbooruAuthLogoutDone, 'Botbooru', 'info');
+    if (activeTab === 'botbooru') void performBotbooruSearch();
+  }
+  async function toggleBotbooruNsfw() {
+    if (!botbooruAccount) await ensureBotbooruAccount();
+    if (!botbooruAccount) {
+      sow_toast(i18n.t.gateway.botbooruNsfwLoginRequired, 'Botbooru', 'info');
+      botbooruAccountOpen = true;
+      return;
+    }
+    const enable = !botbooruNsfwActive;
+    if (enable && !botbooruAccount.show_nsfw) {
+      try {
+        const res = await botbooruSetShowNsfw(botbooruToken, true);
+        botbooruToken = res.token || botbooruToken;
+        botbooruAccount = res.account;
+        await writeBotbooruToken(botbooruToken);
+      } catch (err) {
+        if (String(err).includes('BOTBOORU_TOKEN_REJECTED')) {
+          botbooruToken = '';
+          botbooruAccount = null;
+          await writeBotbooruToken('');
+        }
+        sow_toast(`${i18n.t.gateway.botbooruNsfwEnableFail}: ${err}`, 'Botbooru', 'error');
+        return;
+      }
+    }
+    botbooruNsfwEnabled = enable;
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('sow_hub_botbooru_nsfw', String(botbooruNsfwEnabled));
+    }
+    if (activeTab === 'botbooru') void performBotbooruSearch();
+  }
+  let botbooruSearchSeq = 0;
   async function performBotbooruSearch() {
+    const seq = ++botbooruSearchSeq;
     isBotbooruLoading = true;
     botbooruSearched = true;
     botbooruError = '';
@@ -737,11 +863,16 @@
       const res = await searchBotbooruCards(
         searchQuery.trim(),
         1,
-        false,
+        botbooruNsfwActive,
         false,
         botbooruSortApi(),
         botbooruTopics(),
+        botbooruExcludeTopics(),
+        botbooruToken,
+        botbooruHasTimeWindow ? selectedBotbooruWindow : '',
+        botbooruIsCurated ? selectedBotbooruCuratedSort : '',
       );
+      if (seq !== botbooruSearchSeq) return;
       botbooruPage = 1;
       botbooruTotal = res?.total || 0;
       botbooruHasMore = !res?.has_more ? false : true;
@@ -750,27 +881,34 @@
         botbooruError = i18n.t.gateway.botbooruNoneFound;
       }
     } catch (err) {
+      if (seq !== botbooruSearchSeq) return;
       console.error('Botbooru search error:', err);
       botbooruError = `${i18n.t.gateway.botbooruSearchFail}: ${err}. ${i18n.t.gateway.botbooruNetHint}`;
       liveBotbooruCards = [];
       botbooruHasMore = false;
       sow_toast(botbooruError, 'Botbooru', 'error');
     } finally {
-      isBotbooruLoading = false;
+      if (seq === botbooruSearchSeq) isBotbooruLoading = false;
     }
   }
   async function loadMoreBotbooru() {
     if (isBotbooruLoading || isBotbooruLoadingMore || !botbooruHasMore) return;
+    const seq = botbooruSearchSeq;
     isBotbooruLoadingMore = true;
     try {
       const res = await searchBotbooruCards(
         searchQuery.trim(),
         botbooruPage + 1,
-        false,
+        botbooruNsfwActive,
         false,
         botbooruSortApi(),
         botbooruTopics(),
+        botbooruExcludeTopics(),
+        botbooruToken,
+        botbooruHasTimeWindow ? selectedBotbooruWindow : '',
+        botbooruIsCurated ? selectedBotbooruCuratedSort : '',
       );
+      if (seq !== botbooruSearchSeq) return;
       const more = (res?.posts || []).map(mapBotbooruNode);
       const known = new Set(liveBotbooruCards.map((c) => c.id));
       liveBotbooruCards = [...liveBotbooruCards, ...more.filter((c) => !known.has(c.id))];
@@ -778,6 +916,7 @@
       botbooruTotal = res?.total || botbooruTotal;
       botbooruHasMore = !!res?.has_more;
     } catch (err) {
+      if (seq !== botbooruSearchSeq) return;
       console.error('Botbooru load-more error:', err);
       sow_toast(`${i18n.t.gateway.botbooruMoreFail}: ${err}`, 'Botbooru', 'error');
     } finally {
@@ -998,16 +1137,6 @@
     </div>
     <div class="flex flex-wrap items-center gap-2 w-full xl:w-auto min-w-0">
       {#if activeTab === 'chub'}
-        <div class="w-36">
-          <SowSelect
-            bind:value={selectedTag}
-            options={tagsList.map((tag) => ({ value: tag, label: tag === '' ? i18n.t.gateway.tagAll : tag }))}
-            onchange={(newTag) => {
-              selectedTag = newTag;
-              void performChubSearch();
-            }}
-          />
-        </div>
         <div class="w-40">
           <SowSelect
             bind:value={selectedSort}
@@ -1027,26 +1156,66 @@
           <span class="whitespace-nowrap">NSFW {nsfwEnabled ? i18n.t.gateway.nsfwOn : i18n.t.gateway.nsfwOff}</span>
         </button>
       {:else if activeTab === 'botbooru'}
-        <div class="w-36">
-          <SowSelect
-            bind:value={selectedBotbooruTag}
-            options={botbooruTagsList.map((tag) => ({ value: tag, label: tag === '' ? i18n.t.gateway.tagAll : tag }))}
-            onchange={(newTag) => {
-              selectedBotbooruTag = newTag;
-              void performBotbooruSearch();
-            }}
-          />
-        </div>
-        <div class="w-40">
+        <div class="w-44">
           <SowSelect
             bind:value={selectedBotbooruSort}
-            options={botbooruSortOptions.map((sort) => ({ value: sort, label: botbooruSortLabel(sort) }))}
+            options={botbooruSortOptions.map((sort) => ({ value: sort, label: botbooruCardSortLabel(sort) }))}
             onchange={(newSort) => {
               selectedBotbooruSort = newSort;
               void performBotbooruSearch();
             }}
           />
         </div>
+        {#if botbooruHasTimeWindow}
+          <div class="w-36">
+            <SowSelect
+              bind:value={selectedBotbooruWindow}
+              options={botbooruTimeWindowOptions.map((value) => ({ value, label: botbooruTimeWindowLabel(value) }))}
+              onchange={(newWindow) => {
+                selectedBotbooruWindow = newWindow;
+                void performBotbooruSearch();
+              }}
+            />
+          </div>
+        {/if}
+        {#if botbooruIsCurated}
+          <div class="w-44">
+            <SowSelect
+              bind:value={selectedBotbooruCuratedSort}
+              options={botbooruCuratedSortOptions.map((value) => ({
+                value,
+                label: botbooruCuratedSortLabel(value),
+                disabled: (value === 'score' || value === 'followed') && !botbooruAccount?.use_tag_weights,
+              }))}
+              onchange={(newCurated) => {
+                selectedBotbooruCuratedSort = newCurated;
+                void performBotbooruSearch();
+              }}
+            />
+          </div>
+        {/if}
+        <button
+          type="button"
+          onclick={() => void toggleBotbooruNsfw()}
+          class="hub-btn {botbooruNsfwActive ? 'active' : ''}"
+        >
+          <span class="flex items-center shrink-0 {botbooruNsfwActive ? 'hub-btn-icon-danger' : ''}">
+            <ShieldAlert class="w-3.5 h-3.5" />
+          </span>
+          <span class="whitespace-nowrap">NSFW {botbooruNsfwActive ? i18n.t.gateway.nsfwOn : i18n.t.gateway.nsfwOff}</span>
+        </button>
+        <button
+          type="button"
+          onclick={openBotbooruAccountModal}
+          class="hub-btn {botbooruAccount ? 'hub-btn-account-logged' : ''}"
+        >
+          <span class="flex items-center shrink-0 {botbooruAccount ? 'hub-btn-icon-ok' : ''}">
+            <UserRound class="w-3.5 h-3.5" />
+          </span>
+          <span class="whitespace-nowrap truncate max-w-[130px]">
+            {botbooruAccount?.username || i18n.t.gateway.botbooruAuthTokenButton}
+          </span>
+        </button>
       {:else if activeTab === 'botbooruLore'}
         <div class="w-40">
           <SowSelect
@@ -1081,6 +1250,26 @@
       />
     </div>
   </div>
+  {#if activeTab === 'chub'}
+    <div class="px-5 py-3 border-b border-[var(--glass-border)] bg-black/10 shrink-0">
+      <TagPicker
+        source="chub"
+        bind:includeTags={chubIncludeTags}
+        bind:excludeTags={chubExcludeTags}
+        onchange={() => void performChubSearch()}
+      />
+    </div>
+  {:else if activeTab === 'botbooru'}
+    <div class="px-5 py-3 border-b border-[var(--glass-border)] bg-black/10 shrink-0">
+      <TagPicker
+        source="botbooru"
+        bind:includeTags={botbooruIncludeTags}
+        bind:excludeTags={botbooruExcludeTags}
+        nsfw={botbooruNsfwActive}
+        onchange={() => void performBotbooruSearch()}
+      />
+    </div>
+  {/if}
   <div class="flex-1 flex min-h-0 overflow-hidden">
     <aside class="w-60 p-3 border-r border-[var(--glass-border)] bg-black/20 flex flex-col gap-1 shrink-0 overflow-y-auto no-scrollbar scrollbar-none">
       <EditorNavItem title="Soul Gateway" subtitle={i18n.t.gateway.railSoul} imageSrc={soulIconSrc} active={activeTab === 'soul'} onclick={() => switchTab('soul')} />
@@ -1798,4 +1987,50 @@
       </div>
     </SowModal>
   {/if}
+  {#if botbooruAccountOpen}
+    <BotbooruAccountModal
+      account={botbooruAccount}
+      onclose={() => (botbooruAccountOpen = false)}
+      onsaved={handleBotbooruSaved}
+      onlogout={handleBotbooruLogout}
+    />
+  {/if}
 </div>
+
+<style>
+  .hub-btn {
+    height: 36px;
+    padding: 0 12px;
+    border-radius: calc(var(--ui-radius-sm) + 1px);
+    border: 1px solid var(--glass-border);
+    background: var(--bg-primary);
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+    flex-shrink: 0;
+  }
+  .hub-btn:hover {
+    color: var(--text-primary);
+    border-color: var(--glass-border-strong);
+  }
+  .hub-btn.active {
+    background: color-mix(in srgb, var(--bg-primary) 86%, var(--danger) 14%);
+    border-color: color-mix(in srgb, var(--danger) 45%, var(--glass-border));
+    color: var(--text-primary);
+  }
+  .hub-btn-icon-danger {
+    color: var(--danger);
+  }
+  .hub-btn-account-logged {
+    color: var(--text-primary);
+    border-color: color-mix(in srgb, var(--success) 40%, var(--glass-border));
+  }
+  .hub-btn-icon-ok {
+    color: var(--success);
+  }
+</style>

@@ -871,8 +871,8 @@
               <p class="text-[11px] text-white/45 leading-relaxed mt-0.5">{i18n.t.lounge.promptVars}</p>
             </div>
           </div>
-          <span class="px-2 py-1 rounded-md bg-black/40 border border-white/10 font-mono text-[10.5px] text-white/60 shrink-0">
-            ~{loungePromptTokens} tok
+          <span class="px-2 py-1 rounded-md bg-black/40 border border-white/10 font-mono text-[10.5px] text-white/60 shrink-0" title={i18n.t.common.approxHint}>
+            ≈{loungePromptTokens} tok
           </span>
         </div>
         <textarea

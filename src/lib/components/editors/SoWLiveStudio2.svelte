@@ -7,6 +7,23 @@
   import { i18n } from '../../i18n/translations.svelte';
   import { isTauri, getAppRootDir, saveBinaryFile, readFileBase64 } from '../../ipc';
   import { pickDirectory, pickSavePath } from '../../utils/fileDialog';
+  import SoWLiveNeural from './SoWLiveNeural.svelte';
+  let neuralOpen=$state(false);
+  async function acceptRig(copy:SowStudioProject){
+    await saveNow(false,true);
+    copy.id='p_'+crypto.randomUUID();
+    copy.name=await uniqueProjectName(copy.name+' · AI');
+    await saveStudioProject(copy);
+    await refreshSaved();
+    await loadSaved(copy.id);
+    if(project?.id!==copy.id)throw Error(importStatus||copy.name);
+    layersViewMode='groups';
+    layerSearch='';
+    collapsedGroups={};
+    neuralOpen=false;
+    stageMode='preview';
+    tab='layers';
+  }
   import SowSelect from '../ui/SowSelect.svelte';
   import SowSlider from '../ui/SowSlider.svelte';
   import SowModal from '../common/SowModal.svelte';
@@ -138,6 +155,7 @@
   let emotionA = $state('joy');
   let emotionB = $state('sadness');
   let mouthLevel = $state(0);
+  let previewVowel = $state(0);
   let talking = $state(false);
   let talkTimer: ReturnType<typeof setInterval> | null = null;
   let tab = $state<Tab>('layers');
@@ -145,6 +163,7 @@
   let inspectorCollapsed = $state(false);
   let guideOpen = $state(false);
   let canvasEpoch = $state(0);
+  let stageModesWidth = $state(230);
   let stageMode = $state<'preview' | 'markup' | 'cutout'>('preview');
   let layersViewMode = $state<'slots' | 'groups'>('slots');
   let pendingUploadSlot = $state<SowAnatomySlotId | null>(null);
@@ -222,8 +241,26 @@
   let showArtGuide = $state(false);
   let showEmotionGuide = $state(false);
   let activePlayingMotion = $state<string | null>(null);
+  let portraitGuide = $state(0);
+  let canvasOnly = $state(false);
+  function motionLabel(id: string) {
+    return Object.hasOwn(t.sowliveMotionLabels, id) ? t.sowliveMotionLabels[id] : id.replaceAll('_', ' ').replace(/^./, c => c.toUpperCase());
+  }
+  function emotionLabel(id: string) {
+    return i18n.t.emotions[id as keyof typeof i18n.t.emotions] || id;
+  }
+  function guide(step: number) {
+    portraitGuide = step;
+    stopTalk();
+    stageMode = step === 1 ? 'markup' : 'preview';
+    tab = step === 1 ? 'rig' : step === 2 ? 'sprites' : 'layers';
+    showSkeletonOverlay = false;
+    if (step === 2) testEmotion('joy');
+    if (step === 3) testEmotion('neutral');
+  }
   let motionLoop = $state(false);
-  let motionEndTimer: ReturnType<typeof setTimeout> | null = null;
+  let playbackFrame = 0;
+  let playbackToken = 0;
   let headMaxTurn = $state(14);
   let psdDestination = $state(false);
   let psdBusy = $state(false);
@@ -295,16 +332,18 @@
   let libraryParts = $state<LibraryPartSummary[]>([]);
 
   const validation = $derived.by(() => {
-    if (!project || project.layers.length === 0) return [] as string[];
+    if (!project) return [] as string[];
+    if (!project.layers.length) return [t.sowliveReadyBase];
     try {
       return validateSowModel(projectToModel(project));
-    } catch {
-      return [] as string[];
+    } catch (error) {
+      return [String(error)];
     }
   });
   const visibleLayer = $derived(project?.layers.find((l) => l.visible) ?? project?.layers[0] ?? null);
   const hasBodyRigLayers = $derived(
     !!project?.layers.some((l) => {
+      if (l.visible === false) return false;
       const id = l.id.toLowerCase();
       return (
         ['arm_L', 'arm_R', 'shoulder_L', 'shoulder_R', 'upperarm_L', 'upperarm_R', 'forearm_L', 'forearm_R', 'hand_L', 'hand_R'].includes(l.role || '') ||
@@ -593,7 +632,7 @@
     liveAction = 'none';
     selectedEmotion = id;
     try {
-      void canvasRef?.setEmotion?.(id, true);
+      void canvasRef?.setEmotion?.(id, false);
     } catch {}
   }
 
@@ -640,7 +679,49 @@
     liveAction = liveAction === act ? 'none' : act;
   }
 
+  import { analyzeFrame } from '../../sowlive/voice';
+  let previewAudio: AudioContext | null = null;
+  let audioInput = $state<HTMLInputElement>();
+
+  async function audition(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    stopTalk();
+    const audio = new AudioContext();
+    previewAudio = audio;
+    talking = true;
+    try {
+      await audio.resume();
+      const clip = await audio.decodeAudioData(await file.arrayBuffer());
+      if (previewAudio !== audio) return;
+      const source = audio.createBufferSource();
+      source.buffer = clip;
+      const analyser = audio.createAnalyser();
+      analyser.fftSize = 1024;
+      source.connect(analyser).connect(audio.destination);
+      const samples = new Float32Array(analyser.fftSize);
+      source.onended = () => { if (previewAudio === audio) stopTalk(); };
+      source.start();
+      talkTimer = setInterval(() => {
+        analyser.getFloatTimeDomainData(samples);
+        const frame = analyzeFrame(samples, audio.sampleRate);
+        mouthLevel = frame.open;
+        previewVowel = frame.vowel;
+      }, 22);
+    } catch (error) {
+      if (previewAudio === audio) {
+        stopTalk();
+        importStatus = String(error);
+      }
+    }
+  }
+
   function stopTalk() {
+    if (previewAudio) void previewAudio.close().catch(() => {});
+    previewAudio = null;
+    previewVowel = 0;
     if (talkTimer) clearInterval(talkTimer);
     talkTimer = null;
     talking = false;
@@ -656,7 +737,9 @@
     const started = performance.now();
     talkTimer = setInterval(() => {
       const now = (performance.now() - started) / 1000;
-      mouthLevel = Math.max(0, Math.min(1, 0.35 + 0.35 * Math.sin(now * 9) + 0.2 * Math.sin(now * 23)));
+      const phrase = Math.min(1, Math.max(0, 0.65 + Math.sin(now * 1.69)) * 3);
+      mouthLevel = phrase * Math.max(0, 0.37 + 0.29 * Math.sin(now * 12) + 0.21 * Math.sin(now * 21));
+      previewVowel = mouthLevel > 0.08 ? Math.sin(now * 5.2) * 0.85 : 0;
     }, 50);
   }
 
@@ -775,11 +858,13 @@
     for (const layer of p.layers) {
       const w = Math.max(1, Math.round(layer.w));
       const h = Math.max(1, Math.round(layer.h));
+      const original = layer.blob;
       let size: { w: number; h: number };
-      try { size = await blobSize(layer.blob); } catch { continue; }
+      try { size = await blobSize(original); } catch { continue; }
       if (size.w === w && size.h === h) continue;
       try {
-        const next = await resampleBlob(layer.blob, w, h);
+        const next = await resampleBlob(original, w, h);
+        if (layer.blob !== original || Math.round(layer.w) !== w || Math.round(layer.h) !== h) continue;
         layer.blob = next;
         blobSizeCache.set(next, { w, h });
       } catch {}
@@ -787,7 +872,9 @@
   }
 
   let lastHistoryPushAt = 0;
+  let saveRevision = 0;
   function queueSave() {
+    saveRevision++;
     const now = Date.now();
     if (now - lastHistoryPushAt > 250) {
       pushHistory();
@@ -799,6 +886,8 @@
   }
 
   function handleStudioKeydown(e: KeyboardEvent): void {
+    if(neuralOpen)return;
+    if (e.key === 'Escape') canvasOnly = false;
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
     const target = e.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
@@ -817,11 +906,15 @@
   async function saveNow(notify = false, propagate = false) {
     if (!project) return;
     try {
-      if (clampAllLayers(project)) {
-        project.layers = [...project.layers];
-      }
-      await normalizeLayerBounds(project);
-      await saveStudioProject(project);
+      const saving = project;
+      const revision = ++saveRevision;
+      if (saveTimer) clearTimeout(saveTimer);
+      saveTimer = null;
+      if (clampAllLayers(saving)) saving.layers = [...saving.layers];
+      await normalizeLayerBounds(saving);
+      if (revision !== saveRevision || project !== saving) return;
+      await saveStudioProject(saving);
+      if (revision !== saveRevision || project !== saving) return;
       try { localStorage.setItem('sow_sowlive_last_project', project.id || project.name || ''); } catch {}
       lastHistorySnapshot = plainClone(project);
       lastHistoryPushAt = 0;
@@ -848,8 +941,15 @@
       undefined,
       true,
     );
-    if (confirmed) await saveNow();
-    return confirmed;
+    if (!confirmed) return false;
+    const current = project;
+    try {
+      await saveNow(false, true);
+      return project === current && !dirty;
+    } catch {
+      sow_toast(importStatus, '', 'error');
+      return false;
+    }
   }
 
   let bonePose = $state<Record<string, number>>({});
@@ -1043,7 +1143,7 @@
   }
 
   const rigTierLabel = $derived(
-    rigTier.tier === 3
+    !hasBodyRigLayers ? (project?.skeleton ? t.sowliveRigTierPosture : t.sowliveRigTierNone) : rigTier.tier === 3
       ? t.sowliveRigTierBothArms
       : rigTier.tier === 2
         ? t.sowliveRigTierOneArm
@@ -1075,6 +1175,7 @@
     const rx = Math.round(Math.max(0, Math.min(project.canvasW, x)));
     const ry = Math.round(Math.max(0, Math.min(project.canvasH, y)));
     const slot = project.slots.find((s) => s.id === id);
+    if (slot && slot.x === rx && slot.y === ry) return;
     if (slot) {
       slot.x = rx;
       slot.y = ry;
@@ -1234,6 +1335,8 @@
   }
 
   async function loadSaved(idOrName: string) {
+    stopTalk();
+    stopMotion();
     if (!idOrName) return;
     try {
       let p = await loadStudioProject(idOrName);
@@ -1259,6 +1362,7 @@
       await migrateEyePatch(p);
       await migrateIrisPatch(p);
       clampAllLayers(p);
+      portraitGuide = 0;
       project = p;
       selectedVersion = '';
       dirty = false;
@@ -1274,19 +1378,7 @@
       portraitBmp?.close?.();
       portraitBmp = null;
       
-      if (p.source) {
-        try {
-          portraitBmp = await decodeImage(p.source);
-        } catch {}
-      }
-      if (!portraitBmp && !p.isManualRig) {
-        const l = p.layers.find((x) => x.visible) || p.layers[0];
-        if (l) {
-          try {
-            portraitBmp = await decodeImage(l.blob);
-          } catch {}
-        }
-      }
+      portraitBmp = await editorPortrait(p);
       if (!p.autoRig && project.anchors) {
         portraitAnalysis = analysisFromAnchors(project.anchors, project.canvasW || 512, project.canvasH || 768);
       } else {
@@ -1320,7 +1412,7 @@
       liveAction = 'none';
       tab = 'layers';
       await rebuildPreview();
-      importStatus = `${t.sowliveProjectOpened}: ${p.name}`;
+      importStatus = '';
     } catch (e) {
       importStatus = e instanceof Error ? e.message : String(e);
     }
@@ -1757,7 +1849,7 @@
       const frameId = framePath.replace(/^textures\//, '').replace(/\.(png|webp|jpe?g)$/i, '');
       if (!frameId || frameId === eye.id) continue;
       const frameLayer = p.layers.find((l) => l.id === frameId);
-      if (!frameLayer) continue;
+      if (!frameLayer || frameLayer.origin === 'custom') continue;
       const cleaned = await cleanIrisFromEye(frameLayer.blob, {
         cx: meta?.cx ?? 0.5,
         cy: meta?.cy ?? 0.5,
@@ -1807,7 +1899,7 @@
         const frameId = framePath.replace(/^textures\//, '').replace(/\.(png|webp|jpe?g)$/i, '');
         if (!frameId || frameId === eye.id) continue;
         const frameLayer = p.layers.find((l) => l.id === frameId);
-        if (frameLayer) frameLayer.blob = result.frames.surprise;
+        if (frameLayer && frameLayer.origin !== 'custom') frameLayer.blob = result.frames.surprise;
       }
       p.layers = [...p.layers];
       return true;
@@ -1983,13 +2075,13 @@
     }
   }
 
-  async function resetSpriteToAuto(layerId: string) {
+  async function resetSpriteToAuto(...ids: string[]) {
     if (!project) return;
-    const l = project.layers.find((layer) => layer.id === layerId);
-    if (!l) return;
-    l.origin = 'auto';
+    const layers = project.layers.filter(layer => ids.includes(layer.id) && layer.origin === 'custom');
+    if (!layers.length) return;
+    for (const layer of layers) layer.origin = 'auto';
     await rebuildSpritesFromRig();
-    importStatus = `${t.sowliveResetToAuto}: ${layerId}`;
+    importStatus = `${t.sowliveResetToAuto}: ${layers.map(l => l.id).join(', ')}`;
   }
 
   async function toggleSkinPatch() {
@@ -2502,7 +2594,11 @@
           };
           if (item.role === 'custom') layer.part = 'custom';
           else if (item.role === 'expr') layer.role = 'expr';
-          else applySlotToLayer(layer, item.role as SowAnatomySlotId, project.layers);
+          else {
+            const slot = item.role as SowAnatomySlotId;
+            applySlotToLayer(layer, slot, project.layers);
+            ensurePhysicsChainForSlot(layer, slot);
+          }
           project.layers.push(layer);
         } else if (item.role === 'foreground' || item.role === 'accessory') {
           const layer: SowStudioLayer = {
@@ -3017,7 +3113,8 @@
         await migrateEyePatch(p);
         await migrateIrisPatch(p);
         clampAllLayers(p);
-        project = p;
+        portraitGuide = 0;
+      project = p;
         selectedSaved = p.id;
         undoStack = [];
         redoStack = [];
@@ -3028,12 +3125,7 @@
         ensureMouthLine(project.anchors);
         portraitBmp?.close?.();
         portraitBmp = null;
-        const l = p.layers.find((x) => x.visible) || p.layers[0];
-        if (l) {
-          try {
-            portraitBmp = await decodeImage(l.blob);
-          } catch {}
-        }
+        portraitBmp = await editorPortrait(p);
         portraitAnalysis = p.autoRig
           ? {
               headBox: p.autoRig.headBox,
@@ -3095,7 +3187,8 @@
       await autoSplitBrows();
       await rebuildPreview();
       await saveNow();
-      importStatus = `${t.sowlivePortraitReady}: ${project.name}`;
+      guide(1);
+      importStatus = result.analysis.confidence < 0.5 ? (t.sowliveCheckFace) : '';
     } catch (e) {
       importStatus = `${t.sowliveImportFatal}: ${e instanceof Error ? e.message : String(e)}`;
     }
@@ -3230,7 +3323,7 @@
     const groups = new Map<string, SowStudioLayer[]>();
     for (const layer of [...(project?.layers || [])].reverse()) {
       const isBaseFace = layer.id === 'eye_L' || layer.id === 'eye_R' || layer.id === 'mouth';
-      if (!isBaseFace && layer.visible === false && (layer.id.startsWith('eye_') || layer.id.startsWith('mouth_'))) continue;
+      if (layer.origin !== 'custom' && !isBaseFace && layer.visible === false && (layer.id.startsWith('eye_') || layer.id.startsWith('mouth_'))) continue;
       if (q && !layer.id.toLowerCase().includes(q) && !(layer.group || '').toLowerCase().includes(q)) continue;
       const group = layer.group || 'other';
       const list = groups.get(group) || [];
@@ -3446,7 +3539,7 @@
     for (const side of ['L', 'R'] as const) {
       const iris = p.layers.find((l) => l.role === `iris_${side}`);
       const eye = p.layers.find((l) => l.id === `eye_${side}`);
-      if (!iris || !eye) continue;
+      if (!iris || !eye || eye.origin === 'custom') continue;
       const cleaned = await cleanIrisFromEye(eye.blob, {
         cx: iris.iris?.cx ?? 0.5,
         cy: iris.iris?.cy ?? 0.5,
@@ -3468,7 +3561,7 @@
     for (const side of ['L', 'R'] as const) {
       const iris = p.layers.find((l) => l.role === `iris_${side}`);
       const eye = p.layers.find((l) => l.id === `eye_${side}`);
-      if (!iris || !eye) continue;
+      if (!iris || !eye || eye.origin === 'custom') continue;
       const cleaned = await cleanIrisFromEye(eye.blob, {
         cx: iris.iris?.cx ?? 0.5,
         cy: iris.iris?.cy ?? 0.5,
@@ -3515,9 +3608,9 @@
       if (!eyeBoxLooksClosed(eyeBox)) continue;
       const irisIdx = p.layers.findIndex((l) => l.role === `iris_${side}` || l.id === `iris_${side}`);
       if (irisIdx === -1) continue;
-      p.layers.splice(irisIdx, 1);
-      changed = true;
-      if (!p.source) continue;
+      if (!p.source || p.layers[irisIdx].origin === 'custom') continue;
+      const open = p.layers.find(l => l.id === `eye_${side}`);
+      if (!open || open.origin === 'custom') continue;
       try {
         const sourceBmp = await decodeImage(p.source);
         if (!sourceBmp) continue;
@@ -3527,7 +3620,9 @@
             : null;
           if (!analysis) continue;
           const set = await buildSingleEyeFrames(sourceBmp, analysis, side);
-          if (!set) continue;
+          if (!set?.frames.open) continue;
+          p.layers.splice(irisIdx, 1);
+          changed = true;
           for (const l of p.layers) {
             const isEyeFrame =
               l.id === `eye_${side}` ||
@@ -3557,6 +3652,46 @@
     }
     if (changed) p.layers = [...p.layers];
     return changed;
+  }
+
+  async function editorPortrait(p: SowStudioProject): Promise<ImageBitmap | null> {
+    if (p.source) {
+      try {
+        return await decodeImage(p.source);
+      } catch {}
+    }
+    const base = p.layers.find(l => l.id === 'portrait' || l.id === 'base');
+    if (!base || !base.visible || !(p.portrait || p.autoRig)) {
+      if (p.isManualRig) return null;
+      const first = p.layers.find(l => l.visible) ?? p.layers[0];
+      return first ? decodeImage(first.blob).catch(() => null) : null;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = p.canvasW;
+    canvas.height = p.canvasH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    const order = ['eye_L', 'eye_R', 'eyes', 'iris_L', 'iris_R', 'lid_L', 'lid_R', 'brow_L', 'brow_R', 'mouth'];
+    const face = p.layers.filter(l => l !== base && l.visible && order.includes(l.role || l.id))
+      .sort((a, b) => order.indexOf(a.role || a.id) - order.indexOf(b.role || b.id));
+    try {
+      for (const layer of [base, ...face]) {
+        const bmp = await decodeImage(layer.blob);
+        try {
+          ctx.save();
+          ctx.globalAlpha = layer.opacity ?? 1;
+          ctx.translate(layer.x + layer.w / 2, layer.y + layer.h / 2);
+          ctx.rotate(layer.angle ?? 0);
+          ctx.drawImage(bmp, -layer.w / 2, -layer.h / 2, layer.w, layer.h);
+          ctx.restore();
+        } finally {
+          bmp.close();
+        }
+      }
+      return await createImageBitmap(canvas);
+    } catch {
+      return null;
+    }
   }
 
   async function sourceBitmap(): Promise<ImageBitmap | null> {
@@ -3754,38 +3889,81 @@
     importStatus = `${t.sowliveMotionsTab}: +${added}`;
   }
 
-  function playMotion(id: string) {
-    try {
-      if (motionEndTimer) {
-        clearTimeout(motionEndTimer);
-        motionEndTimer = null;
-      }
-      activePlayingMotion = id;
-      void canvasRef?.playMotion?.(id);
-      const m = project?.motions.find((item) => item.id === id);
-      const dur = Math.max(0.5, (m?.file?.duration ?? 2.0)) * 1000;
-      if (motionLoop) {
-        motionEndTimer = setTimeout(() => {
-          if (activePlayingMotion === id) {
-            playMotion(id);
-          }
-        }, dur + 100);
-      } else {
-        motionEndTimer = setTimeout(() => {
-          if (activePlayingMotion !== id) return;
-          activePlayingMotion = null;
-        }, dur);
-      }
-    } catch {
-      activePlayingMotion = null;
+  function psdThumbnail(node: HTMLImageElement, blob: Blob) {
+    let url = URL.createObjectURL(blob);
+    node.src = url;
+    return {
+      update(next: Blob) {
+        URL.revokeObjectURL(url);
+        node.src = url = URL.createObjectURL(next);
+      },
+      destroy() { URL.revokeObjectURL(url); }
+    };
+  }
+  let allMotions = $state(false);
+  const supportedMotions = $derived.by(() => {
+    if (!project) return [];
+    const bones = new Set<string>();
+    for (const layer of project.layers) {
+      if (layer.visible === false) continue;
+      if (layer.bone) bones.add(layer.bone);
+      for (const item of layer.boneWeights ?? []) if (item.weight > 0) bones.add(item.bone);
     }
+    const layerIds = new Set(project.layers.filter(l => l.visible !== false).map(l => l.id));
+    const chains = project.skeleton?.ik ?? [];
+    return project.motions.filter(m => {
+      if (['kick', 'stomp'].includes(m.id) && ![...bones].some(id => /foot|leg|thigh/i.test(id))) return false;
+      return m.file.tracks.every(track => {
+        if (track.target === 'ik') {
+          const chain = chains.find(c => c.id === track.id);
+          return !!chain && bones.has(chain.upper) && bones.has(chain.lower);
+        }
+        if (track.target === 'layer') return layerIds.has(track.id);
+        if (track.target !== 'bone' || !/arm|hand|shoulder|thigh|calf|foot|leg/i.test(track.id)) return true;
+        return bones.has(track.id);
+      });
+    });
+  });
+  const visibleMotions = $derived(allMotions ? project?.motions ?? [] : supportedMotions);
+  let timelineId = $state('');
+  let cursor = $state(0);
+  const timelineMotion = $derived(visibleMotions.find(m => m.id === timelineId) ?? visibleMotions[0]);
+
+  $effect(() => {
+    if (tab !== 'motions') canvasRef?.clearScrub?.();
+  });
+
+  async function playMotion(id: string) {
+    if (activePlayingMotion) stopMotion();
+    const token = ++playbackToken;
+    timelineId = id;
+    cursor = 0;
+    activePlayingMotion = id;
+    const played = await canvasRef?.playMotion?.(id, 0, motionLoop);
+    if (token !== playbackToken) return;
+    if (!played) {
+      activePlayingMotion = null;
+      return;
+    }
+    const advance = () => {
+      if (token !== playbackToken) return;
+      const position = canvasRef?.motionPosition?.(id);
+      if (position == null) {
+        activePlayingMotion = null;
+        cursor = timelineMotion?.file.duration ?? 0;
+        return;
+      }
+      if (tab === 'motions') cursor = position;
+      playbackFrame = requestAnimationFrame(advance);
+    };
+    playbackFrame = requestAnimationFrame(advance);
   }
 
   function stopMotion() {
-    if (motionEndTimer) {
-      clearTimeout(motionEndTimer);
-      motionEndTimer = null;
-    }
+    playbackToken++;
+    cancelAnimationFrame(playbackFrame);
+    cursor = 0;
+    canvasRef?.clearScrub?.();
     activePlayingMotion = null;
     try {
       canvasRef?.stopMotion?.();
@@ -4153,7 +4331,7 @@
             if (state !== 'surprise') continue;
             const frameId = eye.frames![i].replace(/^textures\//, '').replace(/\.(png|webp|jpe?g)$/i, '');
             const frameLayer = p.layers.find((l) => l.id === frameId);
-            if (frameLayer) frameLayer.blob = result.frames.surprise;
+            if (frameLayer && frameLayer.origin !== 'custom') frameLayer.blob = result.frames.surprise;
           }
           p.layers = [...p.layers];
           return true;
@@ -4335,6 +4513,7 @@
   let returningHome = $state(false);
 
   function clearEditor() {
+    saveRevision++;
     if (!project) return;
     const { id, name } = project;
     if (saveTimer) clearTimeout(saveTimer);
@@ -4352,6 +4531,7 @@
     exportMsg = '';
     tab = 'layers';
     stageMode = 'preview';
+    portraitGuide = 0;
     project = null;
     selectedSaved = '';
     selectedVersion = '';
@@ -4532,6 +4712,7 @@
   });
 
   onDestroy(() => {
+    stopMotion();
     stopTalk();
     if (saveTimer) clearTimeout(saveTimer);
     if (previewTimer) clearTimeout(previewTimer);
@@ -4547,6 +4728,10 @@
     }
   });
 </script>
+
+{#if project && neuralOpen}
+  <SoWLiveNeural save={saveExportBlob} source={project} close={()=>neuralOpen=false} accept={acceptRig}/>
+{/if}
 
 <svelte:window ondragend={() => (dragActive = false)} onkeydown={handleStudioKeydown} />
 <div
@@ -4658,10 +4843,10 @@
             />
           </div>
         <div class="text-[11px] text-white/45 truncate mt-0.5 flex items-center gap-2">
-          <span class="truncate">{t.sowlivePortraitHint}</span>
+
           {#if project}
-            <span class="shrink-0 inline-flex items-center gap-1 text-[10px] {dirty ? 'text-amber-300' : 'text-emerald-300'}">
-              <span class="w-1.5 h-1.5 rounded-full {dirty ? 'bg-amber-300' : 'bg-emerald-300'}"></span>
+            <span class="shrink-0 inline-flex items-center gap-1 text-[10px] text-white/55">
+
               {dirty ? t.sowliveAutosaving : t.sowliveAutosaved}
             </span>
           {/if}
@@ -4673,6 +4858,11 @@
         <button class="h-9 w-9 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 flex items-center justify-center cursor-pointer disabled:opacity-35" disabled={redoStack.length === 0} onclick={redo} title="Redo (Ctrl+Shift+Z)" aria-label="Redo (Ctrl+Shift+Z)">
           <Redo2 class="w-3.5 h-3.5 text-white/80" />
         </button>
+        {#if project?.layers.some(l=>l.id==='portrait'&&l.visible)}
+          <button class="h-9 px-3 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1.5 text-[11px] font-bold cursor-pointer" onclick={()=>neuralOpen=true}>
+            <Sparkles size={14}/>{i18n.t.neuralRig.neuralRig}
+          </button>
+        {/if}
         <button class="h-9 px-3 rounded-lg bg-[var(--accent-soft)] hover:brightness-110 border border-[var(--accent-glow)] text-[var(--accent-bright)] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer" onclick={() => void saveNow(true)}>
           <Save class="w-3.5 h-3.5" />
           {t.sowliveSaveProject}
@@ -4697,7 +4887,8 @@
               <button role="menuitem" onclick={() => { closeMenu(); replaceBaseInput?.click(); }}><RefreshCw class="w-3.5 h-3.5" />{t.sowliveReplaceBase}</button>
               <div class="sowlive-menu-sep"></div>
               <button role="menuitem" onclick={() => { closeMenu(); void saveVersion(); }}><History class="w-3.5 h-3.5" />{t.sowliveSaveVersion}</button>
-              <button role="menuitem" onclick={() => { closeMenu(); void exportFullProject(); }}><FolderOpen class="w-3.5 h-3.5" />{t.sowliveProjectExport}</button>
+              <button role="menuitem" onclick={() => { closeMenu(); tab = 'export'; }}><Download class="w-3.5 h-3.5" />{t.sowliveExportTab}</button>
+                  <button role="menuitem" onclick={() => { closeMenu(); void exportFullProject(); }}><FolderOpen class="w-3.5 h-3.5" />{t.sowliveProjectExport}</button>
               <button role="menuitem" onclick={() => { closeMenu(); void exportModel(); }}><Download class="w-3.5 h-3.5" />{t.sowliveStudioExport}</button>
               <button role="menuitem" onclick={() => { closeMenu(); void exportModelFile(); }}><Download class="w-3.5 h-3.5" />{t.sowliveExportFile}</button>
               <div class="sowlive-menu-sep"></div>
@@ -4725,7 +4916,7 @@
         </button>
     </div>
     {#if savedList.length > 0 || versions.length > 0}
-      <div class="mt-2 flex flex-wrap items-center gap-2">
+      <div class="project-switcher flex flex-wrap items-center gap-2">
         {#if savedList.length > 0}
           <div class="flex items-center gap-2 flex-1 min-w-48">
             <FolderOpen class="w-3.5 h-3.5 text-white/40 shrink-0" />
@@ -4764,7 +4955,7 @@
           </div>
         {/if}
         {#if importStatus || exportMsg}
-          <span class="w-full text-[10px] leading-relaxed {exportMsg && !importStatus ? 'text-emerald-200/85' : 'text-white/55'}">{exportMsg && !importStatus ? exportMsg : importStatus}{#if importStatus && exportMsg} · {exportMsg}{/if}</span>
+          <span class="w-full text-[10px] leading-relaxed {exportMsg && !importStatus ? 'text-white/85' : 'text-white/55'}">{exportMsg && !importStatus ? exportMsg : importStatus}{#if importStatus && exportMsg} · {exportMsg}{/if}</span>
         {/if}
       </div>
     {:else}
@@ -4772,7 +4963,7 @@
         <p class="mt-2 text-[10px] text-white/55 leading-relaxed">{importStatus}</p>
       {/if}
       {#if exportMsg}
-        <p class="mt-1 text-[10px] text-emerald-200/85 leading-relaxed">{exportMsg}</p>
+        <p class="mt-1 text-[10px] text-white/85 leading-relaxed">{exportMsg}</p>
       {/if}
     {/if}
   </div>
@@ -4830,29 +5021,37 @@
       </div>
     </div>
   {:else}
-    <div class="sowlive-shell" class:inspector-collapsed={inspectorCollapsed}>
+    {#if portraitGuide}
+      <div class="guide-bar">
+        <span>{portraitGuide} / 3 · {portraitGuide === 1 ? (t.sowliveGuideFace) : portraitGuide === 2 ? (t.sowliveGuideSpeech) : (t.sowliveGuideFinish)}</span>
+        {#if portraitGuide > 1}<button onclick={() => guide(portraitGuide - 1)}>{t.sowlivePrevious}</button>{/if}
+        <button onclick={() => portraitGuide = 0}>{t.sowliveDismiss}</button>
+        <button class="glass-button-primary" onclick={async () => {
+          if (portraitGuide < 3) guide(portraitGuide + 1);
+          else { await saveNow(true); if (!dirty) portraitGuide = 0; }
+        }}>{portraitGuide === 3 ? t.sowliveSaveProject : t.sowliveNext}</button>
+      </div>
+    {/if}
+    <div class:canvas-only={canvasOnly} class="sowlive-shell"  class:inspector-collapsed={inspectorCollapsed}>
       <aside class="sowlive-rail">
         <nav class="sowlive-rail-nav" aria-label={t.sowliveStudioAria}>
-          <button class:active={tab === 'layers'} onclick={() => (tab = 'layers')} use:tooltip={{ text: t.sowliveStudioLayers, position: 'right' }} aria-label={t.sowliveStudioLayers}>
+          <button class:active={tab === 'layers'} onclick={() => {tab = 'layers'; showSkeletonOverlay=false; stageMode='preview';}} use:tooltip={{ text: t.sowliveStudioLayers, position: 'right' }} aria-label={t.sowliveStudioLayers}>
             <Layers class="w-4 h-4 shrink-0" /><span class="sowlive-rail-label">{t.sowliveStudioLayers}</span><span class="sr-only">{t.sowliveStudioLayers}</span>
           </button>
-          <button class:active={tab === 'sprites'} onclick={() => (tab = 'sprites')} use:tooltip={{ text: t.sowliveSpritesTab, position: 'right' }} aria-label={t.sowliveSpritesTab}>
+          <button class:active={tab === 'sprites'} onclick={() => {tab = 'sprites'; showSkeletonOverlay=false; stageMode='preview';}} use:tooltip={{ text: t.sowliveSpritesTab, position: 'right' }} aria-label={t.sowliveSpritesTab}>
             <VenetianMask class="w-4 h-4 shrink-0" /><span class="sowlive-rail-label">{t.sowliveSpritesTab}</span><span class="sr-only">{t.sowliveSpritesTab}</span>
           </button>
-          <button class:active={tab === 'rig'} onclick={() => (tab = 'rig')} use:tooltip={{ text: t.sowliveRigTab, position: 'right' }} aria-label={t.sowliveRigTab}>
+          <button class:active={tab === 'rig'} onclick={() => { tab = 'rig'; showSkeletonOverlay = true; stageMode = 'preview'; boneEditMode = 'bind'; }} use:tooltip={{ text: t.sowliveRigTab, position: 'right' }} aria-label={t.sowliveRigTab}>
             <ScanFace class="w-4 h-4 shrink-0" /><span class="sowlive-rail-label">{t.sowliveRigTab}</span><span class="sr-only">{t.sowliveRigTab}</span>
           </button>
-          <button class:active={tab === 'emotions'} onclick={() => (tab = 'emotions')} use:tooltip={{ text: t.sowliveEmotionsTab, position: 'right' }} aria-label={t.sowliveEmotionsTab}>
+          <button class:active={tab === 'emotions'} onclick={() => {tab = 'emotions'; showSkeletonOverlay=false; stageMode='preview';}} use:tooltip={{ text: t.sowliveEmotionsTab, position: 'right' }} aria-label={t.sowliveEmotionsTab}>
             <Smile class="w-4 h-4 shrink-0" /><span class="sowlive-rail-label">{t.sowliveEmotionsTab}</span><span class="sr-only">{t.sowliveEmotionsTab}</span>
           </button>
-          <button class:active={tab === 'motions'} onclick={() => (tab = 'motions')} use:tooltip={{ text: t.sowliveMotionsTab, position: 'right' }} aria-label={t.sowliveMotionsTab}>
+          <button class:active={tab === 'motions'} onclick={() => {tab = 'motions'; showSkeletonOverlay=false; stageMode='preview';}} use:tooltip={{ text: t.sowliveMotionsTab, position: 'right' }} aria-label={t.sowliveMotionsTab}>
             <Play class="w-4 h-4 shrink-0" /><span class="sowlive-rail-label">{t.sowliveMotionsTab}</span><span class="sr-only">{t.sowliveMotionsTab}</span>
           </button>
-          <button class:active={tab === 'physics'} onclick={() => (tab = 'physics')} use:tooltip={{ text: t.sowlivePhysicsTab, position: 'right' }} aria-label={t.sowlivePhysicsTab}>
+          <button class:active={tab === 'physics'} onclick={() => {tab = 'physics'; showSkeletonOverlay=false; stageMode='preview';}} use:tooltip={{ text: t.sowlivePhysicsTab, position: 'right' }} aria-label={t.sowlivePhysicsTab}>
             <SlidersHorizontal class="w-4 h-4 shrink-0" /><span class="sowlive-rail-label">{t.sowlivePhysicsTab}</span><span class="sr-only">{t.sowlivePhysicsTab}</span>
-          </button>
-          <button class:active={tab === 'export'} onclick={() => (tab = 'export')} use:tooltip={{ text: t.sowliveExportTab, position: 'right' }} aria-label={t.sowliveExportTab}>
-            <Download class="w-4 h-4 shrink-0" /><span class="sowlive-rail-label">{t.sowliveExportTab}</span><span class="sr-only">{t.sowliveExportTab}</span>
           </button>
         </nav>
       </aside>
@@ -4860,7 +5059,7 @@
         
         <div class="sowlive-stage-card">
           <div class="sowlive-stage-canvas">
-            <div class="sowlive-stage-modes" role="tablist">
+            <div class="sowlive-stage-modes" role="tablist" bind:offsetWidth={stageModesWidth}>
               <button
                 role="tab"
                 aria-selected={stageMode === 'preview'}
@@ -4873,7 +5072,7 @@
                 role="tab"
                 aria-selected={stageMode === 'markup'}
                 class:active={stageMode === 'markup'}
-                onclick={() => { stageMode = 'markup'; tab = 'rig'; }}
+                onclick={() => { stageMode = 'markup'; showSkeletonOverlay = false; tab = 'rig'; }}
               >
                 {t.sowliveStageMarkup}
               </button>
@@ -4889,6 +5088,7 @@
             {#if stageMode === 'cutout'}
               <div class="absolute inset-0">
                 <SoWLiveCutout
+                  portrait={(project.portrait || project.autoRig) && project.layers.some(l => l.visible && (l.id === 'portrait' || l.id === 'base')) ? portraitBmp : null}
                   layers={project.layers}
                   canvasW={project.canvasW}
                   canvasH={project.canvasH}
@@ -4899,7 +5099,7 @@
                 />
               </div>
             {:else if stageMode === 'markup'}
-              <div class="absolute inset-0">
+              <div class="absolute inset-0" style:--stage-modes-width={stageModesWidth + 'px'}>
                 <StudioAnchors
                   images={portraitBmp ? [{ bmp: portraitBmp, x: 0, y: 0, w: project.canvasW, h: project.canvasH }] : []}
                   canvasW={project.canvasW}
@@ -4927,7 +5127,7 @@
                   modelSource={previewFiles}
                   emotion={selectedEmotion}
                   mouthOpen={talking ? mouthLevel : testMouthOpen}
-                  mouthVowel={0}
+                  mouthVowel={talking ? previewVowel : 0}
                   targetFps={60}
                   transformScope="studio"
                   showHints={false}
@@ -4937,11 +5137,12 @@
                   selectedLayerId={selectedLayerId}
                   requireAltToMoveLayer={true}
                   onRetry={() => void reloadPreview()}
-                  showBones={tab === 'rig' || showSkeletonOverlay}
+                  showBones={showSkeletonOverlay}
                   boneMode={boneEditMode}
                   slots={visibleSkeletonSlots}
                   activeBone={selectedBoneId}
                   onBonePick={(id) => (selectedBoneId = id || '')}
+                  localAngles={bonePose}
                   onBoneRotate={(id, deg) => setBoneAngle(id, deg)}
                   onSlotMove={(id, x, y) => moveSlotOnCanvas(id, x, y)}
                   onIkMove={(id, x, y) => {
@@ -4986,42 +5187,18 @@
               <div class="w-full h-full flex items-center justify-center text-xs text-white/40">{t.sowlivePreviewHint}</div>
             {/if}
             {#if stageMode === 'preview'}
-              <div class="sowlive-stage-hint">{project.portrait && !hasBodyRigLayers ? t.sowlivePortraitRigHint : t.sowliveCanvasHint}</div>
-              {#if showSkeletonOverlay || tab === 'rig'}
-                <div class="absolute right-3 top-14 z-10 flex items-center gap-1 rounded-xl border border-white/10 bg-[#0b0e14]/85 backdrop-blur-md p-1 shadow-lg">
-                  <button
-                    type="button"
-                    class="h-7 px-2.5 rounded-lg text-[10px] font-bold cursor-pointer {boneEditMode === 'pose' ? 'bg-sky-400/25 text-sky-200 border border-sky-400/40' : 'text-white/65 hover:text-white'}"
-                    onclick={() => { boneEditMode = 'pose'; }}
-                  >
-                    {t.sowliveSkeletonModePose}
-                  </button>
-                  <button
-                    type="button"
-                    class="h-7 px-2.5 rounded-lg text-[10px] font-bold cursor-pointer {boneEditMode === 'bind' ? 'bg-emerald-400/25 text-emerald-200 border border-emerald-400/40' : 'text-white/65 hover:text-white'}"
-                    onclick={() => { boneEditMode = 'bind'; }}
-                  >
-                    {t.sowliveSkeletonModeBind}
-                  </button>
-                  {#if hasBodyRigLayers}
-                    <button
-                      type="button"
-                      class="h-7 px-2 rounded-lg text-[10px] font-bold text-white/75 hover:text-white hover:bg-white/10 cursor-pointer"
-                      onclick={fitSkeletonToLayers}
-                    >
-                      {t.sowliveSkeletonFitLayers}
-                    </button>
-                  {/if}
-                </div>
+              {#if showSkeletonOverlay && hasBodyRigLayers && boneEditMode === 'bind'}
+                <button class="absolute top-14 right-3 px-3 py-2 text-xs rounded-lg bg-[var(--surface-glass-card)] cursor-pointer" onclick={fitSkeletonToLayers}>{t.sowliveSkeletonFitLayers}</button>
               {/if}
               <div class="sowlive-zoom">
+                <button title={t.sowliveCanvasOnly} onclick={() => canvasOnly = !canvasOnly}>⛶</button>
                 <button
-                  class={showSkeletonOverlay || tab === 'rig' ? '!bg-[var(--accent-soft)] !text-[var(--accent-bright)] !border-[var(--accent-glow)]' : ''}
-                  onclick={() => (showSkeletonOverlay = !showSkeletonOverlay)}
+                  class={showSkeletonOverlay ? '!bg-[var(--accent-soft)] !text-[var(--accent-bright)] !border-[var(--accent-glow)]' : ''}
+                  onclick={() => { showSkeletonOverlay = !showSkeletonOverlay; if (showSkeletonOverlay) { tab = 'rig'; boneEditMode = 'bind'; } }}
                   title={t.sowliveShowSkeleton}
                   aria-label={t.sowliveShowSkeleton}
                 >
-                  🦴
+                  <ScanFace class="w-4 h-4" />
                 </button>
                 <button onclick={() => canvasRef?.zoom?.(1.15)} title="+" aria-label="Zoom in">+</button>
                 <button onclick={() => canvasRef?.zoom?.(0.87)} title="−" aria-label="Zoom out">−</button>
@@ -5031,9 +5208,14 @@
           </div>
           
           <div class="sowlive-stage-controls">
+            <SowSelect class="min-w-32 flex-1 text-xs" value={selectedEmotion} options={CANONICAL_EMOTIONS.map(id => ({value:id,label:emotionLabel(id)}))} onchange={testEmotion} />
+            <SowSelect class="min-w-32 flex-1 text-xs" value={activePlayingMotion || ''} options={[{value:'',label:t.sowliveMotionsTab}, ...supportedMotions.filter(m => ['nod','curious_tilt','bow','sad_nod','look_left','look_right','idle_sway','giggle'].includes(m.id) || (rigTier.tier >= 2 && hasBodyRigLayers && ['wave','point','shrug'].includes(m.id))).map(m => ({value:m.id,label:motionLabel(m.id)}))]} onchange={v => v ? playMotion(v) : stopMotion()} />
             <button class="h-9 px-3.5 rounded-lg border text-[12px] font-bold cursor-pointer {talking ? 'bg-[var(--accent-soft)] border-[var(--accent-glow)] text-[var(--accent-bright)]' : 'bg-white/5 border-white/10 text-white/75'}" onclick={toggleTalk}>
               {talking ? t.sowliveStopTalk : t.sowliveTalk}
             </button>
+            {#if tab === 'sprites'}
+            <input type="file" accept="audio/*" class="hidden" bind:this={audioInput} onchange={audition} />
+            <button class="rig-tool" onclick={() => audioInput?.click()}>{t.sowliveTestAudio}</button>
             <button class="h-9 px-3 rounded-lg border text-[11px] font-bold cursor-pointer {liveAction === 'winkL' ? 'bg-[var(--accent-soft)] border-[var(--accent-glow)] text-[var(--accent-bright)]' : 'bg-white/5 border-white/10 text-white/70'}" onclick={() => toggleQuickAction('winkL')}>
               {t.sowliveWinkL}
             </button>
@@ -5046,18 +5228,12 @@
             <button class="h-9 px-3 rounded-lg border text-[11px] font-bold cursor-pointer {liveAction === 'smile' ? 'bg-[var(--accent-soft)] border-[var(--accent-glow)] text-[var(--accent-bright)]' : 'bg-white/5 border-white/10 text-white/70'}" onclick={() => toggleQuickAction('smile')}>
               {t.sowliveSmileEyes}
             </button>
-            <button class="h-9 px-3.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[12px] font-bold text-white/70 cursor-pointer" onclick={() => { yaw = 0; pitch = 0; tilt = 0; cheek = 0; testEyeOpen = 1.0; testMouthOpen = 0.0; testEmotion('neutral'); }}>
+            {/if}
+            <button class="h-9 px-3.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[12px] font-bold text-white/70 cursor-pointer" onclick={() => { stopMotion(); stopTalk(); yaw = 0; pitch = 0; tilt = 0; cheek = 0; testEyeOpen = 1.0; testMouthOpen = 0.0; testEmotion('neutral'); }}>
               {t.sowliveReset}
             </button>
           </div>
-          <div class="sowlive-stage-gestures">
-            {#each project.motions.filter((m) => (skeletonProfile === 'portrait' ? ['nod', 'curious_tilt', 'breath', 'shrug'] : ['wave', 'point', 'shrug', 'hands_on_hips', 'reach', 'arms_crossed', 'stomp', 'kick', 'dance_sway', 'nod', 'curious_tilt']).includes(m.id)).slice(0, 10) as motion}
-              <button class="sowlive-gesture-chip" class:active={activePlayingMotion === motion.id} onclick={() => playMotion(motion.id)}>
-                {motion.id}
-              </button>
-            {/each}
-          </div>
-
+          {#if tab === 'sprites'}
           <div class="sowlive-stage-sliders">
             <label class="sowlive-stage-slider">
               <span class="sowlive-stage-slider-head">
@@ -5074,6 +5250,7 @@
               <input type="range" min="0" max="1" step="0.05" class="w-full accent-[var(--accent)]" bind:value={testMouthOpen} />
             </label>
           </div>
+          {/if}
         </div>
 
         
@@ -5083,7 +5260,7 @@
               <p class="sowlive-eyebrow">
                 {tab === 'layers' ? t.sowliveStudioLayers : tab === 'sprites' ? t.sowliveSpritesTab : tab === 'rig' ? t.sowliveRigTab : tab === 'emotions' ? t.sowliveEmotionsTab : tab === 'physics' ? t.sowlivePhysicsTab : tab === 'export' ? t.sowliveExportTab : t.sowliveMotionsTab}
               </p>
-              <h3>{project.name}</h3>
+
             </div>
             {#if tab === 'layers'}
               <span class="sowlive-panel-count">{visibleLayerCount} · {t.sowliveStudioLayers}</span>
@@ -5160,6 +5337,23 @@
                     </button>
                     {#if !collapsedGroups[group.id] || layerSearch.trim()}
                       {#each group.layers as layer (layer.id)}
+                        {@const variant = /^(eye_[LR]|mouth)_(.+)$/.exec(layer.id)}
+                        {#if variant && !layer.visible}
+                          {@const eye = variant[1] !== 'mouth'}
+                          {@const state = variant[2]}
+                          {@const active = (eye ? previewFrozenEyeState : previewFrozenMouthState) === state}
+                          <div class="sowlive-layer-row" class:active>
+                            <button class="min-w-0 flex-1 flex items-center gap-2 text-left cursor-pointer" aria-pressed={active}
+                              onclick={()=>{stageMode='preview'; if(eye)toggleEyePreview(state as SowEyeStateId);else toggleMouthPreview(state as SowMouthStateId)}}>
+                              {#if active}<Square size={13}/>{:else}<Play size={13}/>{/if}
+                              <span class="sowlive-layer-thumb">{#if spriteThumbUrls[layer.id]}<img src={spriteThumbUrls[layer.id]} alt=""/>{/if}</span>
+                              <span class="truncate text-[11px] font-mono">{layer.id}<span class="block text-[10px] font-sans opacity-60">{t.sowliveCustomSpriteBadge}</span></span>
+                            </button>
+                            {#if portraitAnalysis && project.source}
+                              <button class="sowlive-icon-btn" title={t.sowliveResetToAuto} onclick={()=>void resetSpriteToAuto(layer.id)}><RotateCcw size={14}/></button>
+                            {/if}
+                          </div>
+                        {:else}
                         <div class="sowlive-layer-row" class:active={selectedLayerId === layer.id} class:hidden={!layer.visible}>
                           <button class="sowlive-icon-btn" onclick={() => toggleLayerVisibility(layer.id)} title={layer.visible ? t.sowliveHide : t.sowliveShow}>
                             {#if layer.visible}<Eye class="w-3.5 h-3.5" />{:else}<EyeOff class="w-3.5 h-3.5" />{/if}
@@ -5185,6 +5379,7 @@
                             <Target class="w-3 h-3" />
                           </button>
                         </div>
+                        {/if}
                       {/each}
                     {/if}
                   {/each}
@@ -5354,13 +5549,12 @@
                         </button>
                       </div>
                       {#if isCustom}
-                        <div class="flex items-center justify-between text-[9px] bg-amber-500/10 border border-amber-500/20 px-2 py-1 rounded">
-                          <span class="text-amber-300 font-bold">{t.sowliveCustomSpriteBadge}</span>
+                        <div class="flex items-center justify-between text-[11px] text-white/60 py-1 gap-2">
+                          <span class="font-medium">{t.sowliveCustomSpriteBadge}</span>
                           <button
                             class="text-white/60 hover:text-white underline cursor-pointer"
                             onclick={() => {
-                              if (layerL?.origin === 'custom') void resetSpriteToAuto(idL);
-                              if (layerR?.origin === 'custom') void resetSpriteToAuto(idR);
+                              void resetSpriteToAuto(idL, idR);
                             }}
                           >
                             {t.sowliveResetToAuto}
@@ -5423,8 +5617,8 @@
                         </button>
                       </div>
                       {#if mouthL?.origin === 'custom'}
-                        <div class="flex items-center justify-between text-[9px] bg-amber-500/10 border border-amber-500/20 px-2 py-1 rounded">
-                          <span class="text-amber-300 font-bold">{t.sowliveCustomSpriteBadge}</span>
+                        <div class="flex items-center justify-between text-[11px] text-white/60 py-1 gap-2">
+                          <span class="font-medium">{t.sowliveCustomSpriteBadge}</span>
                           <button
                             class="text-white/60 hover:text-white underline cursor-pointer"
                             onclick={() => void resetSpriteToAuto(mid)}
@@ -5484,6 +5678,11 @@
               </div>
             </div>
           {:else if tab === 'rig'}
+            <div class="grid grid-cols-2 gap-1 mb-3">
+              <button class="rig-tool" aria-pressed={!showSkeletonOverlay} onclick={() => {showSkeletonOverlay=false; stageMode='markup';}}>{t.sowliveSpritesTab}</button>
+              <button class="rig-tool" aria-pressed={showSkeletonOverlay} onclick={() => {showSkeletonOverlay=true; stageMode='preview'; boneEditMode='bind';}}>{t.sowliveBones}</button>
+            </div>
+            {#if !showSkeletonOverlay}
             <div class="rounded-xl border border-white/10 bg-black/30 p-3.5 flex flex-wrap items-center gap-2">
               <p class="text-[11px] text-white/55 flex-1 min-w-44">{t.sowliveMarkupStageHint}</p>
               <button
@@ -5515,7 +5714,7 @@
                   {t.sowliveToolEyeL}
                 </button>
                 <button
-                  class="h-8 px-2 rounded-md text-[11px] font-bold truncate cursor-pointer {rigPolyTool === 'eyeR' ? 'bg-emerald-500/25 border border-emerald-400/40 text-emerald-100' : 'text-white/55 hover:text-white'}"
+                  class="h-8 px-2 rounded-md text-[11px] font-bold truncate cursor-pointer {rigPolyTool === 'eyeR' ? 'bg-emerald-500/25 border border-[var(--accent-glow)] text-emerald-100' : 'text-white/55 hover:text-white'}"
                   onclick={() => (rigPolyTool = rigPolyTool === 'eyeR' ? null : 'eyeR')}
                 >
                   {t.sowliveToolEyeR}
@@ -5569,13 +5768,13 @@
               {#if selectedLayerId}
                 <span class="text-[11px] font-mono text-teal-200/80">▣ {selectedLayerId} — {t.sowliveDragLayer}</span>
               {:else if rigPolyTool === 'browL' || rigPolyTool === 'browR'}
-                <span class="text-[11px] text-amber-200/80">{t.sowliveRigTraceBrow}</span>
+                <span class="text-[11px] text-white/70">{t.sowliveRigTraceBrow}</span>
               {:else if rigPolyTool === 'pupilL' || rigPolyTool === 'pupilR'}
-                <span class="text-[11px] text-amber-200/80">{t.sowliveRigTracePupil}</span>
+                <span class="text-[11px] text-white/70">{t.sowliveRigTracePupil}</span>
               {:else if rigPolyTool === 'mouth'}
-                <span class="text-[11px] text-amber-200/80">{t.sowliveRigTraceMouth}</span>
+                <span class="text-[11px] text-white/70">{t.sowliveRigTraceMouth}</span>
               {:else if rigPolyTool}
-                <span class="text-[11px] text-amber-200/80">{t.sowliveRigPointsHint}</span>
+                <span class="text-[11px] text-white/70">{t.sowliveRigPointsHint}</span>
               {:else}
                 <span class="text-[11px] text-white/35">{t.sowliveRigNavHint}</span>
               {/if}
@@ -5656,7 +5855,8 @@
               onparam={setFaceParam}
               onreset={resetFaceParams}
             />
-            <details class="sowlive-advanced mt-3" open={hasBodyRigLayers || !!selectedBoneId}>
+            {:else}
+            <details class="sowlive-advanced mt-3" open>
               <summary>
                 <div class="min-w-0">
                   <p class="text-xs font-bold text-white/90">{t.sowliveBones}</p>
@@ -5665,6 +5865,98 @@
                 <span class="sowlive-advanced-count">{project.skeleton?.bones.length || 0}</span>
               </summary>
               <div class="sowlive-advanced-body space-y-2">
+                {#if !hasBodyRigLayers}
+                  <p class="text-[10px] text-white/40 leading-relaxed">{t.sowliveBonesPngHint}</p>
+                {/if}
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    class="h-7 px-2.5 rounded-lg border text-[10px] font-bold cursor-pointer {skeletonProfile === 'portrait' ? 'bg-[var(--accent-soft)] text-[var(--accent-bright)] border-[var(--accent-glow)]' : 'bg-white/5 hover:bg-white/10 border-white/10 text-white/70'}"
+                    onclick={() => setSkeletonProfile('portrait')}
+                  >
+                    {t.sowliveSkeletonProfilePortrait}
+                  </button>
+                  <button
+                    type="button"
+                    class="h-7 px-2.5 rounded-lg border text-[10px] font-bold cursor-pointer {skeletonProfile === 'halfbody' ? 'bg-[var(--accent-soft)] text-[var(--accent-bright)] border-[var(--accent-glow)]' : 'bg-white/5 hover:bg-white/10 border-white/10 text-white/70'}"
+                    onclick={() => setSkeletonProfile('halfbody')}
+                  >
+                    {t.sowliveSkeletonProfileHalfbody}
+                  </button>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    class="h-7 px-2.5 rounded-lg border text-[10px] font-bold cursor-pointer {showSkeletonOverlay ? 'bg-[var(--accent)] text-black border-[var(--accent)]' : 'bg-white/5 hover:bg-white/10 border-white/10 text-white/80'}"
+                    onclick={() => { stageMode = 'preview'; showSkeletonOverlay = !showSkeletonOverlay; }}
+                  >
+                    {t.sowliveShowSkeleton}
+                  </button>
+                  <button
+                    type="button"
+                    class="h-7 px-2.5 rounded-lg border text-[10px] font-bold cursor-pointer {boneEditMode === 'pose' ? 'bg-[var(--accent-soft)] text-[var(--accent-bright)] border-[var(--accent-glow)]' : 'bg-white/5 hover:bg-white/10 border-white/10 text-white/70'}"
+                    onclick={() => { stageMode = 'preview'; showSkeletonOverlay = true; boneEditMode = 'pose'; }}
+                  >
+                    {t.sowliveSkeletonModePose}
+                  </button>
+                  <button
+                    type="button"
+                    class="h-7 px-2.5 rounded-lg border text-[10px] font-bold cursor-pointer {boneEditMode === 'bind' ? 'bg-emerald-400/20 text-white border-[var(--accent-glow)]' : 'bg-white/5 hover:bg-white/10 border-white/10 text-white/70'}"
+                    onclick={() => { stageMode = 'preview'; showSkeletonOverlay = true; boneEditMode = 'bind'; }}
+                  >
+                    {t.sowliveSkeletonModeBind}
+                  </button>
+                  <button
+                    type="button"
+                    class="h-7 px-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold text-white/75 cursor-pointer"
+                    onclick={syncSkeletonFromAnchors}
+                  >
+                    {t.sowliveSkeletonSyncAnchors}
+                  </button>
+                  {#if skeletonProfile === 'halfbody'}
+                    <button
+                      type="button"
+                      class="h-7 px-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold text-white/75 cursor-pointer"
+                      onclick={() => mirrorSkeletonLimbs('L')}
+                    >
+                      {t.sowliveSkeletonMirrorLR}
+                    </button>
+                    <button
+                      type="button"
+                      class="h-7 px-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold text-white/75 cursor-pointer"
+                      onclick={() => mirrorSkeletonLimbs('R')}
+                    >
+                      {t.sowliveSkeletonMirrorRL}
+                    </button>
+                  {/if}
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="text-[10px] text-white/40 mr-1">{t.sowlivePosePresets}</span>
+                  {#each [
+                    { id: 'idle', label: t.sowlivePoseIdle },
+                    { id: 'wave', label: t.sowlivePoseWave },
+                    { id: 'crossed', label: t.sowlivePoseCrossed },
+                    { id: 'thinking', label: t.sowlivePoseThinking },
+                    { id: 'hands_on_hips', label: t.sowlivePoseHandsOnHips },
+                    { id: 'bow', label: t.sowlivePoseBow },
+                    { id: 'point', label: t.sowlivePosePoint },
+                  ].filter(preset => hasBodyRigLayers || ['idle', 'bow'].includes(preset.id)) as preset}
+                    <button
+                      class="h-7 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-white/70 text-[10px] font-bold cursor-pointer aria-pressed:bg-[var(--accent-soft)] aria-pressed:border-[var(--accent)] aria-pressed:text-[var(--accent)]"
+                      aria-pressed={JSON.stringify(bonePose) === JSON.stringify(POSE_PRESETS[preset.id].bones) && JSON.stringify(ikTargets) === JSON.stringify(POSE_PRESETS[preset.id].ik || {})}
+                      onclick={() => applyPosePreset(preset.id)}
+                    >
+                      {preset.label}
+                    </button>
+                  {/each}
+                  <button class="h-7 px-2.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-white/90 text-[10px] font-bold cursor-pointer" onclick={resetBonePose}>
+                    {t.sowliveResetPose}
+                  </button>
+                  <button class="h-7 px-2.5 rounded-lg bg-[var(--accent-soft)] border border-[var(--accent-glow)] text-[var(--accent-bright)] text-[10px] font-bold cursor-pointer" onclick={saveDefaultPose}>
+                    {t.sowliveSaveDefaultPose}
+                  </button>
+                </div>
+                <details class="text-xs space-y-2"><summary class="cursor-pointer py-2">{t.sowliveEmotionBodyTitle}</summary>
                 {#if project.skeleton}
                   <div class="rounded-lg border border-white/10 bg-black/25 px-2.5 py-2 space-y-1.5">
                     <div class="flex flex-wrap items-center justify-between gap-2">
@@ -5750,97 +6042,8 @@
                     {/if}
                   </div>
                 {/if}
-                {#if !hasBodyRigLayers}
-                  <p class="text-[10px] text-white/40 leading-relaxed">{t.sowliveBonesPngHint}</p>
-                {/if}
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    class="h-7 px-2.5 rounded-lg border text-[10px] font-bold cursor-pointer {skeletonProfile === 'portrait' ? 'bg-[var(--accent-soft)] text-[var(--accent-bright)] border-[var(--accent-glow)]' : 'bg-white/5 hover:bg-white/10 border-white/10 text-white/70'}"
-                    onclick={() => setSkeletonProfile('portrait')}
-                  >
-                    {t.sowliveSkeletonProfilePortrait}
-                  </button>
-                  <button
-                    type="button"
-                    class="h-7 px-2.5 rounded-lg border text-[10px] font-bold cursor-pointer {skeletonProfile === 'halfbody' ? 'bg-[var(--accent-soft)] text-[var(--accent-bright)] border-[var(--accent-glow)]' : 'bg-white/5 hover:bg-white/10 border-white/10 text-white/70'}"
-                    onclick={() => setSkeletonProfile('halfbody')}
-                  >
-                    {t.sowliveSkeletonProfileHalfbody}
-                  </button>
-                </div>
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    class="h-7 px-2.5 rounded-lg border text-[10px] font-bold cursor-pointer {showSkeletonOverlay ? 'bg-[var(--accent)] text-black border-[var(--accent)]' : 'bg-white/5 hover:bg-white/10 border-white/10 text-white/80'}"
-                    onclick={() => { stageMode = 'preview'; showSkeletonOverlay = !showSkeletonOverlay; }}
-                  >
-                    🦴 {t.sowliveShowSkeleton}
-                  </button>
-                  <button
-                    type="button"
-                    class="h-7 px-2.5 rounded-lg border text-[10px] font-bold cursor-pointer {boneEditMode === 'pose' ? 'bg-sky-400/20 text-sky-200 border-sky-400/40' : 'bg-white/5 hover:bg-white/10 border-white/10 text-white/70'}"
-                    onclick={() => { stageMode = 'preview'; showSkeletonOverlay = true; boneEditMode = 'pose'; }}
-                  >
-                    {t.sowliveSkeletonModePose}
-                  </button>
-                  <button
-                    type="button"
-                    class="h-7 px-2.5 rounded-lg border text-[10px] font-bold cursor-pointer {boneEditMode === 'bind' ? 'bg-emerald-400/20 text-emerald-200 border-emerald-400/40' : 'bg-white/5 hover:bg-white/10 border-white/10 text-white/70'}"
-                    onclick={() => { stageMode = 'preview'; showSkeletonOverlay = true; boneEditMode = 'bind'; }}
-                  >
-                    {t.sowliveSkeletonModeBind}
-                  </button>
-                  <button
-                    type="button"
-                    class="h-7 px-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold text-white/75 cursor-pointer"
-                    onclick={syncSkeletonFromAnchors}
-                  >
-                    {t.sowliveSkeletonSyncAnchors}
-                  </button>
-                  {#if skeletonProfile === 'halfbody'}
-                    <button
-                      type="button"
-                      class="h-7 px-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold text-white/75 cursor-pointer"
-                      onclick={() => mirrorSkeletonLimbs('L')}
-                    >
-                      {t.sowliveSkeletonMirrorLR}
-                    </button>
-                    <button
-                      type="button"
-                      class="h-7 px-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold text-white/75 cursor-pointer"
-                      onclick={() => mirrorSkeletonLimbs('R')}
-                    >
-                      {t.sowliveSkeletonMirrorRL}
-                    </button>
-                  {/if}
-                </div>
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <span class="text-[10px] text-white/40 mr-1">{t.sowlivePosePresets}</span>
-                  {#each [
-                    { id: 'idle', label: t.sowlivePoseIdle },
-                    { id: 'wave', label: t.sowlivePoseWave },
-                    { id: 'crossed', label: t.sowlivePoseCrossed },
-                    { id: 'thinking', label: t.sowlivePoseThinking },
-                    { id: 'hands_on_hips', label: t.sowlivePoseHandsOnHips },
-                    { id: 'bow', label: t.sowlivePoseBow },
-                    { id: 'point', label: t.sowlivePosePoint },
-                  ] as preset}
-                    <button
-                      class="h-7 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-white/70 text-[10px] font-bold cursor-pointer aria-pressed:bg-[var(--accent-soft)] aria-pressed:border-[var(--accent)] aria-pressed:text-[var(--accent)]"
-                      aria-pressed={JSON.stringify(bonePose) === JSON.stringify(POSE_PRESETS[preset.id].bones) && JSON.stringify(ikTargets) === JSON.stringify(POSE_PRESETS[preset.id].ik || {})}
-                      onclick={() => applyPosePreset(preset.id)}
-                    >
-                      {preset.label}
-                    </button>
-                  {/each}
-                  <button class="h-7 px-2.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-white/90 text-[10px] font-bold cursor-pointer" onclick={resetBonePose}>
-                    {t.sowliveResetPose}
-                  </button>
-                  <button class="h-7 px-2.5 rounded-lg bg-[var(--accent-soft)] border border-[var(--accent-glow)] text-[var(--accent-bright)] text-[10px] font-bold cursor-pointer" onclick={saveDefaultPose}>
-                    {t.sowliveSaveDefaultPose}
-                  </button>
-                </div>
+                </details>
+                <details class="space-y-2"><summary class="cursor-pointer text-xs py-2">{t.sowliveAdvancedMode}</summary>
                 <div class="pr-1 space-y-2.5">
                   {#each project.skeleton?.bones || [] as bone}
                     {@const boundCount = project.layers.filter((l) => l.bone === bone.id).length}
@@ -5851,7 +6054,7 @@
                         onclick={() => (selectedBoneId = bone.id)}
                       >
                         <span class="truncate">{bone.id}</span>
-                        <span class="text-[9px] px-1 rounded {boundCount > 0 ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white/5 text-white/35'}">{boundCount}</span>
+                        <span class="text-[9px] px-1 rounded {boundCount > 0 ? 'bg-emerald-500/20 text-white/75' : 'bg-white/5 text-white/35'}">{boundCount}</span>
                       </button>
                       <input
                         type="range"
@@ -5907,8 +6110,10 @@
                     {/each}
                   </div>
                 {/if}
+                </details>
               </div>
             </details>
+            {/if}
           {:else if tab === 'emotions'}
             <div class="space-y-3">
               <div class="sowlive-info-strip">
@@ -5936,105 +6141,10 @@
                     onclick={() => testEmotion(id)}
                     aria-pressed={selectedEmotion === id}
                   >
-                    <span class="sowlive-emotion-dot"></span>
-                    <span class="truncate">{id}</span>
+
+                    <span class="truncate">{emotionLabel(id)}</span>
                   </button>
                 {/each}
-              </div>
-
-              <div class="rounded-xl border border-white/10 bg-black/20 p-3.5 space-y-3">
-                <div class="flex items-start justify-between gap-2">
-                  <div class="min-w-0">
-                    <p class="text-xs font-bold text-white/90 flex items-center gap-1.5">
-                      <Sparkles class="w-3.5 h-3.5 text-[var(--accent)]" />
-                      {t.sowliveAnimationTitle}
-                    </p>
-                    <p class="text-[10px] text-white/45 leading-relaxed mt-1">{t.sowliveAnimationHint}</p>
-                  </div>
-                  <span class="shrink-0 text-[9px] font-mono px-1.5 py-0.5 rounded border border-white/10 bg-white/5 text-white/55">
-                    {armProfileSource === 'fallback' ? t.sowliveArmProfileFallback : armProfileSource === 'manual' ? t.sowliveArmProfileManual : t.sowliveArmProfileAuto}
-                  </span>
-                </div>
-                <label class="block">
-                  <span class="text-[10px] text-white/50 block font-medium mb-1">{t.sowliveEmotionStyle}</span>
-                  <SowSelect
-                    value={emotionStyle}
-                    options={[
-                      { value: 'calm', label: t.sowliveStyleCalm },
-                      { value: 'natural', label: t.sowliveStyleNatural },
-                      { value: 'expressive', label: t.sowliveStyleExpressive },
-                      { value: 'playful', label: t.sowliveStylePlayful },
-                    ]}
-                    class="w-full text-xs"
-                    onchange={(v: string) => patchBodyEmotion({ style: v as import('../../sowlive/types').SowEmotionStyle })}
-                  />
-                </label>
-                <div class="grid grid-cols-2 gap-3">
-                  <label class="block">
-                    <span class="flex justify-between text-[10px] text-white/50 mb-1">
-                      <span>{t.sowliveBodyStrength}</span>
-                      <span class="font-mono">{Math.round(emotionBodyStrength * 100)}%</span>
-                    </span>
-                    <input
-                      type="range"
-                      min="0"
-                      max="1.5"
-                      step="0.05"
-                      class="w-full accent-[var(--accent)]"
-                      value={emotionBodyStrength}
-                      oninput={(e) => patchBodyEmotion({ strength: Number((e.currentTarget as HTMLInputElement).value) })}
-                    />
-                  </label>
-                  <label class="block">
-                    <span class="flex justify-between text-[10px] text-white/50 mb-1">
-                      <span>{t.sowliveGestureDensity}</span>
-                      <span class="font-mono">{Math.round(emotionGestureDensity * 100)}%</span>
-                    </span>
-                    <input
-                      type="range"
-                      min="0"
-                      max="1"
-                      step="0.05"
-                      class="w-full accent-[var(--accent)]"
-                      value={emotionGestureDensity}
-                      oninput={(e) => patchBodyEmotion({ gestureDensity: Number((e.currentTarget as HTMLInputElement).value) })}
-                    />
-                  </label>
-                </div>
-                <div class="grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-end">
-                  <label class="block min-w-0">
-                    <span class="text-[10px] text-white/50 block font-medium mb-1">{t.sowliveVariant}</span>
-                    <SowSelect
-                      value={emotionVariant}
-                      options={[
-                        { value: 'A', label: t.sowliveVariantA },
-                        { value: 'B', label: t.sowliveVariantB },
-                      ]}
-                      class="w-full text-xs"
-                      onchange={(v: string) => patchBodyEmotion({ variant: v === 'B' ? 'B' : 'A' })}
-                    />
-                  </label>
-                  <div class="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      class="h-8 px-3 rounded-lg bg-[var(--accent-soft)] border border-[var(--accent-glow)] text-[var(--accent-bright)] text-[10px] font-bold cursor-pointer"
-                      onclick={calibrateArms}
-                    >
-                      {t.sowliveArmCalibrate}
-                    </button>
-                    {#if project.bodyEmotion?.profile}
-                      <button
-                        type="button"
-                        class="h-8 px-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold text-white/65 cursor-pointer"
-                        onclick={resetArmProfile}
-                        title={t.sowliveArmProfileReset}
-                      >
-                        ↺
-                      </button>
-                    {/if}
-                  </div>
-                </div>
-                <p class="text-[9px] text-white/35 leading-relaxed">{t.sowliveArmCalibrateHint}</p>
               </div>
 
               <div class="sowlive-emotion-detail">
@@ -6281,7 +6391,7 @@
                           </p>
                         </div>
                         {#if effectLayer}
-                          <span class="shrink-0 text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono font-bold">PNG ✓</span>
+                          <span class="shrink-0 text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-white/75 font-mono font-bold">PNG ✓</span>
                         {:else}
                           <span class="shrink-0 text-[9px] text-white/30 font-mono">{t.sowliveSlotNotLoaded}</span>
                         {/if}
@@ -6380,7 +6490,7 @@
                   {t.sowliveMotionsTab}
                 </p>
                 <p class="text-[11px] text-white/60 leading-relaxed">{t.sowliveMotionsDesc}</p>
-                <p class="text-[10px] text-white/40 leading-relaxed">{t.sowliveMotionHint}</p>
+
               </div>
 
               <div class="flex flex-wrap items-center gap-2">
@@ -6395,20 +6505,26 @@
                   <Square class="w-3.5 h-3.5" />{t.sowliveMotionStop}
                 </button>
                 <label class="flex items-center gap-1.5 text-[11px] text-white/70 ml-auto cursor-pointer">
-                  <input type="checkbox" class="accent-[var(--accent)] w-3.5 h-3.5 rounded" bind:checked={motionLoop} />
+                  <input type="checkbox" class="accent-[var(--accent)] w-3.5 h-3.5 rounded" bind:checked={motionLoop} onchange={stopMotion} />
                   <span>{t.sowliveLoopTest}</span>
                 </label>
               </div>
 
               <div class="space-y-2">
-                {#each project.motions as m (m.id)}
+                {#if supportedMotions.length < project.motions.length}
+                  <label class="flex gap-2 items-center text-xs cursor-pointer text-white/70 py-2">
+                    <input type="checkbox" class="accent-[var(--accent)]" bind:checked={allMotions} onchange={stopMotion}/>
+                    {t.sowliveIncludeUnbound} ({project.motions.length - supportedMotions.length})
+                  </label>
+                {/if}
+                {#each visibleMotions as m (m.id)}
                   {@const isPlaying = activePlayingMotion === m.id}
                   <div class="flex items-center gap-3 rounded-xl border border-white/10 bg-white/[0.025] hover:bg-white/[0.045] px-3.5 py-2.5 transition-colors">
                     <div class="flex-1 min-w-0">
                       <div class="flex items-center gap-2">
-                        <span class="text-xs font-mono font-bold text-white truncate">{m.id}</span>
+                        <span title={m.id} class="text-xs font-semibold text-white truncate">{motionLabel(m.id)}</span>
                         {#if isPlaying}
-                          <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                          <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-[var(--accent-soft)] text-white/75 border border-[var(--glass-border)]">
                             {t.sowliveMotionPlaying}
                           </span>
                         {/if}
@@ -6535,6 +6651,20 @@
                             </button>
                           </div>
                         </div>
+                        <SowSelect class="text-xs" value="" options={[
+                          {value:'',label:t.sowlivePhysicsProfile},
+                          {value:'short',label:t.sowliveBangs},
+                          {value:'long',label:t.sowliveLongHair},
+                          {value:'cloth',label:t.sowliveFabric},
+                          {value:'pendant',label:t.sowlivePendant}
+                        ]} onchange={v => {
+                          if (!v) return;
+                          const [k,d] = v === 'short' ? [0.86,0.28] : v === 'long' ? [0.4,0.19] : v === 'cloth' ? [0.56,0.32] : [0.71,0.13];
+                          chain.k = chain.stiffness = k;
+                          chain.damp = chain.damping = d;
+                          refreshLayerChange();
+                          queueSave();
+                        }} />
                         <div class="grid grid-cols-2 gap-2 text-[10px]">
                           <label class="block">
                             <span class="flex justify-between text-white/50 mb-0.5"><span>{t.sowliveChainStiffness}</span><span class="font-mono">{(chain.k ?? chain.stiffness ?? 0.62).toFixed(2)}</span></span>
@@ -6549,7 +6679,7 @@
                                 const val = Number((e.currentTarget as HTMLInputElement).value);
                                 chain.k = val;
                                 chain.stiffness = val;
-                                rebuildPreview();
+                                refreshLayerChange();
                                 queueSave();
                               }}
                             />
@@ -6567,7 +6697,7 @@
                                 const val = Number((e.currentTarget as HTMLInputElement).value);
                                 chain.damp = val;
                                 chain.damping = val;
-                                rebuildPreview();
+                                refreshLayerChange();
                                 queueSave();
                               }}
                             />
@@ -6583,7 +6713,7 @@
                               value={chain.drive ?? 1}
                               oninput={(e) => {
                                 chain.drive = Number((e.currentTarget as HTMLInputElement).value);
-                                rebuildPreview();
+                                refreshLayerChange();
                                 queueSave();
                               }}
                             />
@@ -6599,7 +6729,7 @@
                               value={chain.limit ?? 45}
                               oninput={(e) => {
                                 chain.limit = Number((e.currentTarget as HTMLInputElement).value);
-                                rebuildPreview();
+                                refreshLayerChange();
                                 queueSave();
                               }}
                             />
@@ -6634,7 +6764,7 @@
                 </button>
               </div>
               {#if validation.length === 0}
-                <p class="text-[11px] text-emerald-200/80">{t.sowliveHealthReady}</p>
+                <p class="text-[11px] text-white/80">{t.sowliveHealthReady}</p>
               {:else}
                 <ul class="space-y-1 rounded-xl bg-amber-500/5 border border-amber-400/20 p-2.5">
                   {#each validation.slice(0, 8) as err}
@@ -6671,10 +6801,135 @@
         <div class="sowlive-inspector-head">
           <div>
             <p class="sowlive-eyebrow">{t.sowliveInspector}</p>
-            <p class="text-[10px] text-white/40">{t.sowliveInspectorHint}</p>
           </div>
         </div>
-        {#if activeLayer}
+        {#if tab === 'emotions'}
+              <div class="rounded-xl border border-white/10 bg-black/20 p-3.5 space-y-3">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <p class="text-xs font-bold text-white/90 flex items-center gap-1.5">
+                      <Sparkles class="w-3.5 h-3.5 text-[var(--accent)]" />
+                      {t.sowliveAnimationTitle}
+                    </p>
+                    <p class="text-[10px] text-white/45 leading-relaxed mt-1">{t.sowliveAnimationHint}</p>
+                  </div>
+                  {#if hasBodyRigLayers}
+                  <span class="shrink-0 text-[9px] font-mono px-1.5 py-0.5 rounded border border-white/10 bg-white/5 text-white/55">
+                    {armProfileSource === 'fallback' ? t.sowliveArmProfileFallback : armProfileSource === 'manual' ? t.sowliveArmProfileManual : t.sowliveArmProfileAuto}
+                  </span>
+                  {/if}
+                </div>
+                <label class="block">
+                  <span class="text-[10px] text-white/50 block font-medium mb-1">{t.sowliveEmotionStyle}</span>
+                  <SowSelect
+                    value={emotionStyle}
+                    options={[
+                      { value: 'calm', label: t.sowliveStyleCalm },
+                      { value: 'natural', label: t.sowliveStyleNatural },
+                      { value: 'expressive', label: t.sowliveStyleExpressive },
+                      { value: 'playful', label: t.sowliveStylePlayful },
+                    ]}
+                    class="w-full text-xs"
+                    onchange={(v: string) => patchBodyEmotion({ style: v as import('../../sowlive/types').SowEmotionStyle })}
+                  />
+                </label>
+                <div class="grid grid-cols-2 gap-3">
+                  <label class="block">
+                    <span class="flex justify-between text-[10px] text-white/50 mb-1">
+                      <span>{t.sowliveBodyStrength}</span>
+                      <span class="font-mono">{Math.round(emotionBodyStrength * 100)}%</span>
+                    </span>
+                    <input
+                      type="range"
+                      min="0"
+                      max="1.5"
+                      step="0.05"
+                      class="w-full accent-[var(--accent)]"
+                      value={emotionBodyStrength}
+                      oninput={(e) => patchBodyEmotion({ strength: Number((e.currentTarget as HTMLInputElement).value) })}
+                    />
+                  </label>
+                  <label class="block">
+                    <span class="flex justify-between text-[10px] text-white/50 mb-1">
+                      <span>{t.sowliveGestureDensity}</span>
+                      <span class="font-mono">{Math.round(emotionGestureDensity * 100)}%</span>
+                    </span>
+                    <input
+                      type="range"
+                      min="0"
+                      max="1"
+                      step="0.05"
+                      class="w-full accent-[var(--accent)]"
+                      value={emotionGestureDensity}
+                      oninput={(e) => patchBodyEmotion({ gestureDensity: Number((e.currentTarget as HTMLInputElement).value) })}
+                    />
+                  </label>
+                </div>
+                <div class="grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-end">
+                  <label class="block min-w-0">
+                    <span class="text-[10px] text-white/50 block font-medium mb-1">{t.sowliveVariant}</span>
+                    <SowSelect
+                      value={emotionVariant}
+                      options={[
+                        { value: 'A', label: t.sowliveVariantA },
+                        { value: 'B', label: t.sowliveVariantB },
+                      ]}
+                      class="w-full text-xs"
+                      onchange={(v: string) => patchBodyEmotion({ variant: v === 'B' ? 'B' : 'A' })}
+                    />
+                  </label>
+                  {#if hasBodyRigLayers}
+                  <div class="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      class="h-8 px-3 rounded-lg bg-[var(--accent-soft)] border border-[var(--accent-glow)] text-[var(--accent-bright)] text-[10px] font-bold cursor-pointer"
+                      onclick={calibrateArms}
+                    >
+                      {t.sowliveArmCalibrate}
+                    </button>
+                    {#if project.bodyEmotion?.profile}
+                      <button
+                        type="button"
+                        class="h-8 px-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold text-white/65 cursor-pointer"
+                        onclick={resetArmProfile}
+                        title={t.sowliveArmProfileReset}
+                      >
+                        ↺
+                      </button>
+                    {/if}
+                  </div>
+                  {/if}
+                </div>
+                {#if hasBodyRigLayers}<p class="text-[11px] text-white/60 leading-relaxed">{t.sowliveArmCalibrateHint}</p>{/if}
+              </div>
+
+        {:else if tab === 'motions' && timelineMotion}
+          <div class="space-y-3 rounded-xl border border-[var(--glass-border)] p-3 text-xs">
+            <div class="flex justify-between gap-2"><strong>{motionLabel(timelineMotion.id)}</strong><span>{cursor.toFixed(2)} / {timelineMotion.file.duration.toFixed(2)}</span></div>
+            <input aria-label={t.sowliveMotionTest} type="range" min="0" max={timelineMotion.file.duration} step="0.01" value={cursor} class="w-full accent-[var(--accent)]" oninput={(e) => {
+              if (!timelineMotion) return;
+              if (activePlayingMotion) stopMotion();
+              cursor = e.currentTarget.valueAsNumber;
+              canvasRef?.scrubMotion?.(timelineMotion.file, cursor);
+            }} />
+            <div class="flex gap-2">
+              <button class="rig-tool" onclick={() => timelineMotion && playMotion(timelineMotion.id)}>{t.sowliveMotionPlay}</button>
+              <button class="rig-tool" onclick={stopMotion}>{t.sowliveMotionStop}</button>
+            </div>
+            {#each ['fadeIn','fadeOut'] as field}
+              {@const key = field as 'fadeIn' | 'fadeOut'}
+              <label class="block">
+                {key === 'fadeIn' ? (t.sowliveFadeIn) : (t.sowliveFadeOut)}
+                {(timelineMotion.file[key] ?? (key === 'fadeIn' ? 0.3 : 0.4)).toFixed(2)}
+                <input type="range" min="0.05" max="3" step="0.05" class="w-full accent-[var(--accent)]" value={timelineMotion.file[key] ?? (key === 'fadeIn' ? 0.3 : 0.4)} oninput={e => {
+                  if (!timelineMotion) return;
+                  timelineMotion.file[key] = e.currentTarget.valueAsNumber;
+                  queueSave();
+                }} onchange={() => void rebuildPreview()} />
+              </label>
+            {/each}
+          </div>
+        {:else if activeLayer && (tab === 'layers' || tab === 'physics')}
           <div class="sowlive-inspector-section">
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0">
@@ -6746,27 +7001,18 @@
             </label>
           </div>
         {/if}
-        <div class="rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] p-3.5 backdrop-blur-xl shadow-lg space-y-2.5">
-          <p class="text-[11px] font-bold uppercase tracking-wider text-white/40">{t.sowliveEmotionsTab}</p>
-          <div class="grid grid-cols-2 gap-2">
-            {#each CANONICAL_EMOTIONS as id}
-              <button
-                class="h-8 px-2 rounded-md border text-[10px] font-bold cursor-pointer truncate {selectedEmotion === id && liveAction === 'none' ? 'bg-[var(--accent-soft)] border-[var(--accent-glow)] text-[var(--accent-bright)]' : 'bg-white/5 hover:bg-white/10 border-white/10 text-white/60'}"
-                onclick={() => testEmotion(id)}
-              >
-                {id}
-              </button>
-            {/each}
-          </div>
+        <div class="guide-bar flex-wrap">
+          <button onclick={() => {tab='rig'; stageMode='preview'; showSkeletonOverlay=true; boneEditMode='bind';}}>{rigTierLabel}</button>
+          <button onclick={() => tab='export'}>{t.sowliveHealthExport} · {validation.length || t.sowliveHealthOk}</button>
         </div>
         <div class="rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] p-3 backdrop-blur-xl shadow-lg space-y-2">
           <p class="text-[10px] font-bold uppercase tracking-wider text-white/40">{t.sowliveHealth}</p>
           <div class="space-y-1 text-[10px]">
             <div class="flex justify-between"><span class="text-white/45">{t.sowliveHealthLayers}</span><span class="font-mono text-white/75">{project.layers.filter((l) => l.visible).length} ({project.layers.length})</span></div>
-            <div class="flex justify-between"><span class="text-white/45">{t.sowliveHealthEyes}</span><span class="font-mono {eyesReadyCount() >= 2 ? 'text-emerald-300' : 'text-amber-300'}">{eyesReadyCount() >= 2 ? t.sowliveHealthEyeStates : String(eyesReadyCount())}</span></div>
-            <div class="flex justify-between"><span class="text-white/45">{t.sowliveHealthMouth}</span><span class="font-mono {mouthReady() ? 'text-emerald-300' : 'text-amber-300'}">{mouthReady() ? t.sowliveHealthMouthStates : '—'}</span></div>
+            <div class="flex justify-between"><span class="text-white/45">{t.sowliveHealthEyes}</span><span class="font-mono {eyesReadyCount() >= 2 ? 'text-white/75' : 'text-amber-300'}">{eyesReadyCount() >= 2 ? t.sowliveHealthEyeStates : String(eyesReadyCount())}</span></div>
+            <div class="flex justify-between"><span class="text-white/45">{t.sowliveHealthMouth}</span><span class="font-mono {mouthReady() ? 'text-white/75' : 'text-amber-300'}">{mouthReady() ? t.sowliveHealthMouthStates : '—'}</span></div>
             <div class="flex justify-between"><span class="text-white/45">{t.sowliveHealthMotions}</span><span class="font-mono text-white/75">{project.motions.length}</span></div>
-            <div class="flex justify-between"><span class="text-white/45">{t.sowliveHealthExport}</span><span class="font-mono {validation.length === 0 ? 'text-emerald-300' : 'text-amber-300'}">{validation.length === 0 ? t.sowliveHealthOk : validation.length}</span></div>
+            <div class="flex justify-between"><span class="text-white/45">{t.sowliveHealthExport}</span><span class="font-mono {validation.length === 0 ? 'text-white/75' : 'text-amber-300'}">{validation.length === 0 ? t.sowliveHealthOk : validation.length}</span></div>
           </div>
         </div>
         <div class="rounded-2xl bg-[var(--surface-glass-card)] border border-[var(--glass-border)] p-3 backdrop-blur-xl shadow-lg">
@@ -6871,6 +7117,7 @@
           <div class="grid min-w-0 gap-2 rounded-xl border border-white/10 bg-white/5 p-2.5 sm:grid-cols-[minmax(0,1fr)_minmax(11rem,40%)] sm:items-center">
             <div class="min-w-0">
               <div class="flex items-center gap-1.5 min-w-0">
+                <img alt="" loading="lazy" class="w-10 h-10 rounded-lg object-contain bg-black/20" use:psdThumbnail={layer.blob} />
                 <input type="checkbox" class="accent-[var(--accent)]" aria-label={layer.name} disabled={psdBusy} checked={!layer.hidden} onchange={() => layer.hidden = !layer.hidden} />
                 <p class="text-xs font-bold text-white truncate">
                   {#if layer.path.length > 0}<span class="text-white/35 font-normal">{layer.path.join(' / ')} / </span>{/if}{layer.name}
@@ -7021,15 +7268,6 @@
     padding: 12px 14px;
     border-bottom: 1px solid rgba(255,255,255,0.06);
   }
-  .sowlive-panel-head h3 {
-    margin: 0;
-    color: #fff;
-    font-size: 13px;
-    font-weight: 800;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
   .sowlive-eyebrow {
     margin: 0 0 2px;
     font-size: 9px;
@@ -7130,21 +7368,6 @@
   .sowlive-stage-modes button:hover { color: #fff; }
   .sowlive-stage-modes button.active { background: var(--accent-soft); color: var(--accent-bright); }
   .sowlive-stage-modes button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  .sowlive-stage-hint {
-    position: absolute;
-    left: 10px;
-    bottom: 10px;
-    z-index: 11;
-    max-width: calc(100% - 64px);
-    padding: 5px 8px;
-    border-radius: 7px;
-    border: 1px solid rgba(255,255,255,0.08);
-    background: color-mix(in srgb, var(--bg-secondary) 72%, transparent);
-    color: rgba(255,255,255,0.38);
-    font-size: 9.5px;
-    line-height: 1.35;
-    pointer-events: none;
-  }
   .sowlive-zoom {
     position: absolute;
     right: 10px;
@@ -7175,29 +7398,6 @@
     border-top: 1px solid rgba(255,255,255,0.07);
     background: color-mix(in srgb, var(--bg-secondary) 90%, transparent);
   }
-  .sowlive-stage-gestures {
-    display: flex;
-    gap: 4px;
-    overflow-x: auto;
-    padding: 0 12px 8px;
-    background: color-mix(in srgb, var(--bg-secondary) 90%, transparent);
-    scrollbar-width: none;
-  }
-  .sowlive-stage-gestures::-webkit-scrollbar { display: none; }
-  .sowlive-gesture-chip {
-    flex: none;
-    height: 24px;
-    padding: 0 8px;
-    border-radius: 6px;
-    background: rgba(255,255,255,0.045);
-    border: 1px solid rgba(255,255,255,0.07);
-    color: rgba(255,255,255,0.62);
-    font-size: 9px;
-    font-family: ui-monospace, monospace;
-    cursor: pointer;
-  }
-  .sowlive-gesture-chip:hover,
-  .sowlive-gesture-chip.active { background: var(--accent-soft); border-color: var(--accent-glow); color: var(--accent-bright); }
   .sowlive-stage-sliders {
     flex: none;
     display: grid;
@@ -7425,17 +7625,6 @@
     border-color: var(--accent-glow);
     color: var(--accent-bright);
   }
-  .sowlive-emotion-dot {
-    width: 5px;
-    height: 5px;
-    flex: none;
-    border-radius: 999px;
-    background: rgba(255,255,255,0.22);
-  }
-  .sowlive-emotion-chip.active .sowlive-emotion-dot {
-    background: var(--accent);
-    box-shadow: 0 0 7px var(--accent);
-  }
   .sowlive-emotion-detail {
     display: flex;
     flex-direction: column;
@@ -7661,7 +7850,6 @@
     .sowlive-shell.inspector-collapsed { grid-template-columns: 64px 330px minmax(0, 1fr) 34px; }
     .sowlive-rail-nav button { justify-content: center; padding: 0; }
     .sowlive-rail-label { display: none; }
-    .sowlive-stage-hint { font-size: 9px; max-width: calc(100% - 58px); }
   }
   @media (max-width: 1200px) {
     .sowlive-root { height: auto; min-height: 100%; }
@@ -7702,4 +7890,36 @@
     .sowlive-emotion-grid { grid-template-columns: 1fr; }
   }
 
+
+  .rig-tool { padding:9px; font-size:12px; border-radius:9px; background:var(--surface-glass-card); cursor:pointer; }
+  .rig-tool[aria-pressed=true] { color:var(--accent-bright); background:var(--accent-soft); }
+  .guide-bar {
+    display:flex; align-items:center; gap:8px; padding:8px;
+    background:var(--surface-glass-card); border:1px solid var(--glass-border);
+    border-radius:var(--ui-radius); font-size:12px;
+  }
+  .guide-bar span { margin-right:auto; }
+  .guide-bar button { padding:6px 10px; cursor:pointer; border-radius:8px; }
+  .guide-bar button:hover { background:var(--accent-soft); }
+  .sowlive-stage-controls { align-items:center; }
+  .sowlive-topbar { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+  .sowlive-topbar > div:first-child { flex:1 1 490px; }
+  .sowlive-topbar input { max-width:180px; }
+  .project-switcher { flex:1 1 260px; }
+  .sowlive-shell { transition:none; }
+  .sowlive-panel-head .sowlive-eyebrow { font-size:12px; color:var(--text-primary); }
+  @media(min-width:1101px) {
+    .sowlive-shell, .sowlive-shell.inspector-collapsed {
+      grid-template-columns:clamp(314px,24vw,380px) minmax(0,1fr) clamp(254px,20vw,320px);
+      grid-template-areas:'rail stage inspector' 'panel stage inspector';
+      grid-template-rows:auto minmax(0,1fr); gap:10px;
+    }
+    .sowlive-shell.inspector-collapsed { grid-template-columns:clamp(314px,24vw,380px) minmax(0,1fr) 34px; }
+    .sowlive-rail-nav { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:3px; }
+    .sowlive-rail-nav button { flex-direction:column; justify-content:center; padding:5px 2px; gap:4px; height:48px; }
+    .sowlive-rail-label { display:block; font-size:11px; }
+  }
+  .sowlive-shell.canvas-only { display:block; min-height:0; }
+  .canvas-only .sowlive-stage-card { height:100%; }
+  .canvas-only :is(.sowlive-rail,.sowlive-panel-card,.sowlive-inspector) { display:none; }
 </style>

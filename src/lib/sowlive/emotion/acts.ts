@@ -216,7 +216,7 @@ interface ActOverride {
 const OP: Record<string, ActOverride> = {
   admiration: { params: { SowAngleY: 1.2 }, bones: { neck: 1, head: 3 }, arms: 'one_hand_chest', accents: ['hand_chest', 'soft_sway', 'deep_nod'], period: [3.1, 5.6], entry: 0.42 },
   amusement: { params: { SowAngleY: 1.3, SowBodyAngleY: -0.8 }, bones: { neck: 1, head: 3 }, arms: 'one_hand_chest_r', accents: ['giggle', 'bounce', 'hand_chest'], period: [2.8, 5.0], entry: 0.3 },
-  anger: { params: { SowAngleY: -1.5, SowBodyAngleY: 1.2 }, bones: { spine: 1.8, head: -1.5 }, arms: 'fists_low', accents: ['fist', 'tremble', 'head_shake'], period: [2.6, 4.5], entry: 0.28 },
+  anger: { params: { SowAngleY: -1.5, SowBodyAngleY: 1.2 }, bones: { spine: 1.8, head: -1.5 }, arms: 'fists_low', accents: ['fist', 'sigh'], period: [6, 10], entry: 0.54 },
   annoyance: { params: { SowAngleY: -1.0 }, bones: { head: 1.5, neck: 0.5 }, arms: 'fists_low', accents: ['head_shake', 'fist', 'sigh'], period: [3.0, 5.2], entry: 0.35 },
   approval: { params: { SowAngleY: -1.4 }, bones: { head: 1.5 }, arms: 'one_hand_offer', accents: ['nod', 'present', 'weight_shift'], period: [3.1, 5.5], entry: 0.34 },
   caring: { params: { SowAngleY: 0.5, SowBodyAngleY: 0.4 }, bones: { head: 4, neck: 1 }, arms: 'one_hand_chest_r', accents: ['hand_chest', 'soft_sway', 'deep_nod'], period: [3.2, 5.8], entry: 0.48 },
@@ -228,7 +228,7 @@ const OP: Record<string, ActOverride> = {
   disgust: { params: { SowAngleY: -1.0, SowBodyAngleY: -1.0, SowAngleX: 4 }, bones: { head: -1, neck: -1.5 }, arms: 'guard_chest', accents: ['recoil', 'look_away', 'shrug'], period: [3.0, 5.2], entry: 0.3 },
   embarrassment: { params: { SowAngleY: -2.0, SowAngleX: -3, SowBodyAngleY: 0.4, SowShoulderY: -0.5 }, bones: { head: 4, neck: 1 }, arms: 'hands_together_low', accents: ['look_away', 'hand_chest', 'soft_sway'], period: [3.8, 6.5], entry: 0.55 },
   excitement: { params: { SowBodyAngleY: -1.8, SowAngleY: 2.8, SowShoulderY: -0.7 }, bones: { spine: -1.8, neck: -1 }, arms: 'open_chest', accents: ['bounce', 'quick_open', 'wave'], period: [2.6, 4.4], entry: 0.24 },
-  fear: { params: { SowAngleY: 1.8, SowAngleX: -2 }, bones: { neck: -1.5, head: -1.5 }, arms: 'guard_chest', accents: ['recoil', 'freeze', 'tremble'], period: [2.8, 4.8], entry: 0.22 },
+  fear: { params: { SowAngleY: 1.8, SowAngleX: -2 }, bones: { neck: -1.5, head: -1.5 }, arms: 'guard_chest', accents: ['freeze', 'look_away'], period: [6, 11], entry: 0.52 },
   gratitude: { params: { SowAngleY: -2.2, SowBodyAngleY: 0.8 }, bones: { neck: 2.5, head: 1 }, arms: 'hands_together_low', accents: ['deep_nod', 'clasp', 'soft_sway'], period: [3.6, 6.0], entry: 0.48 },
   grief: { params: { SowAngleY: -5.0, SowBodyAngleY: 3.2, SowShoulderY: 0.8 }, bones: { neck: 3, head: 3.5 }, arms: 'hands_together_low', accents: ['sigh', 'tremble', 'deep_nod'], period: [4.0, 6.8], entry: 0.8 },
   joy: { params: { SowBodyAngleY: -1.4, SowAngleY: 2.4 }, bones: { head: 1 }, arms: 'open_low', accents: ['bounce', 'quick_open', 'wave'], period: [2.8, 4.8], entry: 0.3 },

@@ -4,6 +4,7 @@
   import { settingsStore, CONTEXT_VALUES } from '../../stores/settings.svelte';
   import { genSpeedStore } from '../../stores/gen-speed.svelte';
   import { modelsStore } from '../../stores/models.svelte';
+  import { customArgsConflictSlotIsolation } from '../../api/local-llama';
   import { i18n } from '../../i18n/translations.svelte';
   import { sow_toast } from '../../stores/toast.svelte';
   import { dialogStore } from '../../stores/dialog.svelte';
@@ -38,6 +39,7 @@
     Code,
     Gauge,
     Sparkles,
+    Layers,
     Eye,
     X
   } from 'lucide-svelte';
@@ -424,6 +426,53 @@
       ''
     );
   });
+  const selectedGgufModel = $derived.by(() =>
+    modelsStore.models.find((m) => m.id === modelsStore.selectedModelId) ?? null,
+  );
+  const loadedGgufModel = $derived.by(() => {
+    const activePath = modelsStore.serverStatus.activeModelPath;
+    const normalized = activePath ? activePath.replace(/\\/g, '/') : '';
+    return modelsStore.models.find((m) =>
+      m.isLoaded || (normalized && m.fullPath && m.fullPath.replace(/\\/g, '/') === normalized),
+    ) ?? null;
+  });
+  const activeGgufModel = $derived(selectedGgufModel ?? loadedGgufModel);
+  const activeGguf = $derived(activeGgufModel?.gguf ?? null);
+  const loadedModelDiffers = $derived(
+    Boolean(selectedGgufModel && loadedGgufModel && selectedGgufModel.id !== loadedGgufModel.id),
+  );
+  const confirmedServerContext = $derived.by(() => {
+    const st = modelsStore.serverStatus;
+    const props = modelsStore.serverProps;
+    if (st.status !== 'running' || !props?.confirmed || props.port !== st.port || !props.contextSize) {
+      return null;
+    }
+    const loadedName = loadedGgufModel?.fileName ||
+      (st.activeModelPath ? st.activeModelPath.split(/[/\\]/).pop() || '' : '');
+    return {
+      tokens: props.contextSize,
+      modelName: loadedName,
+      differs: loadedModelDiffers,
+    };
+  });
+  const slotIsolationState = $derived.by(() => {
+    if (!llmConfig.isolateBackgroundSlots) return '';
+    const t = i18n.t.settings.llm.optimizations;
+    if (modelsStore.restartRequired) return t.slotIsolationRestartRequired;
+    const st = modelsStore.serverStatus;
+    if (!st || st.status === 'stopped' || st.status === 'starting' || st.status === 'error') {
+      return t.slotIsolationWaiting;
+    }
+    if (customArgsConflictSlotIsolation(llmConfig.customArgs || '')) {
+      return t.slotIsolationCustomArgs;
+    }
+    if (st.slotIsolationActive === false) return t.slotIsolationUnsupported;
+    const props = modelsStore.serverProps;
+    if (st.slotIsolationActive === true && props?.confirmed && props.port === st.port && props.slots >= 2) {
+      return t.slotIsolationActive;
+    }
+    return t.slotIsolationUnconfirmed;
+  });
 
   const draftOptions = $derived(
     modelsStore.models.map((m) => ({
@@ -531,8 +580,8 @@
       />
     {/snippet}
   </SettingsHero>
-  <div class="bg-blue-500/5 border border-blue-500/20 rounded-xl p-3 flex flex-wrap items-center gap-3 backdrop-blur-md shadow-sm min-w-0">
-    <span class="text-[#93C5FD] font-bold tracking-wider text-xs font-['Inter_Tight',sans-serif] select-none shrink-0">
+  <div class="bg-[var(--surface-glass)] border border-[var(--glass-border)] rounded-xl p-3 flex flex-wrap items-center gap-3 backdrop-blur-md min-w-0">
+    <span class="text-[var(--text-secondary)] font-bold tracking-wider text-xs font-['Inter_Tight',sans-serif] select-none shrink-0">
       {i18n.t.settings.llm.preset.label}
     </span>
     <div class="w-full sm:max-w-60 min-w-0">
@@ -562,19 +611,19 @@
         type="button"
         onclick={handleNewPreset}
         aria-label={i18n.t.settings.llm.preset.newAria}
-        class="h-[38px] w-[38px] rounded-lg bg-blue-500/20 hover:bg-blue-500/30 text-[#BFDBFE] hover:text-white border border-blue-500/40 hover:border-blue-500/60 transition-all cursor-pointer flex items-center justify-center shadow-sm shrink-0"
+        class="h-[38px] w-[38px] rounded-lg bg-[var(--surface-glass)] hover:bg-[var(--accent-soft)] text-[var(--text-secondary)] hover:text-[var(--accent-bright)] border border-[var(--glass-border)] hover:border-[var(--accent-glow)] transition-colors cursor-pointer flex items-center justify-center shrink-0"
         use:tooltip={{
           text: i18n.t.settings.llm.preset.newTooltip,
           position: 'top'
         }}
       >
-        <Plus class="w-3.5 h-3.5 text-[#93C5FD]" />
+        <Plus class="w-3.5 h-3.5" />
       </button>
       <button
         type="button"
         onclick={handleRenamePreset}
         aria-label={i18n.t.settings.llm.preset.renameAria}
-        class="h-[38px] w-[38px] rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-[#C9C6BF] hover:text-white border border-white/[0.08] hover:border-white/[0.18] transition-all cursor-pointer flex items-center justify-center shrink-0"
+        class="h-[38px] w-[38px] rounded-lg bg-[var(--surface-glass)] hover:bg-[var(--surface-glass-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--glass-border)] hover:border-[var(--glass-border-strong)] transition-colors cursor-pointer flex items-center justify-center shrink-0"
         use:tooltip={{
           text: i18n.t.settings.llm.preset.renameTooltip,
           position: 'top'
@@ -587,38 +636,38 @@
         onclick={handleDeletePreset}
         disabled={settingsStore.localLlm.activePreset === 'Default'}
         aria-label={i18n.t.settings.llm.preset.deleteAria}
-        class="h-[38px] w-[38px] rounded-lg bg-white/[0.04] hover:bg-red-500/20 text-[#C9C6BF] hover:text-red-300 border border-white/[0.08] hover:border-red-500/30 transition-all cursor-pointer flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+        class="h-[38px] w-[38px] rounded-lg bg-[var(--surface-glass)] hover:bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] text-[var(--text-secondary)] hover:text-[var(--danger)] border border-[var(--glass-border)] hover:border-[color-mix(in_srgb,var(--danger)_35%,transparent)] transition-colors cursor-pointer flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
         use:tooltip={{
           text: i18n.t.settings.llm.preset.deleteTooltip,
           position: 'top'
         }}
       >
-        <Trash2 class="w-3.5 h-3.5 text-red-400" />
+        <Trash2 class="w-3.5 h-3.5" />
       </button>
     </div>
   </div>
-  <div class="h-12 bg-white/[0.03] border border-white/[0.06] rounded-xl p-1 flex gap-1 select-none min-w-0">
+  <div class="h-12 bg-[var(--surface-glass)] border border-[var(--glass-border)] rounded-xl p-1 flex gap-1 select-none min-w-0">
     <button
       type="button"
       onclick={() => activeSubtab = 'general'}
       class="flex-1 h-10 px-4 rounded-lg flex items-center justify-between transition-all cursor-pointer outline-none focus:outline-none focus-visible:outline-none focus:ring-0
              {activeSubtab === 'general' 
-               ? 'bg-blue-500/20 border border-blue-500/30 text-white shadow-sm' 
-               : 'text-white/60 hover:text-white hover:bg-white/[0.04] border border-transparent'}"
+               ? 'bg-[var(--accent-soft)] border border-[var(--accent-glow)] text-[var(--text-primary)]'
+               : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-glass-hover)] border border-transparent'}"
     >
       <span class="text-xs font-bold tracking-wide">{i18n.t.settings.llm.tabs.general}</span>
-      <span class="text-[11px] text-white/40 font-medium">{i18n.t.settings.llm.tabs.generalHint}</span>
+      <span class="text-[11px] text-[var(--text-muted)] font-medium">{i18n.t.settings.llm.tabs.generalHint}</span>
     </button>
     <button
       type="button"
       onclick={() => activeSubtab = 'advanced'}
       class="flex-1 h-10 px-4 rounded-lg flex items-center justify-between transition-all cursor-pointer outline-none focus:outline-none focus-visible:outline-none focus:ring-0
              {activeSubtab === 'advanced' 
-               ? 'bg-blue-500/20 border border-blue-500/30 text-white shadow-sm' 
-               : 'text-white/60 hover:text-white hover:bg-white/[0.04] border border-transparent'}"
+               ? 'bg-[var(--accent-soft)] border border-[var(--accent-glow)] text-[var(--text-primary)]'
+               : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-glass-hover)] border border-transparent'}"
     >
       <span class="text-xs font-bold tracking-wide">{i18n.t.settings.llm.tabs.advanced}</span>
-      <span class="text-[11px] text-white/40 font-medium">{i18n.t.settings.llm.tabs.advancedHint}</span>
+      <span class="text-[11px] text-[var(--text-muted)] font-medium">{i18n.t.settings.llm.tabs.advancedHint}</span>
     </button>
   </div>
   {#if serverRunning}
@@ -688,6 +737,24 @@
             />
           </div>
         </div>
+        {#if activeGguf || activeGgufModel}
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-[11px] font-mono text-white/45 min-w-0">
+            {#if activeGguf?.architecture}<span>{activeGguf.architecture}</span>{/if}
+            {#if activeGgufModel}<span>{activeGgufModel.quantization}</span><span>{activeGgufModel.sizeFormatted}</span>{/if}
+            {#if activeGguf?.contextLength}<span>{i18n.t.settings.llm.context.originalGguf.replace('{n}', String(activeGguf.contextLength))}</span>{/if}
+            {#if activeGguf?.blockCount}<span>{i18n.t.settings.llm.context.layers.replace('{n}', String(activeGguf.blockCount))}</span>{/if}
+            <span>{i18n.t.settings.llm.context.selectedContext.replace('{n}', settingsStore.localLlm.contextSize === -1 ? i18n.t.settings.llm.context.unlimited : String(settingsStore.localLlm.contextSize))}</span>
+            {#if confirmedServerContext}
+              <span>
+                {confirmedServerContext.differs && confirmedServerContext.modelName
+                  ? i18n.t.settings.llm.context.runningContextForModel
+                      .replace('{name}', confirmedServerContext.modelName)
+                      .replace('{n}', String(confirmedServerContext.tokens))
+                  : i18n.t.settings.llm.context.runningContext.replace('{n}', String(confirmedServerContext.tokens))}
+              </span>
+            {/if}
+          </div>
+        {/if}
       </SettingsCard>
       <SettingsCard>
         <SettingsSectionHeader
@@ -790,15 +857,23 @@
           </div>
         </div>
         <div class="flex flex-col gap-4 min-w-0">
-          <label class="flex items-center gap-2 text-xs text-white/90 cursor-pointer">
-            <input type="checkbox" checked={llmConfig.useEndpointSamplers}
-              onchange={(event) => {
-                settingsStore.localLlm.useEndpointSamplers = event.currentTarget.checked;
-                settingsStore.saveLocalLlm();
-              }}
-            />
-            {i18n.t.settings.llm.general.endpointSamplers}
-          </label>
+          <div class="flex items-center gap-1.5 min-w-0">
+            <label class="flex items-center gap-2 text-xs text-white/90 cursor-pointer min-w-0">
+              <input type="checkbox" checked={llmConfig.useEndpointSamplers}
+                onchange={(event) => {
+                  settingsStore.localLlm.useEndpointSamplers = event.currentTarget.checked;
+                  settingsStore.saveLocalLlm();
+                }}
+              />
+              {i18n.t.settings.llm.general.endpointSamplers}
+            </label>
+            <span
+              class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
+              use:tooltip={{ text: i18n.t.settings.llm.general.endpointSamplersTooltip, position: 'top' }}
+            >
+              <HelpCircle class="w-3.5 h-3.5" />
+            </span>
+          </div>
           <div class="flex flex-col sm:flex-row items-center gap-4 min-w-0">
             <label 
               for="temp-slider"
@@ -1072,8 +1147,8 @@
             </div>
           {/if}
           {#if settingsStore.localLlm.computeDevice === 'GPU'}
-            <div class="grid grid-cols-1 md:grid-cols-12 items-start gap-2 md:gap-6 min-w-0">
-              <label for="gpu-device-select" class="md:col-span-4 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] flex items-center gap-1.5 min-w-0 pt-2">
+            <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6 min-w-0">
+              <label for="gpu-device-select" class="md:col-span-4 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] flex items-center gap-1.5 min-w-0">
                 <span class="truncate">{i18n.t.settings.llm.hardware.deviceLabel}</span>
                 <span
                   class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
@@ -1107,16 +1182,32 @@
                 {#if gpuList.length === 0 && !gpuListLoading}
                   <p class="text-[11px] text-white/35 leading-snug">{i18n.t.settings.llm.hardware.deviceUndetected}</p>
                 {/if}
-                {#if gpuList.length >= 1}
+              </div>
+            </div>
+            {#if gpuList.length >= 1}
+              <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6 min-w-0">
+                <label for="gpu-split-input" class="md:col-span-4 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] flex items-center gap-1.5 min-w-0">
+                  <span class="truncate">{i18n.t.settings.llm.hardware.splitLabel}</span>
+                  <span
+                    class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
+                    use:tooltip={{
+                      text: i18n.t.settings.llm.hardware.splitTooltip,
+                      position: 'top'
+                    }}
+                  >
+                    <HelpCircle class="w-3.5 h-3.5" />
+                  </span>
+                </label>
+                <div class="md:col-span-8 flex flex-col gap-2 min-w-0">
                   <div class="flex items-center gap-2 min-w-0">
                     <div class="flex-1 min-w-0">
                       <input
+                        id="gpu-split-input"
                         type="text"
                         value={splitDraft}
                         oninput={(e) => handleSplitInput(e.currentTarget.value)}
                         placeholder={i18n.t.settings.llm.hardware.splitPlaceholder}
                         spellcheck={false}
-                        aria-label={i18n.t.settings.llm.hardware.splitLabel}
                         class="w-full h-10 px-3.5 rounded-xl bg-black/30 border text-xs font-mono text-white placeholder:text-white/25 outline-none transition-colors {splitValid ? 'border-white/10 focus:border-[var(--accent)]' : 'border-rose-500/60 focus:border-rose-400'}"
                       />
                     </div>
@@ -1130,17 +1221,12 @@
                       </button>
                     {/if}
                   </div>
-                  <p class="text-[11px] text-white/35 leading-snug">
-                    <span class="font-semibold text-white/50">{i18n.t.settings.llm.hardware.splitLabel}:</span>
-                    {i18n.t.settings.llm.hardware.splitTooltip}
-                  </p>
                   {#if !splitValid}
                     <p class="text-[11px] text-rose-300/90 leading-snug">{i18n.t.settings.llm.hardware.splitInvalid}</p>
                   {/if}
-                {/if}
-                <p class="text-[11px] text-white/30 leading-snug">{i18n.t.settings.llm.hardware.restartNote}</p>
+                </div>
               </div>
-            </div>
+            {/if}
           {/if}
           <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6 min-w-0">
             <div class="md:col-span-4 flex items-center gap-1.5 min-w-0">
@@ -1217,6 +1303,38 @@
               </div>
             </div>
           {/if}
+        </div>
+      </SettingsCard>
+      <SettingsCard>
+        <SettingsSectionHeader icon={Gauge} title={i18n.t.settings.llm.performance.section} />
+        <div class="flex flex-col gap-4 min-w-0">
+          <div class="flex flex-col sm:flex-row items-center gap-4 min-w-0">
+            <label
+              for="gpu-layers-slider"
+              class="w-full sm:w-44 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] shrink-0 flex items-center gap-1.5 min-w-0"
+            >
+              <span class="truncate">{i18n.t.settings.llm.performance.gpuLabel}</span>
+              <span
+                class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
+                use:tooltip={{
+                  text: i18n.t.settings.llm.performance.gpuTooltip,
+                  position: 'top'
+                }}
+              >
+                <HelpCircle class="w-3.5 h-3.5" />
+              </span>
+            </label>
+            <div class="flex-1 w-full min-w-0">
+              <SowSlider
+                min={0}
+                max={100}
+                step={1}
+                showInput={true}
+                bind:value={settingsStore.localLlm.gpuLayers}
+                onchange={() => settingsStore.saveLocalLlm()}
+              />
+            </div>
+          </div>
           <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6 min-w-0">
             <label 
               for="kv-cache-select"
@@ -1235,6 +1353,7 @@
             </label>
             <div class="md:col-span-8 min-w-0">
               <SowSelect
+                id="kv-cache-select"
                 value={settingsStore.localLlm.kvCacheType}
                 options={[
                   { value: 'f16', label: i18n.t.settings.llm.hardware.kvF16 },
@@ -1249,10 +1368,26 @@
               />
             </div>
           </div>
-          <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6">
-            <span class="md:col-span-4 text-xs font-semibold">{i18n.t.settings.llm.hardware.valueCacheLabel}</span>
-            <div class="md:col-span-8">
-              <SowSelect value={llmConfig.valueCacheType || 'auto'}
+          <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6 min-w-0">
+            <label
+              for="value-cache-select"
+              class="md:col-span-4 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] flex items-center gap-1.5 min-w-0"
+            >
+              <span class="truncate">{i18n.t.settings.llm.hardware.valueCacheLabel}</span>
+              <span
+                class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
+                use:tooltip={{
+                  text: i18n.t.settings.llm.hardware.valueCacheTooltip,
+                  position: 'top'
+                }}
+              >
+                <HelpCircle class="w-3.5 h-3.5" />
+              </span>
+            </label>
+            <div class="md:col-span-8 min-w-0">
+              <SowSelect
+                id="value-cache-select"
+                value={llmConfig.valueCacheType || 'auto'}
                 options={[
                   {value:'auto', label:i18n.t.settings.llm.hardware.autoValueCache + ' · ' + automaticV.toUpperCase()},
                   {value:'f16', label:'F16'},
@@ -1260,7 +1395,6 @@
                 ]}
                 onchange={(val) => { settingsStore.localLlm.valueCacheType = val; settingsStore.saveLocalLlm(); }}
               />
-              <p class="mt-1 text-[11px] text-white/50">{i18n.t.settings.llm.hardware.flashTooltip}</p>
             </div>
           </div>
           <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6 pt-1 min-w-0">
@@ -1334,86 +1468,8 @@
               {/if}
             </div>
           </div>
-        </div>
-        <SettingsSectionHeader icon={Gauge} title={i18n.t.settings.llm.performance.section} />
-        <div class="flex flex-col gap-4 min-w-0">
-          <div class="flex flex-col sm:flex-row items-center gap-4 min-w-0">
-            <label 
-              for="gpu-layers-slider"
-              class="w-full sm:w-44 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] shrink-0 flex items-center gap-1.5 min-w-0"
-            >
-              <span class="truncate">{i18n.t.settings.llm.performance.gpuLabel}</span>
-              <span
-                class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
-                use:tooltip={{
-                  text: i18n.t.settings.llm.performance.gpuTooltip,
-                  position: 'top'
-                }}
-              >
-                <HelpCircle class="w-3.5 h-3.5" />
-              </span>
-            </label>
-            <div class="flex-1 w-full min-w-0">
-              <SowSlider
-                min={0}
-                max={100}
-                step={1}
-                showInput={true}
-                bind:value={settingsStore.localLlm.gpuLayers}
-                onchange={() => settingsStore.saveLocalLlm()}
-              />
-            </div>
-          </div>
-          <div class="flex flex-col sm:flex-row items-center gap-4 min-w-0">
-            <label 
-              for="cpu-moe-slider"
-              class="w-full sm:w-44 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] shrink-0 flex items-center gap-1.5 min-w-0"
-            >
-              <span class="truncate">{i18n.t.settings.llm.performance.moeLabel}</span>
-              <span
-                class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
-                use:tooltip={{
-                  text: i18n.t.settings.llm.performance.moeTooltip,
-                  position: 'top'
-                }}
-              >
-                <HelpCircle class="w-3.5 h-3.5" />
-              </span>
-            </label>
-            <div class="flex-1 w-full min-w-0">
-              <SowSlider
-                min={0}
-                max={100}
-                step={1}
-                showInput={true}
-                bind:value={settingsStore.localLlm.cpuMoeLayers}
-                onchange={() => settingsStore.saveLocalLlm()}
-              />
-            </div>
-          </div>
-          <p class="text-[11px] leading-relaxed text-white/50">{i18n.t.voiceTools.moeHelp}</p>
-        {#each ['moeCacheMib','moeCacheCpuShare'] as field}
-        <div class="flex flex-col sm:flex-row sm:items-center gap-4">
-          <span class="sm:w-44 shrink-0 flex items-center gap-1.5 text-xs font-semibold text-[#D4D4D4]">
-            {field==='moeCacheMib'?'MoE cache · MiB':i18n.t.voiceTools.cpuMisses}
-            <span
-              class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
-              use:tooltip={{
-                text: field === 'moeCacheMib'
-                  ? i18n.t.settings.llm.performance.moeCacheMibTooltip
-                  : i18n.t.settings.llm.performance.moeCacheCpuShareTooltip,
-                position: 'top'
-              }}
-            >
-              <HelpCircle class="w-3.5 h-3.5" />
-            </span>
-          </span>
-          <div class="flex-1"><SowSlider min={0} max={field==='moeCacheMib'?65536:1} step={field==='moeCacheMib'?1:0.01} showInput={true}
-            bind:value={settingsStore.localLlm[field as 'moeCacheMib'|'moeCacheCpuShare']} onchange={()=>settingsStore.saveLocalLlm()}/></div>
-        </div>
-        {/each}
         <div class="flex flex-col sm:flex-row items-center gap-4 min-w-0">
-            <label 
+            <label
               for="batch-size-slider"
               class="w-full sm:w-44 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] shrink-0 flex items-center gap-1.5 min-w-0"
             >
@@ -1443,7 +1499,15 @@
             </div>
           </div>
           <div class="flex flex-col sm:flex-row items-center gap-4 min-w-0">
-            <span class="w-full sm:w-44 text-xs font-semibold shrink-0">{i18n.t.settings.llm.hardware.microBatchLabel} (ubatch)</span>
+            <span class="w-full sm:w-44 text-xs font-semibold shrink-0 flex items-center gap-1.5 min-w-0">
+              <span class="truncate">{i18n.t.settings.llm.hardware.microBatchLabel} (ubatch)</span>
+              <span
+                class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
+                use:tooltip={{ text: i18n.t.settings.llm.performance.microBatchTooltip, position: 'top' }}
+              >
+                <HelpCircle class="w-3.5 h-3.5" />
+              </span>
+            </span>
             <div class="flex-1 w-full min-w-0">
               <SowSlider min={32} max={llmConfig.promptBatchSize} step={32} showInput={true}
                 bind:value={settingsStore.localLlm.microBatchSize} onchange={() => settingsStore.saveLocalLlm()} />
@@ -1479,212 +1543,106 @@
         </div>
       </SettingsCard>
       <SettingsCard>
-        <SettingsSectionHeader icon={Zap} title={tDv.mtpSection} />
+        <SettingsSectionHeader icon={Cpu} title={i18n.t.settings.llm.performance.moeSection} description={i18n.t.voiceTools.moeHelp} />
         <div class="flex flex-col gap-4 min-w-0">
-          <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6 min-w-0">
-            <span class="md:col-span-4 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] flex items-center gap-1.5 min-w-0">
-              <span class="truncate">{tDv.mtpEnable}</span>
-              <span
-                class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
-                use:tooltip={{ text: tDv.mtpEnableTip, position: 'top' }}
-              >
-                <HelpCircle class="w-3.5 h-3.5" />
-              </span>
-            </span>
-            <div class="md:col-span-8 min-w-0">
-              <SowSwitch
-                checked={settingsStore.localLlm.draftEnabled}
-                onchange={(v) => {
-                  settingsStore.localLlm.draftEnabled = v;
-                  settingsStore.saveLocalLlm();
-                }}
-                ariaLabel={tDv.mtpEnable}
-              />
-            </div>
-          </div>
-          <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6 min-w-0">
-            <label for="mtp-draft-select" class="md:col-span-4 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] flex items-center gap-1.5 min-w-0">
-              <span class="truncate">{tDv.mtpFileLabel}</span>
-              <span
-                class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
-                use:tooltip={{ text: tDv.mtpFileTip, position: 'top' }}
-              >
-                <HelpCircle class="w-3.5 h-3.5" />
-              </span>
-            </label>
-            <div class="md:col-span-8 min-w-0 flex items-center gap-2">
-              <div class="flex-1 min-w-0">
-                <SowSelect
-                  id="mtp-draft-select"
-                  bind:value={settingsStore.localLlm.draftFile}
-                  options={draftOptions}
-                  placeholder={tDv.mtpFilePh}
-                  disabled={!settingsStore.localLlm.draftEnabled}
-                  searchable={true}
-                  onchange={() => settingsStore.saveLocalLlm()}
-                />
-              </div>
-              {#if settingsStore.localLlm.draftFile}
-                <button
-                  type="button"
-                  onclick={clearDraftFile}
-                  disabled={!settingsStore.localLlm.draftEnabled}
-                  class="p-2 rounded-lg text-white/40 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0 disabled:opacity-40"
-                  use:tooltip={{ text: tDv.clearFile, position: 'top' }}
-                >
-                  <X class="w-4 h-4" />
-                </button>
-              {/if}
-            </div>
-          </div>
-          {#if settingsStore.localLlm.draftEnabled && !settingsStore.localLlm.draftFile?.trim()}
-            <p class="text-[11px] text-amber-300/80 italic">{tDv.mtpNoFileHint}</p>
-          {/if}
-          <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6 min-w-0">
-            <label for="mtp-draft-max" class="md:col-span-4 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] flex items-center gap-1.5 min-w-0">
-              <span class="truncate">{tDv.mtpMaxLabel}</span>
-              <span
-                class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
-                use:tooltip={{ text: tDv.mtpMaxTip, position: 'top' }}
-              >
-                <HelpCircle class="w-3.5 h-3.5" />
-              </span>
-            </label>
-            <div class="md:col-span-8 min-w-0 max-w-56">
-              <SowSpinBox
-                id="mtp-draft-max"
-                min={1}
-                max={64}
-                step={1}
-                bind:value={settingsStore.localLlm.draftMax}
-                disabled={!settingsStore.localLlm.draftEnabled}
-                onchange={() => settingsStore.saveLocalLlm()}
-              />
-            </div>
-          </div>
-        </div>
-        <SettingsSectionHeader icon={Eye} title={tDv.mmprojSection} />
-        <div class="flex flex-col gap-4 min-w-0">
-          <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6 min-w-0">
-            <span class="md:col-span-4 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] flex items-center gap-1.5 min-w-0">
-              <span class="truncate">{tDv.mmprojEnable}</span>
-              <span
-                class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
-                use:tooltip={{ text: tDv.mmprojEnableTip, position: 'top' }}
-              >
-                <HelpCircle class="w-3.5 h-3.5" />
-              </span>
-            </span>
-            <div class="md:col-span-8 min-w-0">
-              <SowSwitch
-                checked={settingsStore.localLlm.mmprojEnabled}
-                onchange={(v) => {
-                  settingsStore.localLlm.mmprojEnabled = v;
-                  settingsStore.saveLocalLlm();
-                }}
-                ariaLabel={tDv.mmprojEnable}
-              />
-            </div>
-          </div>
-          <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6 min-w-0">
-            <label for="mmproj-file-select" class="md:col-span-4 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] flex items-center gap-1.5 min-w-0">
-              <span class="truncate">{tDv.mmprojFileLabel}</span>
-              <span
-                class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
-                use:tooltip={{ text: tDv.mmprojFileTip, position: 'top' }}
-              >
-                <HelpCircle class="w-3.5 h-3.5" />
-              </span>
-            </label>
-            <div class="md:col-span-8 min-w-0 flex items-center gap-2">
-              <div class="flex-1 min-w-0">
-                <SowSelect
-                  id="mmproj-file-select"
-                  bind:value={settingsStore.localLlm.mmprojFile}
-                  options={mmprojOptions}
-                  placeholder={mmprojAutoFile || tDv.mmprojFilePh}
-                  disabled={!settingsStore.localLlm.mmprojEnabled}
-                  searchable={true}
-                  onchange={() => settingsStore.saveLocalLlm()}
-                />
-              </div>
-              {#if mmprojAutoFile && !settingsStore.localLlm.mmprojFile?.trim()}
-                <span class="px-1.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-bold text-emerald-300 shrink-0" use:tooltip={{ text: mmprojAutoFile, position: 'top' }}>{tDv.mmprojAutoBadge}</span>
-              {/if}
-              {#if settingsStore.localLlm.mmprojFile}
-                <button
-                  type="button"
-                  onclick={clearMmprojFile}
-                  disabled={!settingsStore.localLlm.mmprojEnabled}
-                  class="p-2 rounded-lg text-white/40 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0 disabled:opacity-40"
-                  use:tooltip={{ text: tDv.clearFile, position: 'top' }}
-                >
-                  <X class="w-4 h-4" />
-                </button>
-              {/if}
-            </div>
-          </div>
-          {#if settingsStore.localLlm.mmprojEnabled && !settingsStore.localLlm.mmprojFile?.trim() && !mmprojAutoFile}
-            <p class="text-[11px] text-amber-300/80 italic">{tDv.mmprojNoFileHint}</p>
-          {/if}
-        </div>
-      </SettingsCard>
-      <SettingsCard>
-        <SettingsSectionHeader
-          icon={Code}
-          title={i18n.t.settings.llm.performance.customLabel}
-        />
-        <div class="flex flex-col gap-4 min-w-0">
-          <div class="grid grid-cols-1 md:grid-cols-12 items-start gap-2 md:gap-6 pt-2 min-w-0">
-            <label for="custom-args-input" class="md:col-span-4 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] flex items-center gap-1.5 min-w-0 pt-2">
-              <span class="truncate">{i18n.t.settings.llm.performance.customLabel}</span>
+          <div class="flex flex-col sm:flex-row items-center gap-4 min-w-0">
+            <label 
+              for="cpu-moe-slider"
+              class="w-full sm:w-44 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] shrink-0 flex items-center gap-1.5 min-w-0"
+            >
+              <span class="truncate">{i18n.t.settings.llm.performance.moeLabel}</span>
               <span
                 class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
                 use:tooltip={{
-                  text: i18n.t.settings.llm.performance.customTooltip,
+                  text: i18n.t.settings.llm.performance.moeTooltip,
                   position: 'top'
                 }}
               >
                 <HelpCircle class="w-3.5 h-3.5" />
               </span>
             </label>
-            <div class="md:col-span-8 min-w-0 flex flex-col gap-3">
-              
-              <div class="relative w-full min-w-0">
-                <textarea
-                  id="custom-args-input"
-                  use:auto_grow={{ min: 64, max: 280, value: settingsStore.localLlm.customArgs }}
-                  bind:value={settingsStore.localLlm.customArgs}
-                  oninput={() => settingsStore.saveLocalLlm()}
-                  placeholder={i18n.t.settings.llm.performance.customPlaceholder}
-                  class="w-full min-h-[64px] p-3 rounded-xl bg-[rgba(10,10,15,0.6)] text-[#e0e0e0] border border-white/15 outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent-glow)] text-xs font-mono leading-relaxed placeholder:font-sans placeholder:text-white/25 transition-all"
-                ></textarea>
-              </div>
-
-              
-              <div class="flex flex-col gap-1.5 pt-1">
-                <div class="text-[11px] font-medium text-white/50 flex items-center gap-1.5">
-                  <Code class="w-3 h-3 text-emerald-400" />
-                  <span>{i18n.t.settings.llm.performance.customPreviewLabel}</span>
-                </div>
-                <div class="min-h-[32px] p-2 rounded-xl bg-black/30 border border-white/10 flex flex-wrap gap-1.5 items-center">
-                  {#if parsedCustomArgs.length > 0}
-                    {#each parsedCustomArgs as arg}
-                      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--accent-soft)] border border-[var(--accent-glow)] text-xs font-mono">
-                        <span class="font-bold text-[var(--accent)]">{arg.flag}</span>
-                        {#if arg.val !== undefined}
-                          <span class="text-white/90">{arg.val}</span>
-                        {/if}
-                      </span>
-                    {/each}
-                  {:else}
-                    <span class="text-[11px] text-white/30 italic px-1 font-sans">
-                      {i18n.t.settings.llm.performance.customNoArgs}
-                    </span>
-                  {/if}
-                </div>
+            <div class="flex-1 w-full min-w-0">
+              <SowSlider
+                min={0}
+                max={100}
+                step={1}
+                showInput={true}
+                bind:value={settingsStore.localLlm.cpuMoeLayers}
+                onchange={() => settingsStore.saveLocalLlm()}
+              />
+            </div>
+          </div>
+        {#each ['moeCacheMib','moeCacheCpuShare'] as field}
+        <div class="flex flex-col sm:flex-row sm:items-center gap-4">
+          <span class="sm:w-44 shrink-0 flex items-center gap-1.5 text-xs font-semibold text-[#D4D4D4]">
+            {field==='moeCacheMib'?'MoE cache · MiB':i18n.t.voiceTools.cpuMisses}
+            <span
+              class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
+              use:tooltip={{
+                text: field === 'moeCacheMib'
+                  ? i18n.t.settings.llm.performance.moeCacheMibTooltip
+                  : i18n.t.settings.llm.performance.moeCacheCpuShareTooltip,
+                position: 'top'
+              }}
+            >
+              <HelpCircle class="w-3.5 h-3.5" />
+            </span>
+          </span>
+          <div class="flex-1"><SowSlider min={0} max={field==='moeCacheMib'?65536:1} step={field==='moeCacheMib'?1:0.01} showInput={true}
+            bind:value={settingsStore.localLlm[field as 'moeCacheMib'|'moeCacheCpuShare']} onchange={()=>settingsStore.saveLocalLlm()}/></div>
+        </div>
+        {/each}
+        </div>
+      </SettingsCard>
+      <SettingsCard>
+        <SettingsSectionHeader
+          icon={Layers}
+          title={i18n.t.settings.llm.optimizations.cardTitle}
+          description={i18n.t.settings.llm.optimizations.cardHint}
+        />
+        <div class="flex flex-col divide-y divide-white/[0.06] min-w-0">
+          <div class="flex items-center gap-3 py-3.5 first:pt-0 min-w-0">
+            <SowSwitch
+              checked={llmConfig.contextOrderOptimization}
+              onchange={(v) => {
+                settingsStore.localLlm.contextOrderOptimization = v;
+                settingsStore.saveLocalLlm();
+              }}
+              ariaLabel={i18n.t.settings.llm.optimizations.contextOrderOptimization}
+            />
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span class="text-xs font-medium text-white/90">{i18n.t.settings.llm.optimizations.contextOrderOptimization}</span>
+              <span
+                class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
+                use:tooltip={{ text: i18n.t.settings.llm.optimizations.contextOrderOptimizationTooltip, position: 'top' }}
+              >
+                <HelpCircle class="w-3.5 h-3.5" />
+              </span>
+            </div>
+          </div>
+          <div class="flex flex-col gap-1.5 py-3.5 last:pb-0 min-w-0">
+            <div class="flex items-center gap-3 min-w-0">
+              <SowSwitch
+                checked={llmConfig.isolateBackgroundSlots}
+                onchange={(v) => {
+                  settingsStore.localLlm.isolateBackgroundSlots = v;
+                  settingsStore.saveLocalLlm();
+                }}
+                ariaLabel={i18n.t.settings.llm.optimizations.backgroundSlotIsolation}
+              />
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="text-xs font-medium text-white/90">{i18n.t.settings.llm.optimizations.backgroundSlotIsolation}</span>
+                <span
+                  class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
+                  use:tooltip={{ text: i18n.t.settings.llm.optimizations.backgroundSlotIsolationTooltip, position: 'top' }}
+                >
+                  <HelpCircle class="w-3.5 h-3.5" />
+                </span>
               </div>
             </div>
+            {#if llmConfig.isolateBackgroundSlots && slotIsolationState}
+              <p class="pl-10 text-[11px] leading-snug text-white/45">{slotIsolationState}</p>
+            {/if}
           </div>
         </div>
       </SettingsCard>
@@ -1994,6 +1952,216 @@
             />
           {/snippet}
           {@render samplerGroup('dryEnabled', 'DRY', i18n.t.settings.llm.sampling.dryMultTooltip, dryEnabledControls)}
+        </div>
+      </SettingsCard>
+      <SettingsCard>
+        <SettingsSectionHeader icon={Zap} title={tDv.mtpSection} />
+        <div class="flex flex-col gap-4 min-w-0">
+          <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6 min-w-0">
+            <span class="md:col-span-4 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] flex items-center gap-1.5 min-w-0">
+              <span class="truncate">{tDv.mtpEnable}</span>
+              <span
+                class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
+                use:tooltip={{ text: tDv.mtpEnableTip, position: 'top' }}
+              >
+                <HelpCircle class="w-3.5 h-3.5" />
+              </span>
+            </span>
+            <div class="md:col-span-8 min-w-0">
+              <SowSwitch
+                checked={settingsStore.localLlm.draftEnabled}
+                onchange={(v) => {
+                  settingsStore.localLlm.draftEnabled = v;
+                  settingsStore.saveLocalLlm();
+                }}
+                ariaLabel={tDv.mtpEnable}
+              />
+            </div>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6 min-w-0">
+            <label for="mtp-draft-select" class="md:col-span-4 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] flex items-center gap-1.5 min-w-0">
+              <span class="truncate">{tDv.mtpFileLabel}</span>
+              <span
+                class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
+                use:tooltip={{ text: tDv.mtpFileTip, position: 'top' }}
+              >
+                <HelpCircle class="w-3.5 h-3.5" />
+              </span>
+            </label>
+            <div class="md:col-span-8 min-w-0 flex items-center gap-2">
+              <div class="flex-1 min-w-0">
+                <SowSelect
+                  id="mtp-draft-select"
+                  bind:value={settingsStore.localLlm.draftFile}
+                  options={draftOptions}
+                  placeholder={tDv.mtpFilePh}
+                  disabled={!settingsStore.localLlm.draftEnabled}
+                  searchable={true}
+                  onchange={() => settingsStore.saveLocalLlm()}
+                />
+              </div>
+              {#if settingsStore.localLlm.draftFile}
+                <button
+                  type="button"
+                  onclick={clearDraftFile}
+                  disabled={!settingsStore.localLlm.draftEnabled}
+                  class="p-2 rounded-lg text-white/40 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0 disabled:opacity-40"
+                  use:tooltip={{ text: tDv.clearFile, position: 'top' }}
+                >
+                  <X class="w-4 h-4" />
+                </button>
+              {/if}
+            </div>
+          </div>
+          {#if settingsStore.localLlm.draftEnabled && !settingsStore.localLlm.draftFile?.trim()}
+            <p class="text-[11px] text-amber-300/80 italic">{tDv.mtpNoFileHint}</p>
+          {/if}
+          <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6 min-w-0">
+            <label for="mtp-draft-max" class="md:col-span-4 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] flex items-center gap-1.5 min-w-0">
+              <span class="truncate">{tDv.mtpMaxLabel}</span>
+              <span
+                class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
+                use:tooltip={{ text: tDv.mtpMaxTip, position: 'top' }}
+              >
+                <HelpCircle class="w-3.5 h-3.5" />
+              </span>
+            </label>
+            <div class="md:col-span-8 min-w-0 max-w-56">
+              <SowSpinBox
+                id="mtp-draft-max"
+                min={1}
+                max={64}
+                step={1}
+                bind:value={settingsStore.localLlm.draftMax}
+                disabled={!settingsStore.localLlm.draftEnabled}
+                onchange={() => settingsStore.saveLocalLlm()}
+              />
+            </div>
+          </div>
+        </div>
+        <SettingsSectionHeader icon={Eye} title={tDv.mmprojSection} />
+        <div class="flex flex-col gap-4 min-w-0">
+          <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6 min-w-0">
+            <span class="md:col-span-4 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] flex items-center gap-1.5 min-w-0">
+              <span class="truncate">{tDv.mmprojEnable}</span>
+              <span
+                class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
+                use:tooltip={{ text: tDv.mmprojEnableTip, position: 'top' }}
+              >
+                <HelpCircle class="w-3.5 h-3.5" />
+              </span>
+            </span>
+            <div class="md:col-span-8 min-w-0">
+              <SowSwitch
+                checked={settingsStore.localLlm.mmprojEnabled}
+                onchange={(v) => {
+                  settingsStore.localLlm.mmprojEnabled = v;
+                  settingsStore.saveLocalLlm();
+                }}
+                ariaLabel={tDv.mmprojEnable}
+              />
+            </div>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 md:gap-6 min-w-0">
+            <label for="mmproj-file-select" class="md:col-span-4 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] flex items-center gap-1.5 min-w-0">
+              <span class="truncate">{tDv.mmprojFileLabel}</span>
+              <span
+                class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
+                use:tooltip={{ text: tDv.mmprojFileTip, position: 'top' }}
+              >
+                <HelpCircle class="w-3.5 h-3.5" />
+              </span>
+            </label>
+            <div class="md:col-span-8 min-w-0 flex items-center gap-2">
+              <div class="flex-1 min-w-0">
+                <SowSelect
+                  id="mmproj-file-select"
+                  bind:value={settingsStore.localLlm.mmprojFile}
+                  options={mmprojOptions}
+                  placeholder={mmprojAutoFile || tDv.mmprojFilePh}
+                  disabled={!settingsStore.localLlm.mmprojEnabled}
+                  searchable={true}
+                  onchange={() => settingsStore.saveLocalLlm()}
+                />
+              </div>
+              {#if mmprojAutoFile && !settingsStore.localLlm.mmprojFile?.trim()}
+                <span class="px-1.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-bold text-emerald-300 shrink-0" use:tooltip={{ text: mmprojAutoFile, position: 'top' }}>{tDv.mmprojAutoBadge}</span>
+              {/if}
+              {#if settingsStore.localLlm.mmprojFile}
+                <button
+                  type="button"
+                  onclick={clearMmprojFile}
+                  disabled={!settingsStore.localLlm.mmprojEnabled}
+                  class="p-2 rounded-lg text-white/40 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0 disabled:opacity-40"
+                  use:tooltip={{ text: tDv.clearFile, position: 'top' }}
+                >
+                  <X class="w-4 h-4" />
+                </button>
+              {/if}
+            </div>
+          </div>
+          {#if settingsStore.localLlm.mmprojEnabled && !settingsStore.localLlm.mmprojFile?.trim() && !mmprojAutoFile}
+            <p class="text-[11px] text-amber-300/80 italic">{tDv.mmprojNoFileHint}</p>
+          {/if}
+        </div>
+      </SettingsCard>
+      <SettingsCard>
+        <SettingsSectionHeader
+          icon={Code}
+          title={i18n.t.settings.llm.performance.customLabel}
+        />
+        <div class="flex flex-col gap-4 min-w-0">
+          <div class="grid grid-cols-1 md:grid-cols-12 items-start gap-2 md:gap-6 pt-2 min-w-0">
+            <label for="custom-args-input" class="md:col-span-4 text-xs font-semibold text-[#D4D4D4] font-['Inter_Tight',sans-serif] flex items-center gap-1.5 min-w-0 pt-2">
+              <span class="truncate">{i18n.t.settings.llm.performance.customLabel}</span>
+              <span
+                class="text-white/40 hover:text-white/80 transition-colors cursor-help inline-flex items-center shrink-0"
+                use:tooltip={{
+                  text: i18n.t.settings.llm.performance.customTooltip,
+                  position: 'top'
+                }}
+              >
+                <HelpCircle class="w-3.5 h-3.5" />
+              </span>
+            </label>
+            <div class="md:col-span-8 min-w-0 flex flex-col gap-3">
+
+              <div class="relative w-full min-w-0">
+                <textarea
+                  id="custom-args-input"
+                  use:auto_grow={{ min: 64, max: 280, value: settingsStore.localLlm.customArgs }}
+                  bind:value={settingsStore.localLlm.customArgs}
+                  oninput={() => settingsStore.saveLocalLlm()}
+                  placeholder={i18n.t.settings.llm.performance.customPlaceholder}
+                  class="w-full min-h-[64px] p-3 rounded-xl bg-[rgba(10,10,15,0.6)] text-[#e0e0e0] border border-white/15 outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent-glow)] text-xs font-mono leading-relaxed placeholder:font-sans placeholder:text-white/25 transition-all"
+                ></textarea>
+              </div>
+
+
+              <div class="flex flex-col gap-1.5 pt-1">
+                <div class="text-[11px] font-medium text-white/50 flex items-center gap-1.5">
+                  <Code class="w-3 h-3 text-emerald-400" />
+                  <span>{i18n.t.settings.llm.performance.customPreviewLabel}</span>
+                </div>
+                <div class="min-h-[32px] p-2 rounded-xl bg-black/30 border border-white/10 flex flex-wrap gap-1.5 items-center">
+                  {#if parsedCustomArgs.length > 0}
+                    {#each parsedCustomArgs as arg}
+                      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--accent-soft)] border border-[var(--accent-glow)] text-xs font-mono">
+                        <span class="font-bold text-[var(--accent)]">{arg.flag}</span>
+                        {#if arg.val !== undefined}
+                          <span class="text-white/90">{arg.val}</span>
+                        {/if}
+                      </span>
+                    {/each}
+                  {:else}
+                    <span class="text-[11px] text-white/30 italic px-1 font-sans">
+                      {i18n.t.settings.llm.performance.customNoArgs}
+                    </span>
+                  {/if}
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </SettingsCard>
     </div>

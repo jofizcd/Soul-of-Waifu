@@ -71,16 +71,30 @@
   );
   let activeCharName = $state<string>('');
   let openedRef: any = null;
-  let activeChatId = $derived<string>(
+  let modalOwnerChar = $state<string>('');
+  const modalDataChatId = $derived<string>(
     dialogStore.activeModal.data?.chatId ||
     dialogStore.activeModal.data?.chat_id ||
-    charactersStore.activeShard?.current_chat ||
     ''
   );
+  const activeChatId = $derived.by(() => {
+    if (!activeCharName) return modalDataChatId || '';
+    if (stageCharNames.length > 0 && modalDataChatId) return modalDataChatId;
+    if (activeCharName === modalOwnerChar && modalDataChatId) return modalDataChatId;
+    const currentChatChar =
+      chatStore.activeCharacter?.name ||
+      charactersStore.activeShard?.character_name ||
+      '';
+    if (activeCharName === currentChatChar) {
+      return chatStore.activeChatId || charactersStore.activeShard?.current_chat || '';
+    }
+    return '';
+  });
   $effect(() => {
     const modal = dialogStore.activeModal;
     if (modal.type !== 'soul_memory') {
       openedRef = null;
+      modalOwnerChar = '';
       return;
     }
     if (openedRef === modal) return;
@@ -91,7 +105,8 @@
       charactersStore.activeCharacter?.name ||
       selectorNames[0] ||
       '';
-    activeCharName = fromModal || fallback || '';
+    modalOwnerChar = fromModal || fallback || '';
+    activeCharName = modalOwnerChar;
   });
   let loadedMemoryKey = '';
   $effect(() => {

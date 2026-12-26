@@ -13,6 +13,8 @@ import { chatStore, shrinkMessagesForContext } from './stores/chat.svelte';
 import { charactersStore } from './stores/characters.svelte';
 import { settingsStore } from './stores/settings.svelte';
 import { getCharacterShard } from './ipc';
+import { tokenStore } from './stores/tokens.svelte';
+import { configureNativeTokenizer } from './utils/tokens';
 export interface LoungeTurnParams {
   room: SoulLoungeRoom;
   participantId: string;
@@ -102,6 +104,9 @@ export async function runLoungeTurn(
   if (resolved.blocked && !room.settings?.localOnly) {
     throw new Error(`NEEDS_KEY:${resolved.blocked}`);
   }
+  const loungeLocal = resolved.provider === 'Local LLM';
+  configureNativeTokenizer((settingsStore as any).localLlm?.serverEndpoint, loungeLocal);
+  const loungeCounter = loungeLocal ? (text: string) => tokenStore.count(text) : undefined;
 
   const personaName: string = (() => {
     try {
@@ -211,6 +216,8 @@ export async function runLoungeTurn(
     providerStyle: providerStyleFor(resolved.provider),
     allowPass: params.allowPass,
     turn: params.turn,
+    contextOrderOptimization: loungeLocal && !!(settingsStore as any).localLlm?.contextOrderOptimization,
+    tokenCounter: loungeCounter,
   });
 
   const llm: any = (settingsStore as any).localLlm || {};
@@ -302,6 +309,9 @@ export function previewLoungePrompt(room: SoulLoungeRoom, messages: LoungeMessag
     blurb: participant.publicBlurb,
   });
   const resolved = resolveProviderForParticipant(room, participant, (card as any).provider as string | undefined);
+  const loungeLocal = resolved.provider === 'Local LLM';
+  configureNativeTokenizer((settingsStore as any).localLlm?.serverEndpoint, loungeLocal);
+  const loungeCounter = loungeLocal ? (text: string) => tokenStore.count(text) : undefined;
   const personaName: string = (() => {
     try {
       const n = (chatStore as any)?.activePersona?.name;
@@ -343,5 +353,7 @@ export function previewLoungePrompt(room: SoulLoungeRoom, messages: LoungeMessag
       summaryCoverageSeq: Number(peekLoungeSummaryMeta(room.id, participant.characterId).coveredCount) || 0,
     providerStyle: providerStyleFor(resolved.provider),
     turn: { reason: 'natural', newPlayerInput: false, allowPass: true },
+    contextOrderOptimization: loungeLocal && !!(settingsStore as any).localLlm?.contextOrderOptimization,
+    tokenCounter: loungeCounter,
   });
 }

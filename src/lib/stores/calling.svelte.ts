@@ -26,6 +26,9 @@ import { clipTextSafe } from '../utils/bytes';
 import { memoryStore } from './memory.svelte';
 import { estimateTokenCount } from '../utils/chat-parsers';
 import { settingsStore } from './settings.svelte';
+import { modelsStore } from './models.svelte';
+import { tokenStore } from './tokens.svelte';
+import { configureNativeTokenizer } from '../utils/tokens';
 import { ttsStore } from './tts.svelte';
 import { buildSpeakParams } from '../utils/tts-model-registry';
 import {
@@ -1463,6 +1466,10 @@ export class CallingStore {
         appLogger.warn('calling', `SoulMemory load fallback: ${String((err as Error)?.message || err)}`);
       }
 
+      const callingProvider = resolveChatProviderFromNames(
+        char?.provider,
+        (settingsStore as any).apiProviders?.activeProvider,
+      );
       const assembled = buildAssembledPrompt({
         characterName: char.name,
         userName: activeP?.name || 'User',
@@ -1504,7 +1511,8 @@ export class CallingStore {
         providerStyle: 'openai',
         summaryCoverageSeq: Number(session?.last_summarized_sequence) || 0,
         loreState: {},
-      });
+        contextOrderOptimization: callingProvider === 'Local LLM' && !!(llm as any)?.contextOrderOptimization,
+      }, callingProvider === 'Local LLM' ? (text: string) => tokenStore.count(text) : undefined);
 
       if (assembled?.messages?.length) {
         return assembled.messages;
@@ -1544,6 +1552,7 @@ export class CallingStore {
     if (!char) return;
     const api: any = (settingsStore as any).apiProviders;
     const llm: any = (settingsStore as any).localLlm;
+    const serverStatus: any = modelsStore.serverStatus;
     await this.preloadCallMemory(char);
     const myTurn = ++this.turnEpoch;
     this.currentTurnAiPersisted = false;
@@ -1553,13 +1562,18 @@ export class CallingStore {
     try {
       const lastUser = this.messages.at(-1)?.sender === 'user' ? this.messages.at(-1) : null;
       const history = this.buildCallHistory(lastUser?.id);
+      const callingSnapshotProvider = resolveChatProviderFromNames(char?.provider, api?.activeProvider);
+      configureNativeTokenizer(llm?.serverEndpoint, callingSnapshotProvider === 'Local LLM');
       const snapshot = {
-        activeProvider: resolveChatProviderFromNames(char?.provider, api?.activeProvider),
+        activeProvider: callingSnapshotProvider,
         apiKeys: api?.apiKeys || {},
         baseUrls: api?.baseUrls || {},
         models: api?.models || {},
         useEndpointSamplers: llm?.useEndpointSamplers === true,
         localEndpoint: resolveLocalEndpoint(llm?.serverEndpoint),
+        slotIsolation: llm?.isolateBackgroundSlots === true,
+        slotIsolationActive: serverStatus?.status === 'running' && serverStatus?.slotIsolationActive === true,
+        managedLocalPort: serverStatus?.status === 'running' ? serverStatus.port : undefined,
         temperature: llm?.temperature ?? 0.8,
         topP: llm?.topP ?? 0.9,
         maxTokens: llm?.maxTokens ?? 4096,
