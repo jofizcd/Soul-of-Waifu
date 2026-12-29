@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {labels as toolLabels} from '../../i18n/companion-tools';
   import { tick } from 'svelte';
   import { fade, scale } from 'svelte/transition';
   import type { ChatMessage } from '../../types/chat';
@@ -1122,11 +1123,14 @@
           <Wrench class="w-3 h-3 text-white/40 shrink-0" />
           <span class="text-[10px] font-mono text-white/40">{i18n.t.chatwidgets.bubble.toolsUsed.replace('{n}', String(message.toolUses.length))}</span>
           {#each message.toolUses as tu, ti ((tu?.name || '?') + ':' + ti)}
-            <span
-              class="px-1.5 py-0.5 rounded-md font-mono text-[10px] border {tu?.ok ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300' : 'bg-rose-500/10 border-rose-500/25 text-rose-300'}"
+            <details
+              class="max-w-full px-1.5 py-0.5 rounded-md font-mono text-[10px] border {tu?.ok ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300' : 'bg-rose-500/10 border-rose-500/25 text-rose-300'}"
             >
-              {tu?.ok ? '●' : '○'} {tu?.name || '?'}
-            </span>
+              <summary class="cursor-pointer break-all">{tu?.ok ? '●' : '○'} {tu?.name || '?'}
+            </summary>
+              {tu?.ok ? toolLabels[i18n.localeCode].ok : toolLabels[i18n.localeCode].failed} {tu?.status || ''}
+              {#if tu?.args}<pre class="whitespace-pre-wrap break-all">{tu.args}</pre>{/if}
+            </details>
           {/each}
         </div>
       {/if}

@@ -51,7 +51,7 @@
     type ContentPackStatus,
     type ContentPackProgress,
   } from '../../ipc';
-  import { modelsStore } from '../../stores/models.svelte';
+  import { modelsStore, pickLoadedModel } from '../../stores/models.svelte';
   import QuantSelectorModal from '../models/QuantSelectorModal.svelte';
   import ModelInfoModal from '../models/ModelInfoModal.svelte';
   import BenchmarkTab from '../models/BenchmarkTab.svelte';
@@ -356,12 +356,19 @@
       }
     } catch {}
   });
+  const runningModel = $derived.by(() => {
+    const { status, activeModelPath } = modelsStore.serverStatus;
+    if (status !== 'running') return undefined;
+    const path = activeModelPath?.replace(/\\/g, '/');
+    const exact = path && modelsStore.models.find(m => m.fullPath?.replace(/\\/g, '/') === path);
+    return exact || pickLoadedModel(modelsStore.models, activeModelPath);
+  });
+
   function syncServerState() {
     const st = modelsStore.serverStatus;
     isServerRunning = st.status === 'running';
     if (st.port && Number.isFinite(st.port)) serverPort = st.port;
-    const loaded = modelsStore.models.find((m) => m.isLoaded);
-    activeModelInVram = loaded ? loaded.fileName : null;
+    activeModelInVram = runningModel?.fileName ?? null;
     if (typeof st.gpuLayers === 'number') vramLayersOffloaded = st.gpuLayers;
     if (typeof st.offloadedLayers === 'number') vramLayersOffloaded = st.offloadedLayers;
     if (typeof st.totalLayers === 'number' && st.totalLayers > 0) totalLayers = st.totalLayers;
@@ -390,7 +397,7 @@
         sizeBytes: m.sizeBytes,
         sizeFormatted: m.sizeFormatted,
         quantization: m.quantization,
-        isLoaded: m.isLoaded,
+        isLoaded: m.id === runningModel?.id,
         isActive: m.id === selectedId,
         estimatedVramGb: Number((m.sizeBytes / (1024 ** 3) * 1.15).toFixed(1)),
         recommendedFor: i18n.t.models.view.localRecommendedFor,
@@ -954,10 +961,9 @@
   <div class="p-6 flex flex-col gap-5">
   <div class="p-3.5 rounded-2xl bg-white/[0.02] border border-white/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
     <div class="flex items-center gap-2.5 min-w-0">
-      <span class="w-2 h-2 rounded-full shrink-0 {isServerRunning ? 'bg-emerald-400 animate-pulse' : modelsStore.serverStatus.status === 'starting' ? 'bg-amber-400 animate-pulse' : modelsStore.serverStatus.status === 'error' ? 'bg-rose-400' : 'bg-white/30'}"></span>
       <div class="min-w-0">
         <div class="flex items-center gap-2 flex-wrap">
-          <span class="text-xs font-bold {isServerRunning ? 'text-emerald-300' : modelsStore.serverStatus.status === 'starting' ? 'text-amber-300' : modelsStore.serverStatus.status === 'error' ? 'text-rose-300' : 'text-white/50'}">
+          <span role="status" class="rounded-[var(--ui-radius-sm)] px-2 py-1 bg-[color-mix(in_srgb,currentColor_10%,transparent)] text-xs font-bold {isServerRunning ? 'text-emerald-300' : modelsStore.serverStatus.status === 'starting' ? 'text-amber-300' : modelsStore.serverStatus.status === 'error' ? 'text-rose-300' : 'text-white/50'}">
             {isServerRunning
               ? tModels.engineOnline.replace('{port}', String(serverPort))
               : modelsStore.serverStatus.status === 'starting'
@@ -1282,8 +1288,7 @@
       {:else}
         <div class="flex flex-col gap-2">
           {#each filteredLocalModels as model}
-            <div class="glass-card sow-list-card rounded-xl px-3.5 py-3 flex items-center gap-3 border border-[var(--glass-border)] hover:border-white/20 transition-colors {model.isLoaded ? 'border-emerald-500/25' : ''}">
-              <span class="w-2 h-2 rounded-full shrink-0 {model.isLoaded ? 'bg-emerald-400 animate-pulse shadow-[0_0_8px_rgba(52,211,153,0.9)]' : 'bg-white/25'}"></span>
+            <div class="glass-card sow-list-card rounded-xl px-3.5 py-3 flex items-center gap-3 border border-[var(--glass-border)] hover:border-white/20 transition-colors" class:running-model={model.isLoaded}>
               <div class="flex flex-col min-w-0 flex-1">
                 <div class="flex items-center gap-2 min-w-0">
                   <button
@@ -1305,7 +1310,7 @@
                   {/if}
                 </div>
                 <span class="font-mono text-[11px] text-white/40 truncate mt-0.5" use:tooltip={{ text: model.fileName, position: 'top' }}>{model.fileName}</span>
-                <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 font-mono text-[10px] text-white/40 min-w-0" use:tooltip={{ text: [model.sizeFormatted, model.quantization, model.gguf?.architecture, model.gguf?.contextLength ? tModels.ggufContext.replace('{n}', String(model.gguf.contextLength)) : '', model.gguf?.blockCount ? tModels.ggufLayers.replace('{n}', String(model.gguf.blockCount)) : '', tModels.vramEstimate.replace('{v}', String(model.estimatedVramGb))].filter(Boolean).join(' • '), position: 'top' }}>
+                <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 font-mono text-[10px] text-white/40 min-w-0" use:tooltip={{ text: [model.sizeFormatted, model.quantization, model.gguf?.architecture, model.gguf?.contextLength ? tModels.ggufContext.replace('{n}', String(model.gguf.contextLength)) : '', model.gguf?.blockCount ? tModels.ggufLayers.replace('{n}', String(model.gguf.blockCount)) : '', tModels.vramEstimate.replace('{v}', String(model.estimatedVramGb))].filter(Boolean).join(' / '), position: 'top' }}>
                   <span>{model.sizeFormatted}</span>
                   <span>{model.quantization}</span>
                   {#if model.gguf?.architecture}<span>{model.gguf.architecture}</span>{/if}
@@ -1465,10 +1470,8 @@
               <div class="flex items-center gap-2 text-[11px] font-mono text-white/50 flex-wrap">
                 <span class="text-sky-400 flex items-center gap-1 font-semibold" use:tooltip={{ text: tModels.downloadsTooltip, position: 'top' }}><Download class="w-3 h-3" />{model.downloads.toLocaleString()}</span>
                 {#if model.likes}
-                  <span>•</span>
                   <span class="text-rose-400 flex items-center gap-1 font-semibold" use:tooltip={{ text: tModels.likesTooltip, position: 'top' }}><Heart class="w-3 h-3 fill-current" />{model.likes.toLocaleString()}</span>
                 {/if}
-                <span>•</span>
                 <span class="px-1.5 py-0.5 rounded bg-white/5 text-white/70 border border-white/10 font-bold">{model.optimal_quant}</span>
               </div>
               <div class="flex items-center gap-2">
@@ -1523,7 +1526,6 @@
           {#each popularModels as model}
             <div class="glass-card sow-list-card rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border border-[var(--glass-border)] hover:border-white/20 transition-colors">
               <div class="flex items-start gap-3 min-w-0">
-                <span class="w-2 h-2 rounded-full bg-orange-400 shrink-0 mt-1.5"></span>
                 <div class="flex flex-col min-w-0">
                   <div class="flex items-center gap-2 flex-wrap">
                     <span class="text-sm font-bold text-white break-all">{model.id}</span>
@@ -1533,12 +1535,10 @@
                       <Download class="w-3 h-3" />
                       <span>{(model.downloads ?? 0).toLocaleString()}</span>
                     </span>
-                    <span>•</span>
                     <span class="text-rose-400 font-bold flex items-center gap-1">
                       <Heart class="w-3 h-3 fill-current" />
                       <span>{(model.likes ?? 0).toLocaleString()}</span>
                     </span>
-                    <span>•</span>
                     <span class="truncate">{model.author}</span>
                   </div>
                 </div>
@@ -1679,7 +1679,6 @@
           {#each searchResults as model}
             <div class="glass-card sow-list-card rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border border-[var(--glass-border)] hover:border-white/20 transition-colors">
               <div class="flex items-start gap-3 min-w-0">
-                <span class="w-2 h-2 rounded-full bg-sky-400 shrink-0 mt-1.5"></span>
                 <div class="flex flex-col min-w-0">
                   <div class="flex items-center gap-2 flex-wrap">
                     <span class="text-sm font-bold text-white break-all">{model.id}</span>
@@ -1689,12 +1688,10 @@
                       <Download class="w-3 h-3" />
                       <span>{(model.downloads ?? 0).toLocaleString()}</span>
                     </span>
-                    <span>•</span>
                     <span class="text-rose-400 font-bold flex items-center gap-1">
                       <Heart class="w-3 h-3 fill-current" />
                       <span>{(model.likes ?? 0).toLocaleString()}</span>
                     </span>
-                    <span>•</span>
                     <span class="truncate">{model.author}</span>
                   </div>
                 </div>
@@ -1817,7 +1814,6 @@
                 <div class="flex items-center gap-2 text-[11px] font-mono text-white/50">
                   <span class="text-sky-400 flex items-center gap-1 font-semibold"><Download class="w-3 h-3" />{(fav.downloads ?? 0).toLocaleString()}</span>
                   {#if fav.likes}
-                    <span>•</span>
                     <span class="text-rose-400 flex items-center gap-1 font-semibold"><Heart class="w-3 h-3 fill-current" />{(fav.likes ?? 0).toLocaleString()}</span>
                   {/if}
                 </div>
@@ -1863,3 +1859,20 @@
     onDownload={(mId) => openQuantSelector(mId)}
   />
 </div>
+
+<style>
+  .glass-card.running-model {
+    --model-surface: var(--surface-glass-card);
+    --model-tint: color-mix(in srgb, var(--success) 68%, var(--accent));
+    background:
+      radial-gradient(ellipse 52% 145% at 0% 0%, color-mix(in srgb, var(--model-tint) 27%, transparent), transparent 95%),
+      linear-gradient(108deg, color-mix(in srgb, var(--success) 14%, transparent), color-mix(in srgb, var(--accent) 12%, transparent) 55%, transparent 98%),
+      var(--model-surface);
+    border-color: color-mix(in srgb, var(--model-tint) 52%, var(--glass-border));
+  }
+
+  .glass-card.running-model:hover {
+    --model-surface: var(--surface-glass-hover);
+    border-color: var(--model-tint);
+  }
+</style>

@@ -7,7 +7,7 @@ import type { WebServerStatus } from '../types/contracts';
 import { inferSamplerSwitches, serializeLocalLlmForDisk, applyLocalLlmFromDisk } from '../utils/llm-settings-io';
 import { configureNativeTokenizer } from '../utils/tokens';
 import { serializeTranslatorForDisk, applyTranslatorFromDisk } from '../utils/translation-settings-io';
-import { serializeToolsForDisk, applyToolsFromDisk } from '../utils/tool-settings-io';
+import { serializeToolsForDisk, applyToolsFromDisk, serverList } from '../utils/tool-settings-io';
 import { serializeModulesForDisk, applyModulesFromDisk, normalizeSoulMemoryParts } from '../utils/module-settings-io';
 import type { SoulMemoryParts } from '../utils/module-settings-io';
 import { serializeApiProvidersExtForDisk, applyApiProvidersExtFromDisk } from '../utils/api-ext-settings-io';
@@ -155,6 +155,7 @@ export interface ToolCallingSettings {
   enabledTools: Record<string, boolean>;
   enableMcp: boolean;
   mcpServerUrl: string;
+  mcpServers?: import('../mcp/store.svelte').Server[];
   toolPermissions: Record<string, ToolPermissionLevel>;
   actionPermissions: Record<string, boolean>;
   appAliases: Record<string, string>;
@@ -256,6 +257,10 @@ export function sanitizeAppAliases(raw: unknown): Record<string, string> {
 export const DEFAULT_TOOL_CALLING_SETTINGS: ToolCallingSettings = {
   enableToolCalling: false,
   enabledTools: {
+    point_at_screen: false,
+    avatar_action: false,
+    document_reader: false,
+    notes_manager: false,
     web_search: true,
     browse_web: true,
     gui_action: false,
@@ -273,6 +278,10 @@ export const DEFAULT_TOOL_CALLING_SETTINGS: ToolCallingSettings = {
   enableMcp: false,
   mcpServerUrl: 'http://127.0.0.1:8000',
   toolPermissions: {
+    point_at_screen: 'auto',
+    avatar_action: 'auto',
+    document_reader: 'ask',
+    notes_manager: 'ask',
     web_search: 'auto',
     browse_web: 'ask',
     gui_action: 'ask',
@@ -711,6 +720,22 @@ class SettingsStore {
     this.loadLocalLlm();
     this.syncNativeTokenizer();
     this.loadTools();
+    if (typeof window !== 'undefined') {
+      const sync = () => import('../mcp/store.svelte').then(({mcpStore}) => mcpStore.sync());
+      if (this.tools.enableMcp) queueMicrotask(sync);
+      void import('../native-store').then(({onUiKvChange})=>onUiKvChange(patch=>{
+        if (STORAGE_KEY_TOOLS in patch && patch[STORAGE_KEY_TOOLS]!==JSON.stringify(this.tools)) {
+          this.loadTools();
+          void sync();
+        }
+      }));
+      window.addEventListener('storage', e => {
+        if (e.key === STORAGE_KEY_TOOLS) {
+          this.loadTools();
+          void sync();
+        }
+      });
+    }
     this.loadModules();
     this.bindCrossWindowSync();
     void import('../ipc')
@@ -814,6 +839,8 @@ class SettingsStore {
         this.tools = {
           ...DEFAULT_TOOL_CALLING_SETTINGS,
           ...parsed,
+          mcpServers: Array.isArray(parsed.mcpServers) ? serverList(parsed.mcpServers) : parsed.mcpServerUrl && parsed.enableMcp ?
+            [{ id:'legacy', name:'MCP', url:parsed.mcpServerUrl, enabled:true, ha:false, excluded:[] }] : [],
           enabledTools: {
             ...DEFAULT_TOOL_CALLING_SETTINGS.enabledTools,
             ...(parsed.enabledTools || {})
@@ -1055,6 +1082,7 @@ actionPermissions: {
           applySystemExtFromDisk(this.system as any, ms);
           if (isTauri()) void invokeSafe('voice_configure', {options:this.system.voiceConfig}, null);
           applyToolsFromDisk(this.tools as any, ms);
+          void import('../mcp/store.svelte').then(({mcpStore})=>mcpStore.sync());
           const diskPresets: Record<string, Partial<LocalLlmSettings>> = {};
           applyLlmPresetsFromDisk(diskPresets, ms);
           refreshStockSampling(diskPresets);

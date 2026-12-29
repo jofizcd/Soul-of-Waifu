@@ -181,6 +181,8 @@ export interface ShardMessageAttachment {
   dataUrl?: string;
 }
 export interface ShardToolUse {
+  args?: string;
+  status?: string;
   name: string;
   ok: boolean;
 }

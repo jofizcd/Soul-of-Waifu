@@ -24,7 +24,7 @@ pub fn runtime()->Result<(),String>{
 pub async fn voice_benchmark()->Result<serde_json::Value,String>{
     tokio::task::spawn_blocking(||{
         use crate::services::tts_engine::*;
-        let id=TTS_PACKS.iter().find(|p|!matches!(p.kind,"pocket") && pack_ready(p.id) &&
+        let id=TTS_PACKS.iter().find(|p|!matches!(p.kind,"pocket"|"component") && pack_ready(p.id) &&
            (!matches!(p.kind,"kokoro"|"piper")||locate_espeak_data().is_some())).ok_or("TTS_WEIGHTS_OR_ESPEAK_MISSING")?;
         let text=if id.lang=="ru" {"Привет! Как проходит твой день?"}else{"Hello! How is your day going?"};
         let opts=LocalSynthOpts{reference:None,output:None,sid:0,speed:1.,lang:id.lang.into()};

@@ -227,7 +227,7 @@
     windowsLoading = true;
     try {
 
-      const r = await executeTool('app_control', { action: 'list_windows' }, { approved: true });
+      const r = await executeTool('app_control', { action: 'list_windows' }, { approved: true, manualWindowList:true });
       if ((r as any)?.error) throw new Error(String((r as any).error));
       const titles = extractWindowTitles((r as any)?.result);
       openWindows = titles.slice(0, 60);

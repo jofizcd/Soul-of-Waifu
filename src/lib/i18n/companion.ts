@@ -325,6 +325,17 @@ export interface CompanionTranslations {
     sayBtn: string;
     voiceBtn: string;
     chatBtn: string;
+    sitHere: string;
+    speechRecognition: string;
+    quickVoice: string;
+    cloudVoice: string;
+    vrmMovement: string;
+    vrmModes: string[];
+    pinVrm: string;
+    cloudKey: string;
+    cloudConfirm: string;
+    startMicrophone: string;
+    speechOverflow: string;
     eyeTrackingBtn: string;
     pinBtn: string;
     clickThroughBtn: string;
@@ -701,6 +712,17 @@ export const ruCompanion: CompanionTranslations = {
     petBtn: 'Погладить',
     voiceBtn: 'Голос',
     chatBtn: 'Чат',
+    sitHere: 'Присесть',
+    speechRecognition: 'Распознавание голоса',
+    quickVoice: 'Короткие паузы · эксперимент',
+    cloudVoice: 'Отправлять голос в OpenAI · платно',
+    vrmMovement: 'Движение VRM',
+    vrmModes: ['Реактивное','Полуавтономное','Автономное'],
+    pinVrm: 'Закрепить на месте',
+    cloudKey: 'Добавьте ключ OpenAI в настройках API.',
+    cloudConfirm: 'Отправлять все записанные фразы, включая речь до проверки обращения, в OpenAI для платной расшифровки в этом сеансе?',
+    startMicrophone: 'Включите микрофон, чтобы начать.',
+    speechOverflow: 'Очередь распознавания переполнена. Включите микрофон повторно.',
     eyeTrackingBtn: 'Взгляд',
     pinBtn: 'Поверх',
     clickThroughBtn: 'Насквозь',
@@ -1077,6 +1099,17 @@ export const enCompanion: CompanionTranslations = {
     petBtn: 'Pat',
     voiceBtn: 'Voice',
     chatBtn: 'Chat',
+    sitHere: 'Sit down',
+    speechRecognition: 'Voice recognition',
+    quickVoice: 'Short pauses · experimental',
+    cloudVoice: 'Send voice to OpenAI · paid',
+    vrmMovement: 'VRM movement',
+    vrmModes: ['Reactive','Semi-autonomous','Autonomous'],
+    pinVrm: 'Pin in place',
+    cloudKey: 'Add an OpenAI key in API settings.',
+    cloudConfirm: 'Send all recorded phrases, including speech before wake-word checks, to OpenAI for paid transcription this session?',
+    startMicrophone: 'Turn on the microphone to start.',
+    speechOverflow: 'Recognition overloaded. Restart the microphone.',
     eyeTrackingBtn: 'Eyes',
     pinBtn: 'On Top',
     clickThroughBtn: 'Click-thru',

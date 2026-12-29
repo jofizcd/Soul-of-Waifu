@@ -77,6 +77,7 @@ export class InterruptionGate {
 }
 
 export class SpeechEndpoint {
+  get quietMs(){return this.pause}
   private voiced = 0;
   private pause = 0;
   private longest = 0;

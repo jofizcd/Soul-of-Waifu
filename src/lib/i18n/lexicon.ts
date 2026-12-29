@@ -78,3 +78,17 @@ export function stripNarratorCharacterSentences(
   if (removed === 0) return { text, removed: 0 };
   return { text: kept.join(' ').replace(/\s{2,}/g, ' ').trim(), removed };
 }
+
+export const spokenLetters: Record<string,string> = {
+  a:'а',b:'б',c:'к',d:'д',e:'е',f:'ф',g:'г',h:'х',i:'и',j:'дж',k:'к',l:'л',m:'м',
+  n:'н',o:'о',p:'п',q:'к',r:'р',s:'с',t:'т',u:'у',v:'в',w:'в',x:'кс',y:'и',z:'з'
+};
+
+export const speechGesturePatterns = {
+  sorry: /извини|простите|прошу прощения|sorry|apologi/,
+  no: /^(нет(?:$|[,.! ])|не соглас|никак|no\b|never\b)|не могу|cannot|can't/,
+  yes: /^(да(?:$|[,.! ])|конечно|верно|хорошо|готово|yes\b|sure\b|done\b|exactly)/,
+  count: /во-первых|во-вторых|сначала|затем|first\b|second\b|next\b|^\d+[.)]/,
+  maybe: /возможно|наверное|кажется|maybe|perhaps|not sure/,
+  compare: /с другой стороны|однако|по сравнению|whereas|compared|on the other/,
+} as const;

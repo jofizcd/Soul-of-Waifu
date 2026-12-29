@@ -25,6 +25,8 @@
   import { platformUnsupportedMessage } from '../../utils/platform-errors';
   import { companionPhysics } from './companion-physics';
   const FPS_MIN = 15;
+  import { avatar,desktopRig } from './desktop-avatar';
+  let rig:ReturnType<typeof desktopRig>|undefined;
   const FPS_MAX = 120;
   const FPS_DEFAULT = 60;
   function clampFps(fps: unknown): number {
@@ -65,7 +67,7 @@
   import { createMotion } from './vrm-motion';
   let movement: ReturnType<typeof createMotion> | undefined;
   import { createFace } from './vrm-face';
-  import { clearMotion, customMotion, gestures, gestureFor } from './vrm-library';
+  import { clearMotion, customMotion, parseMotion, gestures, gestureFor } from './vrm-library';
   let face: ReturnType<typeof createFace> | undefined;
   let smoothMouth = 0;
   let finish: ((event:any)=>void) | undefined;
@@ -87,15 +89,19 @@
     return ()=>window.removeEventListener('sow-vrma',invalidate);
   });
 
-  export async function directText(text:string, suggested?:string|null){
-    const gesture = gestureFor(text) || suggested;
+  export async function directText(text:string, suggested?:string|null, explicit?:string){
+    const gesture = explicit&&gestures.includes(explicit)?explicit:gestureFor(text) || suggested;
     if(!gesture || !gestures.includes(gesture) || performance.now()<gestureUntil) return;
     const target=vrm;
     const messageEmotion=liveEmotion;
     const clip=await customMotion(gesture,target).catch(()=>null);
     if(target!==vrm || messageEmotion!==liveEmotion || disposed) return;
     if(!clip){
-      if(['nod','shake_head','curious_tilt','bow'].includes(gesture)){
+      if(rig && ['wave','shrug','cross_arms'].includes(gesture)){
+        avatar.gesture=gesture;
+        avatar.gestureAt=performance.now();
+        gestureUntil=avatar.gestureAt+1900;
+      }else if(['nod','shake_head','curious_tilt','bow'].includes(gesture)){
         headCue=gesture;
         headStart=performance.now();
         gestureUntil=headStart+2600;
@@ -211,6 +217,13 @@
       const centerY = winPos.y / scale + rect.top + rect.height / 2;
       const dx = pos[0] / scale - centerX;
       const dy = pos[1] / scale - centerY;
+      if(rig){
+        const x=dx+rect.width/2,y=dy+rect.height/2,at=performance.now();
+        const old=avatar.pointer;
+        const fast=old&&Math.hypot(x-old.x,y-old.y)>Math.max(80,at-old.at);
+        const face=avatar.zoneAt(x,y);
+        avatar.pointer={x,y,at,flinch:fast&&(face==='head'||face.endsWith('Cheek'))?at+340:old?.flinch||0};
+      }
       const rawX = Math.abs(dx) < 8 ? 0 : dx / 600;
       const rawY = Math.abs(dy) < 8 ? 0 : dy / 600;
       gaze.x += (rawX - gaze.x) * 0.35;
@@ -331,7 +344,7 @@
     if(!pendingIdle && !blend) void startIdleLoop();
   }
 
-  export async function playEmotionAnimation(nextEmotion: string, supplied?: any): Promise<void> {
+  export async function playEmotionAnimation(nextEmotion: string, supplied?: any) {
     if (!vrm || !mixer || !THREE) return;
     if(nextEmotion==='neutral' && !supplied){
       ++fbxInFlight;
@@ -378,6 +391,7 @@
       };
       finish=onDone;
       mixer.addEventListener('finished', onDone);
+      return true;
     } catch {
 
       if (!idleAction && !currentAction && mixer && my === fbxInFlight) void startIdleLoop();
@@ -469,7 +483,7 @@
         blinkUntil = now + 0.19;
         nextBlinkAt = now + 2.5 + Math.random() * 2;
       }
-      const blinkVal = now < blinkUntil ? Math.sin(Math.PI*(blinkUntil-now)/0.19)**2 : 0;
+      const blinkVal = Math.max(rig?avatar.eyes:0,now < blinkUntil ? Math.sin(Math.PI*(blinkUntil-now)/0.19)**2 : 0);
       face.update(dt,liveEmotion,smoothMouth,liveVowel,blinkVal);
       for (const b of (mgr?.getValue('blink')!=null ? ['blink'] : ['Blink','blinkLeft','blinkRight','blink_l','blink_r'])) {
         try {
@@ -482,6 +496,8 @@
     } catch {}
   }
 
+  const frameTimes:number[]=[],maskTimes:number[]=[];
+  let lastReport=0;
   function frame() {
     if (disposed) return;
     rafId = requestAnimationFrame(frame);
@@ -492,6 +508,15 @@
       if (now - lastFrameAt < minFrameMs) return;
     }
     const raw = clock ? clock.getDelta() : (now - lastFrameAt) / 1000;
+    if(rig && lastFrameAt && !document.hidden){
+      frameTimes.push(now-lastFrameAt);
+      maskTimes.push(avatar.maskAge);
+      if(now-lastReport>=30000 && frameTimes.length>=100){
+        const p95=(xs:number[])=>Math.round(xs.sort((a,b)=>a-b)[Math.floor(xs.length*.95)]);
+        appLogger.debug('companion','VRM p95 ms frame='+p95(frameTimes)+' mask='+p95(maskTimes));
+        lastReport=now;frameTimes.length=maskTimes.length=0;
+      }
+    }
     lastFrameAt = now;
     const dt = Math.min(0.1, Math.max(0.0005, raw));
     const steps = Math.max(1, Math.min(6, Math.ceil(dt / (1 / 60))));
@@ -542,6 +567,7 @@
             const glance=movement?.glance || 0;
             setLookTarget(glance*.26,-Math.abs(glance)*.14);
           }
+          const restorePose=rig?.pose(vrm as any,dt,camera,motionStyle,liveEmotion,smoothMouth,!!currentAction);
           const before=head?.quaternion.clone();
           if(head){
             const envelope=Math.sin(phase*Math.PI)**2;
@@ -554,13 +580,15 @@
             const r = maybeUpdate.call(vrm, h);
             if (r && typeof r.catch === 'function') r.catch(() => {});
           }
-          } finally { if(head) head.quaternion.copy(before); movement?.restore(); }
+          } finally { if(head) head.quaternion.copy(before); restorePose?.(); movement?.restore(); }
         }
       }
       face?.apply();
       if (renderer && scene && camera) {
         controlsRef?.update?.();
+        if(rig && vrm)rig.anchor(vrm as any,camera,worldPerPixel());
         renderer.render(scene, camera);
+        if(rig && vrm) void rig.sample(renderer,scene,camera,vrm as any).catch(()=>{});
       }
     } catch {}
   }
@@ -634,7 +662,19 @@
       gestureUntil=0;
       headCue='';
       smoothMouth=0;
+      rig?.dispose();
+      rig=transformScope==='companion'?desktopRig():undefined;
       vrm = next;
+      const ownerRig=rig;
+      if(ownerRig){
+        for(const name of ['roll','glance']){
+          void fetch(((import.meta as any).env.BASE_URL||'/')+'companion/'+name+'.vrma')
+            .then(response=>response.arrayBuffer()).then(parseMotion).then(async motion=>{
+              const {createVRMAnimationClip}=await import('@pixiv/three-vrm-animation');
+              if(!disposed&&ownerRig===rig)ownerRig.install(next,name,createVRMAnimationClip(motion,next));
+            }).catch(error=>console.warn('[VRM]',name,error));
+        }
+      }
       face=createFace(next);
       movement=createMotion(next);
       try {localStorage.setItem('vrm.cap.'+path,JSON.stringify([face.count,face.vowels]))}catch{}
@@ -822,6 +862,7 @@
     });
     return () => {
       disposed = true;
+      rig?.dispose();
       cancelAnimationFrame(rafId);
       stopEyeLoop();
       document.removeEventListener('visibilitychange', handleVisibilityChange);

@@ -1,3 +1,4 @@
+mod mcp;
 pub mod models;
 pub mod services;
 pub mod commands;
@@ -258,6 +259,9 @@ pub fn run() {
             commands::companion::get_companion_character,
             commands::companion::companion_menu_ready,
             commands::companion::send_companion_menu_action,
+            commands::companion::companion_mask,
+            commands::companion::companion_ledges,
+            commands::companion::companion_menu_visible,
             commands::companion::update_companion_hitboxes,
             commands::companion::set_companion_click_through,
             commands::companion::set_companion_tray_lang,
@@ -329,6 +333,10 @@ pub fn run() {
             commands::tts_stt::stt_stop_listening,
             commands::tts_stt::stt_get_audio_devices,
             commands::tts_stt::stt_binary,
+            commands::tts_stt::companion_cloud_stt,
+            commands::tts_stt::companion_warm,
+            commands::tts_stt::companion_prepare,
+            commands::tts_stt::companion_discard,
             commands::tts_stt::stt_transcribe_pcm,
             commands::tts_stt::stt_list_models,
             commands::tts_stt::stt_download_pack,
@@ -409,6 +417,7 @@ pub fn run() {
             commands::expressions::list_background_images,
             commands::expressions::open_visual_models_folder,
             commands::translation::translate_text,
+            mcp::mcp_headers, mcp::mcp_rpc,
             commands::tools::web_search,
             commands::tools::searxng_ping,
             commands::tools::browse_web,

@@ -14,6 +14,8 @@ fn dir() -> PathBuf {
 }
 pub fn valid(file: &Path, name: &str) -> bool {
     let expected = match name {
+        "onnx/model.onnx" => "2B784920660089011888FE88F2F48339C01334AD627C91CC0F88D947BC64FCF3",
+        "onnx/model_dima.onnx" => "326BC6D2764263C11A8F5CBCFDCF0A072E441BD0D2DCB4875FA3C25724B201C6",
         "kokoro-config.json" => "5ABB01E2403B072BF03D04FDE160443E209D7A0DAD49A423BE15196B9B43C17F",
         "voices/sveta.bin" => "10DF737D434A84A04E9DE193FF5E9BE8A4BBE4944706A236BB64DAB317620508",
         "voices/masha.bin" => "627C261C34391D16F3B7B21A3AAD73E289D97623A4EB5F125A8B7E7FE214B97A",
@@ -217,7 +219,20 @@ fn ipa(text: &str) -> Result<String, String> {
     }
     Ok(result)
 }
-static MODEL: Mutex<Option<(&'static str, Session)>> = Mutex::new(None);
+struct Loaded {
+    active: String,
+    name: &'static str,
+    requested: String,
+    threads: i32,
+    session: Session,
+    phonemes: std::collections::VecDeque<(String,String)>,
+}
+
+static MODEL: Mutex<Option<Loaded>> = Mutex::new(None);
+
+pub fn loaded_provider() -> Option<String> {
+    MODEL.try_lock().ok()?.as_ref().map(|m| m.active.clone())
+}
 pub fn clear() {
     if let Ok(mut model) = MODEL.lock() {
         *model = None
@@ -252,24 +267,23 @@ pub fn synthesize(
         std::fs::read(dir.join(format!("voices/{voice}.bin"))).map_err(|e| e.to_string())?;
     let mut parts = vec![];
     let chunks = super::plan_chunks(text, chunk)?;
-    crate::services::voice::device::runtime()?;
-    let mut lock = MODEL.lock().map_err(|_| "TTS_LOCK_POISONED")?;
-    if lock.as_ref().map(|m| m.0) != Some(model) {
-        let (_, threads) = crate::services::voice::device::select("tts");
-        let session = Session::builder()
-            .map_err(|e| e.to_string())?
-            .with_intra_threads(threads as usize)
-            .map_err(|e| e.to_string())?
-            .commit_from_file(dir.join(model))
-            .map_err(|e| e.to_string())?;
-        *lock = Some((model, session));
-    }
-    let session = &mut lock.as_mut().ok_or("TTS_MODEL")?.1;
+    let mut lock=load_model(model)?;
+    let loaded = lock.as_mut().ok_or("TTS_MODEL")?;
+    let session = &mut loaded.session;
     for chunk_text in chunks {
         if crate::services::tts_cancel::is_cancelled(token) {
             return Err("TTS_CANCELLED".into());
         }
-        let phonemes = ipa(&chunk_text)?;
+        let phonemes = if let Some((_, value)) = loaded.phonemes.iter().find(|(key,_)|key == &chunk_text) {
+            value.clone()
+        } else {
+            let value = ipa(&chunk_text)?;
+            if chunk_text.len() <= 128 {
+                if loaded.phonemes.len() >= 32 { loaded.phonemes.pop_front(); }
+                loaded.phonemes.push_back((chunk_text,value.clone()));
+            }
+            value
+        };
         let mut rest = phonemes.trim();
         while !rest.is_empty() {
             if parts.len() >= chunk.max_chunks {
@@ -315,4 +329,65 @@ pub fn synthesize(
         }
     }
     super::concat_samples(parts, chunk.pause_ms).ok_or("TTS_EMPTY_TEXT".into())
+}
+
+fn open_session(path: &Path, provider: &str, threads: i32) -> Result<Session, String> {
+    let mut builder = Session::builder()
+        .map_err(|e| e.to_string())?
+        .with_intra_threads(threads as usize)
+        .map_err(|e| e.to_string())?;
+    let ep = match provider {
+        "cuda" => Some(ort::ep::CUDA::default()
+            .with_conv_algorithm_search(ort::ep::cuda::ConvAlgorithmSearch::Heuristic)
+            .with_conv_max_workspace(false)
+            .build()),
+        "directml" => {
+            builder = builder.with_memory_pattern(false).map_err(|e| e.to_string())?;
+            Some(ort::ep::DirectML::default().build())
+        }
+        "coreml" => Some(ort::ep::CoreML::default().build()),
+        _ => None,
+    };
+    if let Some(ep) = ep {
+        builder = builder.with_execution_providers([ep.error_on_failure()]).map_err(|e| e.to_string())?;
+    }
+    builder.commit_from_file(path).map_err(|e| e.to_string())
+}
+
+fn load_model(model: &'static str) -> Result<std::sync::MutexGuard<'static, Option<Loaded>>, String> {
+    crate::services::voice::device::runtime()?;
+    let (requested, threads) = crate::services::voice::device::select("tts");
+    let full = if model.contains("dima") { "onnx/model_dima.onnx" } else { "onnx/model.onnx" };
+    let full_path = pack_dir("kokoro-ru-fp32").join(full);
+    let (model, path) = if valid(&full_path, full) {
+        (full, full_path)
+    } else {
+        (model, dir().join(model))
+    };
+    let mut lock = MODEL.lock().map_err(|_| "TTS_LOCK_POISONED")?;
+    if !lock.as_ref().is_some_and(|m| m.name == model && m.requested == requested && m.threads == threads) {
+        *lock = None;
+
+        let (session, active) = match open_session(&path, &requested, threads) {
+            Ok(session) => (session, requested.as_str()),
+            Err(error) if requested != "cpu" => {
+                crate::services::AppLogger::warn("tts", &format!("Kokoro RU {requested} failed, using CPU: {error}"));
+                (open_session(&path, "cpu", threads)?, "cpu")
+            }
+            Err(error) => return Err(error),
+        };
+        crate::services::AppLogger::info("tts", &format!("Kokoro RU provider={active}, model={model}, threads={threads}"));
+        *lock = Some(Loaded { name: model, active: active.to_owned(), requested, threads, session, phonemes: Default::default() });
+    }
+    Ok(lock)
+}
+
+pub(crate) fn warm(voice: &str) -> Result<(), String> {
+    let model = if voice == "ru_dima" {
+        "onnx/model_dima_quantized.onnx"
+    } else {
+        "onnx/model_quantized.onnx"
+    };
+    drop(load_model(model)?);
+    Ok(())
 }

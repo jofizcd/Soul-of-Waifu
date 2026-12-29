@@ -1,5 +1,5 @@
 import { companionStorage } from '../stores/companion-storage.svelte';
-import { normalizeRussian } from '../i18n/lexicon';
+import { normalizeRussian, spokenLetters } from '../i18n/lexicon';
 export type WakeMode = 'name-only' | 'wake-word' | 'always';
 export interface WakeConfig {
   character: string;
@@ -21,7 +21,12 @@ export function textAddressesCharacter(input: string, characterName: string, ali
   const text = normalizeRussian(input).trim().replace(/\s+/g,' ');
   if (!text) return { addressed: false };
   if (mode === 'always') return { addressed: true, matched: 'always' };
-  const names = [characterName, ...aliases].map(norm).filter(Boolean);
+  const names = new Set([characterName, ...aliases].map(norm).filter(Boolean));
+  const compact = norm(characterName).replace(/[.·]/g,'').trim();
+  if (/^[a-z]{3,32}$/.test(compact)) {
+    names.add(compact);
+    names.add([...compact].map(ch=>spokenLetters[ch]).join(''));
+  }
   for (const n of names) {
     if (!n) continue;
     const esc = n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

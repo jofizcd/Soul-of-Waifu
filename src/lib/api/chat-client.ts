@@ -11,7 +11,7 @@ import {
   executeTool,
   callNeedsApproval,
   isToolAdvertised,
-  hasEnabledExternalTools,
+  hasEnabledExternalTools, getExternalTools,
 } from '../tools/registry';
 import {
   stripReasoningBlocks,
@@ -735,7 +735,7 @@ export function extractToolCallsFromMessage(msg: unknown): CollectedToolCall[] {
 
 function safeEnabledToolIds(): string[] {
   try {
-    return resolveEnabledTools();
+    return [...resolveEnabledTools(), ...(hasEnabledExternalTools() ? getExternalTools().map(t => t.name) : [])];
   } catch {
     return [];
   }
@@ -2231,6 +2231,7 @@ export async function runToolLoop(
   let originalLength = working.length;
   const schemaTokens = estimateToolSchemaTokens(resolved.kind === 'anthropic-sse', toolIds);
   const toolResults: ToolExecutionRecord[] = [];
+  let focusedWindow:string|undefined;
   const allCalls: CollectedToolCall[] = [];
   let finalText = '';
   let finalThought = '';
@@ -2441,9 +2442,14 @@ export async function runToolLoop(
         if (signal?.aborted) throw new Error('ABORTED');
       }
 
+      const callArgs={...(c.args as Record<string,unknown>)};
+      if(c.name==='gui_action' && focusedWindow)callArgs.expectedWindow=focusedWindow;
       const result = approved === false
         ? deniedResult(c.name, c.id)
-        : await runTool(c.name, (c.args ?? {}) as Record<string, unknown>, approved ? { approved: true } : undefined);
+        : await runTool(c.name, callArgs, approved ? { approved: true } : undefined);
+      if(c.name==='app_control' && String(callArgs.action).trim().toLowerCase()==='focus'){
+        focusedWindow=(result as any)?.error?'FAILED':(result as any)?.result?.window_id;
+      }
       const rec: ToolExecutionRecord = { id: c.id, name: c.name, args: c.args, result };
       toolResults.push(rec);
       onEvent?.onToolResult?.(rec);

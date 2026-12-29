@@ -3,6 +3,7 @@ export interface ToolCallingDiskShape {
   enabledTools: Record<string, boolean>;
   enableMcp: boolean;
   mcpServerUrl: string;
+  mcpServers?:import('../mcp/store.svelte').Server[];
   toolPermissions?: Record<string, string>;
   actionPermissions?: Record<string, boolean>;
   appAliases?: Record<string, string>;
@@ -11,6 +12,16 @@ export interface ToolCallingDiskShape {
   appBlocked?: string[];
   searxng_url?: string;
   searxng_public?: boolean;
+}
+export function serverList(raw:unknown) {
+  const ids=new Set<string>();
+  if(!Array.isArray(raw))return [];
+  return raw.flatMap(s=>{
+    if(!s || typeof s.url!=='string' || typeof s.id!=='string'|| !/^[a-z0-9-]{1,64}$/i.test(s.id)||ids.has(s.id))return [];
+    ids.add(s.id);
+    return [{...(Number.isSafeInteger(s.revision)?{revision:s.revision}:{}),id:s.id,name:String(s.name||'MCP'),url:s.url,ha:s.ha===true,enabled:s.enabled===true,
+      excluded:Array.isArray(s.excluded)?s.excluded.filter((k:unknown)=>typeof k==='string'):[]}];
+  });
 }
 const BOOL_KEYS = ['enableToolCalling', 'enableMcp'] as const;
 const PERMISSION_LEVELS = ['auto', 'ask', 'deny'] as const;
@@ -79,6 +90,7 @@ export function serializeToolsForDisk(tools: ToolCallingDiskShape): Record<strin
       enabledTools: { ...(tools.enabledTools || {}) },
       enableMcp: !!tools.enableMcp,
       mcpServerUrl: String(tools.mcpServerUrl || ''),
+      mcpServers:serverList(tools.mcpServers),
       toolPermissions: cleanPermissions(tools.toolPermissions),
       actionPermissions: cleanActionPermissions(tools.actionPermissions),
       appAliases: cleanStringMap(tools.appAliases),
@@ -112,6 +124,12 @@ export function applyToolsFromDisk<T extends ToolCallingDiskShape>(
   if (typeof s.mcpServerUrl === 'string' || typeof s.mcpServerUrl === 'number') {
     tools.mcpServerUrl = String(s.mcpServerUrl);
     applied++;
+  }
+  if(Array.isArray(s.mcpServers)){
+    tools.mcpServers=serverList(s.mcpServers);
+    applied++;
+  }else if(!tools.mcpServers?.length&&tools.enableMcp&&tools.mcpServerUrl){
+    tools.mcpServers=[{id:'legacy',name:'MCP',url:tools.mcpServerUrl,ha:false,enabled:true,excluded:[]}];
   }
   if (s.toolPermissions !== undefined) {
     tools.toolPermissions = { ...(tools.toolPermissions || {}), ...cleanPermissions(s.toolPermissions) };

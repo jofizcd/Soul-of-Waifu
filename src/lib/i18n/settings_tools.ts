@@ -202,6 +202,10 @@ export const ruSettingsTools: SettingsToolsTranslations = {
     manualAddFailed: 'Не удалось добавить путь: {detail}'
   },
   tools: {
+    point_at_screen: { title: 'Указать на экране', desc: 'Показать место на экране без нажатия мышью.' },
+    avatar_action: { title: 'Занятия персонажа', desc: 'Выбрать жест или занятие с предметом.' },
+    document_reader: { title: 'Чтение документов', desc: 'Читать локальные PDF, DOCX и текстовые файлы.' },
+    notes_manager: { title: 'Заметки', desc: 'Создавать, читать и изменять локальные заметки.' },
     web_search: {
       title: 'WebSearchTool',
       desc: 'Поиск в сети с каскадом источников: DuckDuckGo (HTML и lite), мгновенный ответ, затем ваш SearXNG и публичные инстансы. Возвращает до 10 ссылок с заголовками и описаниями.',
@@ -386,6 +390,10 @@ export const enSettingsTools: SettingsToolsTranslations = {
     manualAddFailed: 'Could not add path: {detail}'
   },
   tools: {
+    point_at_screen: { title: 'Point at screen', desc: 'Highlight a screen position without clicking.' },
+    avatar_action: { title: 'Avatar activity', desc: 'Choose a gesture or an activity with a prop.' },
+    document_reader: { title: 'Read document', desc: 'Read local PDF, DOCX and text files.' },
+    notes_manager: { title: 'Notes', desc: 'List, read, create and edit local notes.' },
     web_search: {
       title: 'WebSearchTool',
       desc: 'Web search with a source cascade: DuckDuckGo (HTML and lite), its instant answer, then your SearXNG and public instances. Returns up to 10 links with titles and snippets.',

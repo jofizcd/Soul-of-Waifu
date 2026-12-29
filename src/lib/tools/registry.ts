@@ -29,7 +29,28 @@ export interface AnthropicTool {
   description: string;
   input_schema: unknown;
 }
+export const activities = ['read','tea','phone','laptop','draw','music','stretch','wave','shrug','cross_arms','stop'];
 export const TOOL_SPECS: ToolSpec[] = [
+  {
+    id:'point_at_screen',title:'Point at screen',category:'os',requiresApproval:false,
+    description:'Show a target with the desktop VRM hand and a marker, without clicking. Use absolute desktop pixels.',
+    input_schema:{type:'object',properties:{x:{type:'integer'},y:{type:'integer'}},required:['x','y']}
+  },
+  {
+    id:'avatar_action',title:'Avatar action',category:'os',requiresApproval:false,
+    description:'Perform a gesture or use a prop on the active desktop VRM. Music is a headphones animation only.',
+    input_schema:{type:'object',properties:{action:{type:'string',enum:activities},seconds:{type:'integer',minimum:2,maximum:60}},required:['action']}
+  },
+  {
+    id:'document_reader',title:'Read document',category:'os',requiresApproval:true,
+    description:'Read text from a local PDF (first 60 pages), DOCX, TXT, MD, JSON or CSV by absolute path. Offset in characters.',
+    input_schema:{type:'object',properties:{path:{type:'string'},offset:{type:'integer',minimum:0}},required:['path']}
+  },
+  {
+    id:'notes_manager',title:'Notes',category:'os',requiresApproval:true,
+    description:'Manage local Companion notes. Create with title and text. Read or update by id. Update replaces supplied fields.',
+    input_schema:{type:'object',properties:{action:{type:'string',enum:['list','read','create','update']},id:{type:'string'},title:{type:'string'},text:{type:'string'}},required:['action']}
+  },
   {
     id: 'web_search',
     title: 'WebSearchTool',
@@ -112,7 +133,7 @@ export const TOOL_SPECS: ToolSpec[] = [
     input_schema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['list', 'search', 'organize'], description: 'Filesystem action' },
+        action: { type: 'string', enum: ['list', 'search', 'organize','undo'], description: 'Filesystem action' },
         path: { type: 'string', description: 'Folder path (action=list/organize)' },
         query: { type: 'string', description: 'Search pattern (action=search)' },
         apply: {
@@ -170,7 +191,7 @@ export const TOOL_SPECS: ToolSpec[] = [
   {
     id: 'get_hardware_specs',
     title: 'GetHardwareSpecsTool',
-    description: 'Detailed PC hardware specs (CPU, RAM, GPU, storage). VRAM is not reported: reading it needs a vendor driver binding the app does not carry.',
+    description: 'Detailed PC hardware specs (CPU, RAM, GPU, storage). Includes detected VRAM when available.',
     category: 'system',
     input_schema: {
       type: 'object',
@@ -221,7 +242,7 @@ export const TOOL_SPECS: ToolSpec[] = [
   {
     id: 'media_control',
     title: 'MediaControlTool',
-    description: 'Control media playback (play/pause/stop/toggle/next/prev). play and pause check the OS media session when available and skip the key press if playback is already in the requested state; otherwise they fall back to a toggle. toggle always flips.',
+    description: 'Control media playback (play/pause/stop/toggle/next/prev). play and pause check the OS media session when available and skip the key press if playback is already in the requested state; unknown playback state returns an error. toggle always flips.',
     category: 'os',
     input_schema: {
       type: 'object',
@@ -267,6 +288,7 @@ export const TOOL_SPECS: ToolSpec[] = [
       properties: {
         x: { type: 'number', description: 'Left edge in absolute desktop pixels' },
         y: { type: 'number', description: 'Top edge in absolute desktop pixels' },
+        max_edge: {type:'integer', minimum:256, maximum:1568},
         w: { type: 'number', description: 'Region width, 1..=8192' },
         h: { type: 'number', description: 'Region height, 1..=8192' },
         monitor: { type: 'number', description: 'Monitor index (0 = primary)' },
@@ -311,8 +333,7 @@ function actionNeedsApproval(key: string): boolean {
 }
 export function isToolAdvertised(name: string, enabledIds: string[]): boolean {
   if (!name) return false;
-  if (enabledIds.includes(name)) return true;
-  return externalToolsEnabled() && externalTools.some((t) => t.name === name);
+  return enabledIds.includes(name) && (!!ownSpec(name) || (externalToolsEnabled() && isExternalTool(name)));
 }
 const APP_CONTROL_ACTIONS = ['launch', 'open', 'focus', 'terminate', 'list_apps', 'list_windows'] as const;
 export function appControlAction(args?: Record<string, unknown>): string {
@@ -325,7 +346,7 @@ export function isExternalTool(id: string): boolean {
 
 function externalToolsEnabled(): boolean {
   try {
-    return settingsStore.tools.enableToolCalling !== false;
+    return !!settingsStore.tools.enableToolCalling && !!settingsStore.tools.enableMcp;
   } catch {
     return false;
   }
@@ -336,6 +357,8 @@ export function hasEnabledExternalTools(): boolean {
 }
 
 export function callNeedsApproval(id: string, args?: Record<string, unknown>): boolean {
+  if (id==='browse_web'&&(String(args?.action).toLowerCase().trim()==='submit'||args?.form_index!==undefined||String(args?.method).toUpperCase()==='POST'))return true;
+  if (id === 'document_reader' || (id==='file_organizer' && String(args?.action).trim().toLowerCase()==='undo')) return true;
   if (isExternalTool(id)) return true;
   const level = toolPermissionLevel(id);
   if (level === 'ask' || level === 'deny') return true;
@@ -360,14 +383,23 @@ function coerceBoolFlag(v: unknown): boolean | undefined {
   if (v === undefined || v === null || v === '') return undefined;
   return isTruthyFlag(v);
 }
+const browsePages=new Map<string,{url:string;forms:Record<number,string>}>();
 export function describeToolCall(id: string, args?: Record<string, unknown>): string {
-  const spec = TOOL_SPEC_BY_ID[id];
-  const name = spec?.title || id;
+  const spec = ownSpec(id);
+  const name = spec?.title || externalTools.find(t=>t.name===id)?.displayName || id;
   if (!args || typeof args !== 'object') return name;
+  if(id==='document_reader')return name+' · '+String(args.path??'');
+  if(id==='browse_web' && args.action==='submit'){
+    let origin=String(args.session_id??'');
+    const page=browsePages.get(origin);
+    try{origin=new URL(String(page?.forms[Number(args.form_index)]??args.url??page?.url),page?.url).origin}catch{}
+    return name+' · '+origin+' · '+Object.keys(args.fields??{}).join(', ');
+  }
   const parts: string[] = [];
+  if(id==='file_organizer'&&args.action==='undo')return name+' · undo';
   for (const [k, v] of Object.entries(args)) {
     if (v === undefined || v === null || v === '') continue;
-    const text = typeof v === 'string' ? v : JSON.stringify(v);
+    const text = /authorization|token|password|secret|cookie|credential/i.test(k)?'•••':typeof v === 'string' ? v : JSON.stringify(v);
     parts.push(`${k}=${text.length > 80 ? `${text.slice(0, 77)}…` : text}`);
   }
   return parts.length ? `${name}: ${parts.join(', ')}` : name;
@@ -375,7 +407,7 @@ export function describeToolCall(id: string, args?: Record<string, unknown>): st
 
 
 export function isSafeTool(id: string): boolean {
-  const spec = TOOL_SPEC_BY_ID[id];
+  const spec = ownSpec(id);
   return !!spec && spec.requiresApproval !== true;
 }
 
@@ -383,7 +415,7 @@ export function isSafeTool(id: string): boolean {
 export function toOpenAIFunctions(enabledIds: string[]): OpenAIFunction[] {
   const out: OpenAIFunction[] = [];
   for (const id of enabledIds) {
-    const spec = TOOL_SPEC_BY_ID[id];
+    const spec = ownSpec(id);
     if (!spec) continue;
     out.push({ name: spec.id, description: spec.description, parameters: spec.input_schema });
   }
@@ -394,7 +426,7 @@ export function toOpenAIFunctions(enabledIds: string[]): OpenAIFunction[] {
 export function toAnthropicTools(enabledIds: string[]): AnthropicTool[] {
   const out: AnthropicTool[] = [];
   for (const id of enabledIds) {
-    const spec = TOOL_SPEC_BY_ID[id];
+    const spec = ownSpec(id);
     if (!spec) continue;
     out.push({ name: spec.id, description: spec.description, input_schema: spec.input_schema });
   }
@@ -407,6 +439,7 @@ export function toAnthropicToolsWithExternal(enabledIds: string[]): AnthropicToo
   if (!externalToolsEnabled()) return out;
   const names = new Set(out.map((t) => t.name));
   for (const t of externalTools) {
+    if (!enabledIds.includes(t.name)) continue;
     if (names.has(t.name) || ownSpec(t.name)) continue;
     names.add(t.name);
     out.push({
@@ -435,16 +468,30 @@ export function resolveEnabledTools(overrides?: EnabledToolsOverride): string[] 
 
 export interface ExecuteToolOptions {
 
+  manualWindowList?: boolean;
   approved?: boolean;
 }
 
+
+function showTool(id:string){
+  if(id==='avatar_action'||id==='point_at_screen'||!settingsStore.tools.enabledTools.avatar_action||
+    isToolDenied('avatar_action')||callNeedsApproval('avatar_action')||typeof BroadcastChannel==='undefined')return;
+  try{
+    const channel=new BroadcastChannel('sow-desktop-actions');
+    const toolToken=crypto.randomUUID();
+    channel.postMessage({toolToken,toolName:id});
+    return (outcome:boolean)=>{
+      try{channel.postMessage({toolToken,toolName:id,outcome})}catch{}finally{channel.close()}
+    };
+  }catch{return}
+}
 
 export async function executeTool(
   id: string,
   args: Record<string, unknown> = {},
   opts?: ExecuteToolOptions,
 ): Promise<Record<string, unknown>> {
-  const spec = TOOL_SPEC_BY_ID[id];
+  const spec = ownSpec(id);
   if (!spec) {
     const external = externalTools.find((t) => t.name === id);
     if (!external) return { error: `UNKNOWN_TOOL: ${id}` };
@@ -453,15 +500,21 @@ export async function executeTool(
     }
     if (!externalExecutor) return { error: 'MCP_UNREACHABLE: MCP client is not connected', tool: id };
     if (!opts?.approved) return { error: 'APPROVAL_REQUIRED', tool: id };
+    const finish=showTool(id);
+    let ok=false;
     try {
       const result = await externalExecutor(id, args);
+      if(!externalToolsEnabled()||!isExternalTool(id))return {error:'MCP_DISABLED',tool:id};
+      const response=result as any;
+      ok=!response?.error&&!response?.isError&&response?.ok!==false;
       return { ok: true, tool: id, result };
     } catch (err: unknown) {
       const detail = err instanceof Error ? err.message : String(err);
       return { error: 'MCP_TOOL_ERROR', tool: id, detail: detail.slice(0, 300) };
-    }
+    }finally{finish?.(ok)}
   }
-  if (isToolDenied(id)) {
+  const manual=opts?.manualWindowList && id==='app_control' && args.action==='list_windows';
+  if ((!manual && (!settingsStore.tools.enableToolCalling || !settingsStore.tools.enabledTools?.[id])) || isToolDenied(id)) {
     return { error: `PERMISSION_DENIED: ${id} is turned off in Settings › Tools`, tool: id };
   }
 
@@ -477,8 +530,32 @@ export async function executeTool(
   if (callNeedsApproval(id, sanitized) && !opts?.approved) return { error: 'APPROVAL_REQUIRED', tool: id };
   const command = BACKEND_COMMAND_ALIASES[id] ?? id;
   const invokeArgs = normalizeInvokeArgs(id, sanitized);
+  const finish=manual?undefined:showTool(id);
+  let ok=false;
   try {
-    const data = await invoke(command, invokeArgs);
+    const data = ['avatar_action','point_at_screen','notes_manager','document_reader'].includes(id)
+      ? await (await import('./companion-actions')).perform(id,sanitized)
+      : await invoke<any>(command, invokeArgs);
+    if(id==='browse_web'&&data?.final_url){
+      const session=String(invokeArgs.sessionId??'default');
+      data.session_id=session;
+      if(browsePages.size>=8)browsePages.delete(browsePages.keys().next().value!);
+      browsePages.set(session,{url:data.final_url,forms:Object.fromEntries((data.forms??[]).map((f:any)=>[f.index,f.action]))});
+    }
+    if (opts?.approved && ['read_clipboard','take_screenshot','capture_screen_region'].includes(id) && typeof window!=='undefined' && '__TAURI_INTERNALS__' in window) {
+      const {labels}=await import('../i18n/companion-tools');
+      const detail=id==='read_clipboard'?String(data).slice(0,320)+(String(data).length>320?'…':''):String(data.width)+' × '+data.height+' px';
+      const summary=labels[i18n.localeCode].send+'\n'+detail;
+      const approved=location.hash==='#companion'
+        ? await (await import('../stores/companion.svelte')).companionStore.requestToolApproval(id,{},summary)
+        : await (await import('../stores/dialog.svelte')).dialogStore.confirm(summary,i18n.t.chat.toolApprovalTitle);
+      if(!approved||!isCompanionToolAllowed(id))return {error:'USER_DENIED',tool:id};
+    }
+    if (id==='file_organizer' && Array.isArray(data?.moves)) {
+      const failed=data.moves.filter((m:any)=>m.error).length;
+      if(failed)return {error:'FILE_PARTIAL_FAILURE',tool:id,failed,moved:data.moves.filter((m:any)=>m.moved).length,result:data};
+    }
+    ok=!data?.error&&data?.ok!==false&&data?.success!==false;
     return { ok: true, tool: id, result: data };
   } catch (err: unknown) {
     const detail = (err instanceof Error ? err.message : String(err)) || '';
@@ -492,7 +569,7 @@ export async function executeTool(
 
     const code = detail.match(/^\s*([A-Z][A-Z0-9_]{2,})/)?.[1];
     return { error: code ?? `TOOL_FAILED: ${id}`, tool: id, detail: detail.slice(0, 300) };
-  }
+  }finally{finish?.(ok)}
 }
 
 
@@ -512,6 +589,7 @@ export function normalizeInvokeArgs(id: string, args: Record<string, unknown>): 
   const a = { ...(args || {}) };
   if (id === 'web_search') {
 
+    for(const k of ['searxngUrl','searxngPublic','searxng_url','searxng_public'])delete a[k];
     const rawQ = a.query ?? (a as any).q ?? (a as any).text;
     if (rawQ !== undefined && rawQ !== null) {
       const s = String(rawQ).trim();
@@ -557,7 +635,7 @@ export function normalizeInvokeArgs(id: string, args: Record<string, unknown>): 
     if (a.max_edge === null || (a as any).max_edge === '' || (typeof a.max_edge === 'number' && (!Number.isInteger(a.max_edge as number) || (a.max_edge as number) < 256 || (a.max_edge as number) > 1568))) delete a.max_edge;
   }
   if (id === 'capture_screen_region') {
-    for (const k of ['x', 'y', 'w', 'h', 'monitor']) {
+    for (const k of ['x', 'y', 'w', 'h', 'monitor', 'max_edge']) {
       if (typeof a[k] === 'string') {
         const s = (a[k] as string).trim();
         const n = s === '' ? NaN : Number(s);
@@ -611,7 +689,7 @@ export function normalizeInvokeArgs(id: string, args: Record<string, unknown>): 
       let u = (a.url as string).trim();
 
       if (u.startsWith('<') && u.endsWith('>')) u = u.slice(1, -1).trim();
-      u = u.replace(/[.,;)\]]+$/, '');
+
       a.url = u;
       if (!u) delete a.url;
     }
@@ -693,6 +771,11 @@ export function normalizeInvokeArgs(id: string, args: Record<string, unknown>): 
     if ((a as any).name !== undefined && typeof a.target === 'string') delete (a as any).name;
     if ((a as any).app !== undefined) delete (a as any).app;
   }
+  if(id==='browse_web'&&!a.session_id&&a.url)a.session_id=crypto.randomUUID();
+  for(const [key,dest] of Object.entries({link_index:'linkIndex',form_index:'formIndex',session_id:'sessionId',max_edge:'maxEdge'})){
+    delete a[dest];
+    if(a[key]!==undefined){a[dest]=a[key];delete a[key]}
+  }
   return a;
 }
 
@@ -713,6 +796,10 @@ export function validateToolArgs(id: string, rawArgs?: Record<string, unknown>):
     return Number.isFinite(n) ? n : null;
   };
   switch (id) {
+    case 'point_at_screen': return Number.isInteger(a.x)&&Number.isInteger(a.y)?null:'Expected x,y in desktop pixels';
+    case 'avatar_action': return activities.includes(String(a.action)) && (a.seconds===undefined || Number.isInteger(a.seconds)&&Number(a.seconds)>=2&&Number(a.seconds)<=60)?null:'Invalid avatar action or duration';
+    case 'document_reader': return text(a.path)&&(a.offset===undefined||Number.isSafeInteger(a.offset)&&Number(a.offset)>=0)?null:'Invalid path or offset';
+    case 'notes_manager': return ['list','read','create','update'].includes(text(a.action))?null:'Invalid notes action';
     case 'web_search':
       if (!text(a.query ?? a.q ?? (a as any).text)) return 'needs "query" — what to search for';
       return null;
@@ -729,6 +816,8 @@ export function validateToolArgs(id: string, rawArgs?: Record<string, unknown>):
       if (action && !['open', 'follow', 'submit', 'download'].includes(action)) {
         return 'browse_web: unknown action (expected open|follow|submit|download)';
       }
+      if ((hasLink && hasForm) || (action==='submit'&&hasLink) || (action==='follow'&&hasForm) || (hasUrl&&(hasLink||hasForm))) return 'Invalid link/form index for action';
+      if((hasLink||hasForm) && (action==='open'||action==='download'))return 'Unexpected index';
       if (hasUrl) return null;
 
       if ((action === 'follow' || action === 'submit' || action === '' || !action)) {
@@ -778,6 +867,7 @@ export function validateToolArgs(id: string, rawArgs?: Record<string, unknown>):
     }
     case 'file_organizer': {
       const action = text(a.action).toLowerCase();
+      if(action==='undo')return null;
       const valid = ['list', 'search', 'organize'];
       if (!action) return 'needs "action" (list|search|organize)';
       if (!valid.includes(action)) return `file_organizer: unknown action "${action}" (expected list|search|organize)`;
@@ -791,6 +881,7 @@ export function validateToolArgs(id: string, rawArgs?: Record<string, unknown>):
       return null;
     }
     case 'capture_screen_region': {
+      if(a.max_edge!==undefined && (!Number.isInteger(num(a.max_edge))||Number(a.max_edge)<256||Number(a.max_edge)>1568))return 'Invalid max_edge';
       const x = num(a.x);
       const y = num(a.y);
       const w = num(a.w);
@@ -855,6 +946,7 @@ export interface ToolCall {
 }
 
 export interface ExternalTool {
+  displayName?:string;
   name: string;
   description?: string;
   input_schema?: Record<string, unknown>;
@@ -896,6 +988,7 @@ export function toOpenAIFunctionsWithExternal(enabledIds: string[]): OpenAIFunct
   const native = toOpenAIFunctions(enabledIds);
   if (!externalToolsEnabled()) return native;
   for (const t of externalTools) {
+    if (!enabledIds.includes(t.name)) continue;
     if (ownSpec(t.name)) continue;
     if (!native.some((f) => f.name === t.name)) native.push(externalToOpenAI(t));
   }
@@ -1126,7 +1219,7 @@ export function isCompanionToolAllowed(name: string): boolean {
   }
 
 
-  if (externalTools.some((t) => t.name === name)) return true;
+  if (isExternalTool(name)) return externalToolsEnabled();
   const spec = ownSpec(name);
   if (!spec) return false;
   try {

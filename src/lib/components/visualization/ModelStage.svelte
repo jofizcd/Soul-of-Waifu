@@ -89,8 +89,7 @@
   export async function playMotion(group: string, index = 0): Promise<boolean> {
     try {
       if (vrmRef) {
-        await vrmRef.playEmotionAnimation(group);
-        return true;
+        return !!(await vrmRef.playEmotionAnimation(group));
       }
       if (showSowlive && sowliveRef?.playMotion) {
         return await sowliveRef.playMotion(group, index);
@@ -102,6 +101,9 @@
     try {
       if (showSowlive) sowliveRef?.stopMotion?.(id);
     } catch {}
+  }
+  export function listMotionClips():string[]{
+    return sowliveRef?.listMotions?.()??[];
   }
   export function listMotionGroups(): string[] {
     try {
@@ -143,7 +145,7 @@
   let lastPokeAt = 0;
   let paramPulseRemove: (() => void) | null = null;
   let directorRuntime = createDirectorRuntime();
-  export function direct(messages: Array<{ sender: string; emotion?: string; text?: string; timestamp?: number }>): DirectorDecision | null {
+  export function direct(messages: Array<{ sender: string; emotion?: string; text?: string; timestamp?: number }>, animation?:string): DirectorDecision | null {
     try {
       if (!vrmRef && (!showSowlive || !sowliveRef)) return null;
       const input = buildDirectorInput(messages, Date.now(), lastPokeAt);
@@ -152,7 +154,7 @@
       directorRuntime = planned.runtime;
       const decision = planned.plan;
       if (showVrm && vrmRef) {
-        void vrmRef.directText(messages.at(-1)?.text || '',decision.motion);
+        void vrmRef.directText(messages.at(-1)?.text || '',decision.motion,animation);
         return decision;
       }
       if (decision.poke) lastPokeAt = Date.now();

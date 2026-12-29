@@ -36,6 +36,8 @@
       ? (syncFocusActive === true && syncFocusLabel ? syncFocusLabel : companionFocus.remainingLabel())
       : t.overlay.stateOff
   );
+  let cloudVoice=$state(false),quickVoice=$state(false);
+  let desktopMode=$state(''),pinned=$state(false);
   const char = $derived(syncChar || companionStore.activeCharacter || null);
   const charAvatar = $derived(resolveAvatarUrl((char as any)?.avatar));
   const visual = $derived(resolveVisualMode(char));
@@ -142,6 +144,10 @@
     if (typeof payload.textChat === 'boolean') {
       textChatActive = payload.textChat;
     }
+    cloudVoice=!!payload.cloudVoice;
+    quickVoice=!!payload.quickVoice;
+    desktopMode=payload.desktopMode||'';
+    pinned=!!payload.pinned;
     if (payload.char && typeof payload.char === 'object') {
       syncChar = payload.char;
     }
@@ -169,7 +175,7 @@
     }
   }
   function keepMenuOpen(action: string): boolean {
-    return action.startsWith('preset:')
+    return action.startsWith('motion:') || action.startsWith('preset:')
       || action.startsWith('size:')
       || action.startsWith('vision.')
       || action.startsWith('focus.')
@@ -415,6 +421,7 @@
       semanticVisionEnabled={petPrefs.semanticVisionEnabled}
           remoteVisionEnabled={petPrefs.remoteVisionEnabled}
       telemetryEnabled={petPrefs.telemetryEnabled !== false}
+      {desktopMode} {pinned} {cloudVoice} {quickVoice}
       eyeTracking={petPrefs.eyeTracking}
       clickThrough={syncClickThrough}
       alwaysOnTop={syncAlwaysOnTop}

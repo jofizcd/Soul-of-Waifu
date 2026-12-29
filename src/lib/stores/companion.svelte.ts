@@ -1,3 +1,4 @@
+import { sow_toast } from './toast.svelte';
 import { formatMemoryHit } from '../utils/memory-hit';
 function desktopSpeech(value: string): string {
   return value.split(/(\x60{3}[\s\S]*?(?:\x60{3}|$)|\x60[^\x60\n]*\x60)/g).map((part, i) => i % 2 ? part : part
@@ -9,7 +10,7 @@ function desktopSpeech(value: string): string {
 }
 
 function visibleCompanionText(value: string) {
-  return value.replace(/\[\s*(?:\/?(?:take[_ ]?)?screenshot(?:[_ ]?tool)?|capture_screen_region)(?:\s*[:(][^\]\n]*)?\s*\]/gi, '')
+  return companionReply(value).text.replace(/\[\s*(?:\/?(?:take[_ ]?)?screenshot(?:[_ ]?tool)?|capture_screen_region)(?:\s*[:(][^\]\n]*)?\s*\]/gi, '')
     .replace(/\[\s*([a-z_]*)$/i, (part, token: string) =>
       ['takescreenshottool', 'screenshottool', 'take_screenshot', 'capture_screen_region'].some(name => name.startsWith(token.toLowerCase())) ? '' : part)
     .replace(/^\s*(?:take_screenshot|(?:Take)?ScreenshotTool|capture_screen_region)(?:\(\))?\s*$/im, '')
@@ -33,8 +34,11 @@ import { charactersStore, compareShardMessages, isUsableShardName } from './char
 import { chatStore } from './chat.svelte';
 import { settingsStore } from './settings.svelte';
 import { tokenStore } from './tokens.svelte';
-import { vadGates, CALL_VAD_FRAME_MS } from '../utils/call-vad';
-import { ttsStore } from './tts.svelte';
+import { rmsFromPcm, CALL_VAD_FRAME_MS } from '../utils/call-vad';
+import { ttsStore,filterVoicingText } from './tts.svelte';
+import { hasEnabledExternalTools } from '../tools/registry';
+import { livePhrases } from '../utils/tts-chunks';
+import { companionReply, SpeechTrace, cloudTranscript, preparePhrase } from '../utils/companion-audio';
 import { buildSpeakParams } from '../utils/tts-model-registry';
 import { stripReasoningForPrompt } from '../utils/reasoning-tags';
 import { i18n } from '../i18n/translations.svelte';
@@ -67,6 +71,7 @@ import { detectOrderedToolDirective, requestsScreenView } from '../i18n/companio
 import type { ProviderSettingsSnapshot } from '../api/chat-client';
 import {
   chatSendWithTools,
+  shouldUseToolLoop,
   resolveChatProvider as resolveChatProviderFromNames,
   isVisionRejected,
   resolveActiveProvider,
@@ -1020,6 +1025,8 @@ export class CompanionStore {
   alwaysOnTop = $state<boolean>(true);
   speechBubbleText = $state<string>('');
 
+  motionSeq=$state(0);
+  motionHint='';
   voiceLine = $state<string>('');
 
   voiceSeq = $state<number>(0);
@@ -1030,7 +1037,8 @@ export class CompanionStore {
 
 
 
-  private speechQueue: Array<{ text: string; emotion?: CompanionMood | string; energyCost: number; origin: 'companion_dialogue' | 'companion_output' | 'companion_screen_output' }> = [];
+  voiceTrace?:SpeechTrace;
+  private speechQueue: Array<{ animation?:string;trace?:SpeechTrace; text: string; emotion?: CompanionMood | string; energyCost: number; origin: 'companion_dialogue' | 'companion_output' | 'companion_screen_output' }> = [];
   private speechPumpTimer: ReturnType<typeof setTimeout> | null = null;
 
   private speechActiveLine = false;
@@ -2098,15 +2106,20 @@ export class CompanionStore {
   private captureTap: CaptureTap | null = null;
   private micSampleRate = 48000;
   private segmentStartSample: number | null = null;
+  cloudVoice=$state(false);
+  quickVoice=$state(false);
+  private draftStt?:Promise<Awaited<ReturnType<typeof cloudTranscript>>|null>;
+  private drafting=false;
   private sttBusy = false;
   private voiceParts: string[] = [];
-  private pendingVoiceSegments: { samples: Float32Array; parts: string[]; final: boolean }[] = [];
+  private pendingVoiceSegments: { samples: Float32Array; parts: string[]; final: boolean; trace:SpeechTrace;draft?:Promise<Awaited<ReturnType<typeof cloudTranscript>>|null> }[] = [];
 
   private micGeneration = 0;
   private noiseFloor = 0.01;
   private readonly gate = new InterruptionGate();
   private readonly endpoint = new SpeechEndpoint();
-  private speechActive = false;
+  private speechActive = $state(false);
+  get userSpeaking(){return this.speechActive}
   private sttErrorNotified = false;
 
   private static readonly VAD_SPEECH_RMS = 0.02;
@@ -2157,7 +2170,7 @@ export class CompanionStore {
     this.voiceStarting = true;
     try {
       await this.refreshSettings();
-      if (isTauri()) {
+      if (isTauri() && !this.cloudVoice) {
         try {
           const { sttListModels } = await import('../ipc');
           const packs = await sttListModels();
@@ -2186,10 +2199,14 @@ export class CompanionStore {
         this.teardownPetMic();
         return 'busy';
       }
+      if(!this.cloudVoice)void invoke('companion_warm',{pack:this.sttEngineChoice}).catch(()=>{});
       this.voiceOn = true;
       this.voiceState = 'listening';
       companionStorage.set(PET_VOICE_FLAG_KEY, 'on');
-      appLogger.info('companion', 'Pet voice listening started.');
+      const mode=companionWake.get(this.activeCharacter?.name||'').mode;
+      appLogger.info('companion', 'Pet voice listening started: '+mode);
+      const hints=i18n.pick(ruCompanion,enCompanion).overlay;
+      if(mode!=='always')sow_toast(mode==='name-only'?hints.wakeHintNormal:hints.wakeHintOnCall,'Soul Companion','info',4500);
       return 'ok';
     } finally {
       this.voiceStarting = false;
@@ -2214,6 +2231,7 @@ export class CompanionStore {
     this.speechFrames = 0;
     this.pcmRing = null;
     this.segmentStartSample = null;
+    this.draftStt=undefined;
     this.pendingVoiceSegments = [];
     this.voiceParts = [];
     this.sttBusy = false;
@@ -2251,12 +2269,7 @@ export class CompanionStore {
 
   bargeInVoice(): void {
     if (!this.voiceOn) return;
-    this.voiceTurn++;
     this.onInterruptedByUser();
-    void ttsStore.stop();
-    if (this.speechBubbleText) this.speechBubbleText = '';
-
-    this.clearSpeechQueue();
     this.voiceState = 'listening';
     this.speechActive = false;
     this.gate.reset();
@@ -2306,9 +2319,13 @@ export class CompanionStore {
       }
       this.micSampleRate = this.audioCtx.sampleRate || 48000;
       await this.attachPetPcmTap(stream);
+      if(!this.captureTap || this.audioCtx.state!=='running'){
+        this.teardownPetMic();
+        return false;
+      }
       const src = this.audioCtx.createMediaStreamSource(stream);
       const analyser = this.audioCtx.createAnalyser();
-      analyser.fftSize = 512;
+      analyser.fftSize = 2048;
       src.connect(analyser);
       this.analyser = analyser;
       this.startPetVadLoop();
@@ -2340,18 +2357,14 @@ export class CompanionStore {
     this.gate.reset();
     if (this.vadInterval) clearInterval(this.vadInterval);
     if (!this.analyser) return;
-    const buf = new Uint8Array(this.analyser.fftSize);
+    this.noiseFloor=.004;
+    const buf = new Float32Array(this.analyser.fftSize);
     this.vadInterval = setInterval(() => {
       if (!this.analyser || !this.voiceOn) return;
-      this.analyser.getByteTimeDomainData(buf);
-      let sum = 0;
-      for (let i = 0; i < buf.length; i++) {
-        const v = (buf[i] - 128) / 128;
-        sum += v * v;
-      }
-      const rms = Math.sqrt(sum / buf.length);
+      this.analyser.getFloatTimeDomainData(buf);
+      const rms = rmsFromPcm(buf);
 
-      if (ttsStore.speakingMessageId) {
+      if (ttsStore.speakingMessageId && !(ttsStore.awaitingFirstSound && settingsStore.system.voiceConfig.interrupt)) {
         this.speechFrames = 0;
         this.speechActive = false;
         if (!settingsStore.system.voiceConfig.interrupt) {
@@ -2371,12 +2384,16 @@ export class CompanionStore {
       this.gate.reset();
       if (this.voiceState !== 'listening') return;
 
-      if (!this.speechActive) this.noiseFloor = Math.max(0.005, Math.min(0.04, this.noiseFloor * 0.95 + rms * 0.05));
-      const { speech: speechGate, silence: silenceGate } = vadGates(this.noiseFloor);
+      const speechGate = Math.max(.009, this.noiseFloor * 2.2);
+      const silenceGate = Math.max(.005, this.noiseFloor * 1.45);
+      if (!this.speechActive && !this.speechFrames && rms < speechGate) {
+        this.noiseFloor = Math.max(.002, Math.min(.04, this.noiseFloor*.96 + rms*.04));
+      }
       if (!this.speechActive) {
         this.speechFrames = rms > speechGate ? this.speechFrames + 1 : 0;
         if (this.speechFrames >= CompanionStore.VAD_SPEECH_FRAMES) {
           this.speechFrames = 0;
+          if(ttsStore.awaitingFirstSound && settingsStore.system.voiceConfig.interrupt)this.bargeInVoice();
           this.speechActive = true;
           this.endpoint.begin(rms);
           this.cancelVisionRequest();
@@ -2385,7 +2402,15 @@ export class CompanionStore {
         }
         return;
       }
-      const trailing = this.endpoint.update(rms, speechGate, silenceGate, settingsStore.system.voiceConfig.silence);
+      const base=settingsStore.system.voiceConfig.silence;
+      const trailing = this.endpoint.update(rms, speechGate, silenceGate, this.quickVoice?Math.min(base,550):base);
+      if(rms>silenceGate)this.draftStt=undefined;
+      if(!trailing && this.quickVoice && !this.cloudVoice && !this.drafting && !this.draftStt && !this.sttBusy && this.endpoint.quietMs>=300 && this.pcmRing && this.segmentStartSample!==null){
+        const samples=this.pcmRing.slice(this.segmentStartSample,this.pcmRing.totalWritten);
+        const rate=this.micSampleRate,engine=this.sttEngineChoice;
+        this.drafting=true;
+        this.draftStt=import('../ipc').then(api=>api.sttTranscribePcm(samples,rate,engine)).catch(()=>null).finally(()=>{this.drafting=false});
+      }
       if (trailing) {
         this.speechActive = false;
         void this.finalizeVoiceSegment(trailing);
@@ -2409,6 +2434,8 @@ export class CompanionStore {
 
   private async finalizeVoiceSegment(silenceDurationMs: number): Promise<void> {
     const final = silenceDurationMs > 0;
+    const draft=this.draftStt;
+    this.draftStt=undefined;
     const parts = this.voiceParts;
     if (final) this.voiceParts = [];
     const ring = this.pcmRing;
@@ -2425,41 +2452,53 @@ export class CompanionStore {
     const minLen = (CompanionStore.STT_MIN_SEGMENT_MS * this.micSampleRate) / 1000;
     const samples = end - start < minLen ? new Float32Array() : ring.slice(start, end);
     if (!samples.length && !final) return;
-    const segment = { samples, parts, final };
+    const trace=new SpeechTrace(silenceDurationMs);
+    const segment = { samples, parts, final, trace, draft };
     if (this.sttBusy) {
       this.pendingVoiceSegments.push(segment);
-      if (this.pendingVoiceSegments.length > 4) {
-        this.pendingVoiceSegments.shift();
-        appLogger.warn('stt', 'Recognition queue full. Oldest segment discarded.');
+      if(this.pendingVoiceSegments.length>=12){
+        appLogger.warn('stt','Recognition overloaded, microphone paused');
+        sow_toast(i18n.pick(ruCompanion,enCompanion).overlay.speechOverflow,'Soul Companion','warning',7000);
+        this.stopVoice();
       }
       return;
     }
     await this.transcribeVoiceSamples(segment);
   }
 
-  private async transcribeVoiceSamples({ samples, parts, final }: { samples: Float32Array; parts: string[]; final: boolean }): Promise<void> {
+  private async transcribeVoiceSamples({ samples, parts, final, trace, draft }: { samples: Float32Array; parts: string[]; final: boolean; trace:SpeechTrace;draft?:Promise<Awaited<ReturnType<typeof cloudTranscript>>|null> }): Promise<void> {
     this.sttBusy = true;
     const source = this.pcmRing;
     try {
       const { sttTranscribePcm } = await import('../ipc');
-      const result = samples.length ? await sttTranscribePcm(
-        samples,
-        this.micSampleRate,
-        this.sttEngineChoice,
-      ) : null;
+      trace.mark('stt');
+      if(source!==this.pcmRing||!this.voiceOn)return;
+      const early = draft ? await draft : null;
+      if(source!==this.pcmRing || !this.voiceOn)return;
+      const result = !samples.length ? null : this.cloudVoice
+        ? await cloudTranscript(samples,this.micSampleRate,settingsStore.apiProviders.apiKeys['Open AI'])
+        : early?.hasSpeech && early.text.trim() ? early : await sttTranscribePcm(samples,this.micSampleRate,this.sttEngineChoice);
+      trace.mark('transcript');
       if (source !== this.pcmRing) return;
-      if (result?.engine && result.engine !== this.sttEngineChoice) {
+      if (!this.cloudVoice && result?.engine && result.engine !== this.sttEngineChoice) {
         settingsStore.setSttEngine(result.engine as any);
       }
       if (!this.voiceOn) return;
       const text = result?.hasSpeech ? result.text?.trim() : '';
       if (text) parts.push(text);
+      if (final) appLogger.info('stt', parts.length?'Transcript ready':'No speech recognized');
       if (!final || !parts.length) return;
       this.sttErrorNotified = false;
-      await this.onVoiceTranscript(parts.join(' '));
+      void this.onVoiceTranscript(parts.join(' '),trace).catch(()=>appLogger.warn('stt','Dialogue failed'));
     } catch (err: any) {
       const msg = err instanceof Error ? err.message : String(err);
-      appLogger.warn('companion', `local STT failed: ${msg}`);
+      if(source!==this.pcmRing)return;
+      appLogger.warn('companion','STT failed: '+msg);
+      if(this.cloudVoice){
+        sow_toast(msg,'OpenAI STT','warning',6000);
+        this.stopVoice();
+        return;
+      }
       const notInstalled =
         msg.startsWith('STT_NO_ENGINE') || msg.startsWith('STT_WEIGHTS_MISSING');
       if (notInstalled && !this.sttErrorNotified) {
@@ -2477,12 +2516,11 @@ export class CompanionStore {
   }
 
 
-  private async onVoiceTranscript(text: string): Promise<void> {
+  private async onVoiceTranscript(text: string,trace:SpeechTrace): Promise<void> {
     if (!this.voiceOn) return;
     if (!!ttsStore.speakingMessageId) this.bargeInVoice();
-    this.voiceState = 'processing';
-    await this.userSaid(text, { fromVoice: true });
-    if (this.voiceOn) this.voiceState = 'listening';
+    this.voiceState = 'listening';
+    await this.userSaid(text,{fromVoice:true,trace,mic:this.micGeneration});
   }
 
   private async executeScenario(entry: Parameters<typeof companionScenarios.run>[0]) {
@@ -2490,7 +2528,6 @@ export class CompanionStore {
     const result = await companionScenarios.run(entry, {
       signal,
       speak: (text) => { if (!signal.aborted) this.speakLine(text, 'warm'); },
-      approve: (summary) => signal.aborted ? Promise.resolve(false) : this.approveScenario(summary),
       onStep: (info) => {
         if (signal.aborted) return;
         const operation = describeToolCall(info.tool, info.args);
@@ -2502,10 +2539,6 @@ export class CompanionStore {
       },
     });
     return signal.aborted ? null : result;
-  }
-
-  private async approveScenario(summary: string): Promise<boolean> {
-    return await this.requestToolApproval('scenario', {}, summary);
   }
 
   async requestToolApproval(toolName: string, toolArgs: Record<string, any>, summary: string): Promise<boolean> {
@@ -3729,6 +3762,7 @@ export class CompanionStore {
     opts?: {
       screenshot?: { dataUrl: string; width?: number; height?: number };
       fromVoice?: boolean;
+      trace?:SpeechTrace;
       systemDirective?: string;
       ephemeralTurn?: boolean;
 
@@ -3755,6 +3789,10 @@ export class CompanionStore {
       this.turnAbortController?.abort();
     }
     const turnId = ++this.turnSeq;
+    const trace=opts?.trace??new SpeechTrace();
+    trace.mark('turn');
+    let prepared:ReturnType<typeof preparePhrase>|undefined;
+    const discard=()=>{prepared?.discard();prepared=undefined};
     let liveId = '';
     let liveSubmitted = false;
     const genAtEntry = this.sessionGeneration;
@@ -4100,33 +4138,44 @@ export class CompanionStore {
       this.thoughtBubbleText = '';
       let fullText = '';
       let fullThought = '';
-      const canStream = opts?.fromVoice && this.voiceOn && !opts?.suppressSpeech && !opts?.ephemeralTurn
-        && !creationMode && !includeScreenshot && !this.speechActiveLine && !this.speechQueue.length
-        && (!settingsStore.tools?.enableToolCalling || !allowedTools.length)
-        && settingsStore.system.ttsVoicingMode === 'Voice Everything'
-        && !document.hidden;
-      const pushSpeech = (value:string, final=false) => {
-        if (!canStream || signal.aborted || this.providerKey() !== providerKey) return;
-        if (!final && /<|\x60|\[|\{|\*/.test(value)) return;
-        const clean = extractEmotionTag(extractThinkingBlock(stripPartialStateTag(value)).cleanText).text;
-        const end = final ? clean.length : (clean.match(/^[\s\S]*[!?….](?=\s+\S)/u)?.[0].length ?? 0);
-        if (!end || (!final && /[<>{}\x60\[\]]/.test(clean.slice(0,end)))) return;
-        const safe = this.filterPrivacy(clean.slice(0,end));
-        const text = desktopSpeech(safe.sanitizedText);
-        if (!text || (!final && safe.isSensitive)) return;
-        if (!liveId) {
-          if (final || this.speechActiveLine || ttsStore.speakingMessageId) return;
-          const speak = buildSpeakParams(char);
-          if (!['Piper','Supertonic','Kokoro','Pocket TTS'].includes(speak.engine)) return;
-          const id = 'companion_live_' + crypto.randomUUID();
-          if (!ttsStore.beginLiveStream(char.name,id,{speak,volume:char.tts_volume??100,persist:false},s=>s)) return;
-          liveId = id;
-          this.speechActiveLine = true;
-          this.playingVoiceSeq = this.voiceSeq;
+      trace.mark('context');
+      const voicing=settingsStore.system.ttsVoicingMode;
+      const canStream = !opts?.suppressSpeech && !opts?.ephemeralTurn && !creationMode
+        && !this.speechActiveLine && !this.speechQueue.length && !document.hidden
+        && ['Voice Everything','Ignore Asterisks'].includes(voicing);
+      const hold=includeScreenshot || (shouldUseToolLoop(snapshot) && (allowedTools.length>0||hasEnabledExternalTools()));
+      const pushSpeech=(value:string,final=false)=>{
+        if(!canStream||signal.aborted||genAtEntry!==this.sessionGeneration||this.providerKey()!==providerKey)return;
+        if(!final && /<|\x60|\[|\{|\*/.test(value))return;
+        if(!final && value.trim())trace.mark('firstText');
+        const clean=desktopSpeech(extractEmotionTag(extractThinkingBlock(stripPartialStateTag(value)).cleanText).text);
+        const safe=this.filterPrivacy(clean);
+        if(!final && safe.isSensitive)return;
+        const text=filterVoicingText(safe.sanitizedText,voicing);
+        if(!text)return;
+        if(!liveId){
+          if(this.speechActiveLine||ttsStore.speakingMessageId||this.speechQueue.length||document.hidden)return;
+          const first=livePhrases(text,final,120,36).ready[0];
+          if(!first)return;
+          trace.mark('phrase');
+          const speak=buildSpeakParams(char);
+          if(!final && hold){
+            if(!prepared && ['Piper','Supertonic','Kokoro','Pocket TTS'].includes(speak.engine)){
+              trace.mark('prepare');
+              prepared=preparePhrase(first,speak);
+            }
+            return;
+          }
+          const id='companion_live_'+crypto.randomUUID();
+          if(!ttsStore.beginLiveStream(char.name,id,{speak,volume:char.tts_volume??100,persist:false,trace,prepared},s=>s))return;
+          prepared=undefined;
+          liveId=id;
+          this.speechActiveLine=true;
+          this.playingVoiceSeq=this.voiceSeq;
         }
-        if (ttsStore.ownsLiveStream(liveId)) ttsStore.pushLiveText(text);
+        if(ttsStore.ownsLiveStream(liveId))ttsStore.pushLiveText(text);
       };
-
+      trace.mark('request');
       let imageAccepted = includeScreenshot;
       const result = await (async () => {
         try {
@@ -4173,6 +4222,7 @@ export class CompanionStore {
                 return approved;
               },
               onToolCall: (call) => {
+                discard();
                 this.toolChainSteps += 1;
                 this.toolChainStep = this.toolChainSteps;
                 const args = (call.args as Record<string, any>) || {};
@@ -4212,6 +4262,7 @@ export class CompanionStore {
               const provider = resolveActiveProvider(snapshot);
               markVisionRejected(provider.method, provider.model);
             } catch {}
+            discard();
             imageAccepted = false;
             fullText = '';
             fullThought = '';
@@ -4236,6 +4287,7 @@ export class CompanionStore {
                 onText: (_d, full) => {
                   if (signal.aborted || genAtEntry !== this.sessionGeneration) return;
                   fullText = full;
+                  pushSpeech(desktopSpeech(visibleCompanionText(stripPartialStateTag(full))));
                   this.speechBubbleText = this.filterPrivacy(desktopSpeech(visibleCompanionText(stripPartialStateTag(full)))).sanitizedText;
                   this.voiceLine = this.speechBubbleText;
                 },
@@ -4256,6 +4308,7 @@ export class CompanionStore {
                   return approved;
                 },
                 onToolCall: (call) => {
+                discard();
                 this.toolChainSteps += 1;
                 this.toolChainStep = this.toolChainSteps;
                 const args = (call.args as Record<string, any>) || {};
@@ -4297,9 +4350,10 @@ export class CompanionStore {
         this.voiceLine = '';
         return;
       }
-      const speech = result.text || fullText;
+      const speech = result.text || (result.toolCalls?.length?'':fullText);
       let thought = result.thought || fullThought;
-      let cleanSpeech = visibleCompanionText(stripStateUpdateTags(speech));
+      const reply=companionReply(stripStateUpdateTags(speech));
+      let cleanSpeech = visibleCompanionText(reply.text);
       try {
         const reparsed = extractThinkingBlock(cleanSpeech);
         if (reparsed.thought && !thought.includes(reparsed.thought)) {
@@ -4338,13 +4392,20 @@ export class CompanionStore {
             this.thoughtBubbleText = '';
           }, 6000);
         } else {
-        const emoResolved = await chatStore.resolveEmotion(cleanSpeech);
+        trace.mark('confirmed');
+        const immediate=extractEmotionTag(cleanSpeech).emotion;
+        if(!immediate)void Promise.resolve().then(()=>chatStore.resolveEmotion(cleanSpeech)).then(result=>{
+          if(!result.emotion||signal.aborted||this.turnSeq!==turnId||genAtEntry!==this.sessionGeneration||this.providerKey()!==providerKey)return;
+          this.currentEmotion=result.emotion.toLowerCase();
+          const mapped=CANONICAL_TO_MOOD[this.currentEmotion];
+          if(mapped)this.setMoodHysteresis(mapped);
+        }).catch(()=>{});
         if (signal.aborted || genAtEntry !== this.sessionGeneration) return;
         if (this.providerKey() !== providerKey) {
           this.pushEvent('model changed during generation — stale reply dropped');
           return;
         }
-        const emotionToSet = (emoResolved.emotion || this.currentEmotion || 'neutral').toLowerCase();
+        const emotionToSet = (immediate || this.currentEmotion || 'neutral').toLowerCase();
         this.currentEmotion = emotionToSet;
         const mappedMood = CANONICAL_TO_MOOD[emotionToSet];
         if (mappedMood) {
@@ -4357,14 +4418,14 @@ export class CompanionStore {
         const hadScreenContext = imageAccepted || result.toolResults?.some((tool) =>
           ['take_screenshot', 'capture_screen_region'].includes(tool.name));
         const origin = hadScreenContext ? 'companion_screen_output' : opts?.ephemeralTurn ? 'companion_output' : 'companion_dialogue';
+        pushSpeech(cleanSpeech,true);
         if (liveId && ttsStore.ownsLiveStream(liveId)) {
-          pushSpeech(cleanSpeech,true);
-          this.emitSpeech(cleanSpeech,emotionToSet,0.015,origin,false);
+          this.emitSpeech(cleanSpeech,emotionToSet,0.015,origin,false,reply.animation);
           liveSubmitted = true;
           const seq = this.voiceSeq;
           void ttsStore.finishLiveStream({concat:false}).finally(()=>this.finishVoiceLine(seq));
         } else if (!liveId) {
-          this.enqueueTurnSpeech(cleanSpeech,emotionToSet,origin);
+          this.enqueueTurnSpeech(cleanSpeech,emotionToSet,origin,trace,reply.animation);
         }
         this.nudgeAffect(0.10, 0.05);
         this.syncSleepState();
@@ -4421,6 +4482,7 @@ export class CompanionStore {
 
 
 
+      discard();
       if (liveId && !liveSubmitted) {
         if (ttsStore.ownsLiveStream(liveId)) ttsStore.cancelLiveStream();
         this.finishVoiceLine(this.voiceSeq);
@@ -4540,21 +4602,23 @@ export class CompanionStore {
 
 
 
-  async userSaid(text: string, opts?: { fromVoice?: boolean }): Promise<void> {
+  async userSaid(text: string, opts?: { fromVoice?: boolean;trace?:SpeechTrace;mic?:number }): Promise<void> {
     const generation = this.sessionGeneration;
     if (this.sense.candidate) {
       this.voiceTurn += 1;
       this.sense = { ...this.sense, candidate: undefined };
       this.turnAbortController?.abort();
     }
+    opts={...opts,trace:opts?.trace??new SpeechTrace()};
     const run = this.userSaidQueue.then(() => {
+      if(opts?.mic!==undefined && opts.mic!==this.micGeneration)return;
       if (generation === this.sessionGeneration && this.sessionReady) return this.userSaidInner(text, opts);
     });
     this.userSaidQueue = run.catch(() => {});
     await run;
   }
 
-  private async userSaidInner(text: string, opts?: { fromVoice?: boolean }): Promise<void> {
+  private async userSaidInner(text: string, opts?: { fromVoice?: boolean;trace?:SpeechTrace;mic?:number }): Promise<void> {
     const clean = String(text || '').trim().slice(0, 500);
     if (!clean) return;
 
@@ -4568,6 +4632,7 @@ export class CompanionStore {
           if (cfg.mode !== 'always') {
             const check = companionWake.check(clean, charName);
             if (!check.addressed) {
+              appLogger.info('stt', 'Wake filter skipped speech: '+cfg.mode);
               this.pushEvent(`wake: ignored voice (not addressed, mode=${cfg.mode})`);
               return;
             }
@@ -5498,7 +5563,7 @@ export class CompanionStore {
 
 
 
-  private enqueueTurnSpeech(text: string, emotion: CompanionMood | string | undefined, origin: 'companion_dialogue' | 'companion_output' | 'companion_screen_output'): void {
+  private enqueueTurnSpeech(text: string, emotion: CompanionMood | string | undefined, origin: 'companion_dialogue' | 'companion_output' | 'companion_screen_output',trace?:SpeechTrace,animation?:string): void {
     const normalized = String(text || '').replace(/\s+/g, ' ').trim();
     if (!normalized) return;
     const now = Date.now();
@@ -5509,7 +5574,7 @@ export class CompanionStore {
       this.pushEvent('speech deduped (repeat turn line)');
       return;
     }
-    this.speechQueue.push({ text: normalized, emotion, energyCost: 0.015, origin });
+    this.speechQueue.push({ text: normalized, emotion, energyCost: 0.015, origin, trace, animation });
     this.pumpSpeech();
   }
 
@@ -5528,7 +5593,8 @@ export class CompanionStore {
     const next = this.speechQueue.shift();
     if (!next) return;
     this.speechActiveLine = true;
-    this.emitSpeech(next.text, next.emotion, next.energyCost, next.origin);
+    this.voiceTrace=next.trace;
+    this.emitSpeech(next.text, next.emotion, next.energyCost, next.origin,true,next.animation);
     this.armSpeechPump(this.speechDisplayMs(next.text));
   }
 
@@ -5567,7 +5633,7 @@ export class CompanionStore {
     this.speechPumpTimer = null;
   }
 
-  private emitSpeech(text: string, emotion: CompanionMood | string | undefined, energyCost: number, origin: string, notifyVoice = true): void {
+  private emitSpeech(text: string, emotion: CompanionMood | string | undefined, energyCost: number, origin: string, notifyVoice = true,animation=''): void {
     if (!this.sessionReady) return;
     const raw = String(text || '').trim();
     if (!raw) return;
@@ -5575,6 +5641,8 @@ export class CompanionStore {
     if (!screened.sanitizedText) return;
     this.speechBubbleText = screened.sanitizedText;
     this.voiceLine = screened.sanitizedText;
+    this.motionHint=animation;
+    this.motionSeq++;
     if (notifyVoice) this.voiceSeq++;
     this.lastSpokenText = screened.sanitizedText;
     this.lastSpokenAt = Date.now();

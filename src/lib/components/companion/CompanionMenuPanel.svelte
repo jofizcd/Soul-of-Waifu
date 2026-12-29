@@ -45,6 +45,10 @@
     semanticVisionEnabled?: boolean;
     remoteVisionEnabled?: boolean;
     telemetryEnabled?: boolean;
+    cloudVoice?:boolean;
+    quickVoice?:boolean;
+    desktopMode?:string;
+    pinned?:boolean;
     eyeTracking?: boolean;
     clickThrough?: boolean;
     alwaysOnTop?: boolean;
@@ -84,6 +88,8 @@
     semanticVisionEnabled = false,
     remoteVisionEnabled = false,
     telemetryEnabled = true,
+    cloudVoice=false,quickVoice=false,
+    desktopMode='',pinned=false,
     eyeTracking = false,
     clickThrough = false,
     alwaysOnTop = true,
@@ -137,6 +143,20 @@
     { id: 'window', label: t.overlay.menuWindowSettings, icon: MousePointer },
     { id: 'wake', label: t.view.wakeSectionTitle, icon: Ear },
   ]);
+  import {labels as toolLabels} from '../../i18n/companion-tools';
+  let motionSearch=$state('');
+  const favKey='sow.companion.favorite-motions';
+  const motionId=(g:string)=>g.split('|')[0];
+  let favorites=$state<string[]>([]);
+  try{
+    const saved=JSON.parse(localStorage.getItem(favKey)??'[]');
+    if(Array.isArray(saved))favorites=saved;
+  }catch{}
+  function favorite(g:string){
+    const id=motionId(g);
+    favorites=favorites.includes(id)?favorites.filter(k=>k!==id):[...favorites,id];
+    localStorage.setItem(favKey,JSON.stringify(favorites));
+  }
   let page = $state('home');
   let panel: HTMLElement | undefined = $state();
   let content: HTMLElement | undefined = $state();
@@ -147,6 +167,7 @@
   );
 
   async function navigate(next: string, restore?: string) {
+    if(next==='motions')motionSearch='';
     page = next;
     await tick();
     if (!content?.isConnected) return;
@@ -269,6 +290,15 @@
       <button type="button" class="menu-command menu-primary" aria-pressed={textChatActive} title={t.overlay.menuTextChatHint} onclick={() => act('textChat')}>
         <Keyboard size={16} /><span>{textChatActive ? t.overlay.textChatDisable : t.overlay.menuWrite}</span>
       </button>
+      <button type="button" class="menu-command" aria-pressed={voiceOn} onclick={()=>act('mic')}>
+        <Mic size={16}/><span>{voiceOn?t.overlay.micDisable:t.overlay.micEnable}</span>
+        {@render switchControl(voiceOn)}
+      </button>
+      {#if desktopMode}
+        <button type="button" class="menu-command" onclick={()=>act('desktop.sit')}>
+          <Pin size={16}/><span>{t.overlay.sitHere}</span>
+        </button>
+      {/if}
       <button type="button" class="menu-command" disabled={thinking} title={t.overlay.saySomething} onclick={() => act('say')}>
         <MessageCircle size={16} /><span>{t.overlay.saySomething}</span>
       </button>
@@ -319,6 +349,15 @@
               <span class="block break-words text-[12px] font-semibold leading-snug">{t.overlay.voiceBtn}</span>
             </span>
             {@render switchControl(voiceOn)}
+          </button>
+          <div class="px-2 py-1 text-xs text-zinc-400">{t.overlay.speechRecognition}</div>
+          <button type="button" class="menu-toggle-row" onclick={()=>act('speech.quick')}>
+            <span class="flex-1 text-left text-xs">{t.overlay.quickVoice}</span>
+            {@render switchControl(quickVoice)}
+          </button>
+          <button type="button" class="menu-toggle-row" onclick={()=>act('speech.cloud')}>
+            <span class="flex-1 text-left text-xs">{t.overlay.cloudVoice}</span>
+            {@render switchControl(cloudVoice)}
           </button>
           <button
             type="button"
@@ -563,6 +602,19 @@
           {/each}
         </div>
         <div class="mt-2 flex flex-col gap-0.5">
+          {#if desktopMode}
+            <div class="px-2 py-1 text-xs text-zinc-400">{t.overlay.vrmMovement}</div>
+            {#each ['fixed','casual','free'] as key,i}
+              <button type="button" class="menu-toggle-row {desktopMode===key?'menu-row-on':''}" onclick={()=>act('desktop.'+key)}>
+                <span class="flex-1 text-left text-xs">{t.overlay.vrmModes[i]}</span>
+                {desktopMode===key?'✓':''}
+              </button>
+            {/each}
+            <button type="button" class="menu-toggle-row" onclick={()=>act('desktop.pin')}>
+              <span class="flex-1 text-left text-xs">{t.overlay.pinVrm}</span>
+              {@render switchControl(pinned)}
+            </button>
+          {/if}
           <button
             type="button"
             role="switch"
@@ -653,15 +705,19 @@
 
     {:else if page === 'motions' && motionGroups.length > 0}
       <section aria-label={t.overlay.animations} class="menu-card">
+        <input bind:value={motionSearch} placeholder={toolLabels[i18n.localeCode].search} class="w-full text-xs p-2 mb-2 rounded-lg bg-white/10" />
         <div class="flex flex-wrap gap-1.5">
-          {#each motionGroups as group}
+          {#each motionGroups.filter(g=>g.toLowerCase().includes(motionSearch.trim().toLowerCase())).sort((a,b)=>Number(favorites.includes(motionId(b)))-Number(favorites.includes(motionId(a)))) as group}
+            <div class="flex max-w-full items-center">
+            <button type="button" class="px-1 text-amber-300" aria-label={toolLabels[i18n.localeCode].favorite} aria-pressed={favorites.includes(motionId(group))} onclick={()=>favorite(group)}>{favorites.includes(motionId(group))?'★':'☆'}</button>
             <button
               type="button"
               onclick={() => act('motion:' + group)}
               class="max-w-full break-words rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 font-mono text-[11px] leading-snug text-zinc-200 transition-colors hover:bg-white/[0.12] cursor-pointer"
             >
-              {group}
+              {group.startsWith('@') ? group.split('|')[1] : group}
             </button>
+            </div>
           {/each}
         </div>
       </section>
@@ -776,7 +832,7 @@
     cursor: pointer;
   }
   .menu-command { width: 100%; }
-  .menu-command > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .menu-command > span:not(.menu-switch) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .menu-command > small { font-variant-numeric: tabular-nums; color: #c3c3c3; }
   .menu-command :global(svg), .menu-back :global(svg) { flex-shrink: 0; color: #aaa; }
   .menu-primary, .menu-command[aria-pressed='true'] { background: #303030; }
@@ -864,6 +920,8 @@
     color: #d4d4d8;
   }
   .menu-switch {
+    display: block;
+    box-sizing: border-box;
     position: relative;
     flex: none;
     width: 29px;

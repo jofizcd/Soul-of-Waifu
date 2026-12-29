@@ -10,10 +10,11 @@
   import { companionFocus } from '../../stores/companion-focus.svelte';
   import { COMPANION_MAX_TOOL_STEPS } from '../../agents/companion-brain';
   import { settingsStore } from '../../stores/settings.svelte';
+  import { SpeechTrace } from "../../utils/companion-audio";
   import { ttsStore, filterVoicingText } from '../../stores/tts.svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { listen, emit } from '@tauri-apps/api/event';
-  import { LogicalPosition, LogicalSize } from '@tauri-apps/api/dpi';
+  import { PhysicalPosition, LogicalPosition, LogicalSize } from '@tauri-apps/api/dpi';
   import CompanionHud from './hud/CompanionHud.svelte';
   import CompanionMenuPanel from './CompanionMenuPanel.svelte';
   import CompanionSubtitles from './CompanionSubtitles.svelte';
@@ -37,7 +38,7 @@
   import ModelStage from '../visualization/ModelStage.svelte';
   import { resolveVisualMode } from '../../utils/visual-mode';
   import { resolveSowEmotion } from '../../avatar/emotion';
-  import { buildSpeakParams } from '../../utils/tts-model-registry';
+  import { buildSpeakParams, packForVoice, normalizeTtsEngine } from '../../utils/tts-model-registry';
   import { isTauri } from '../../ipc';
   import { COMPANION_CHAR_STASH_KEY } from '../../stores/companion.svelte';
   const t = $derived(i18n.pick(ruCompanion, enCompanion));
@@ -61,6 +62,14 @@
   }
   let { onClose }: Props = $props();
   const char = $derived(companionStore.activeCharacter || null);
+  $effect(()=>{
+    if(!char||!isTauri())return;
+    const voice=String(char.voice_type||'');
+    const pack=packForVoice(normalizeTtsEngine(char.current_text_to_speech),voice);
+    if(!pack)return;
+    const timer=setTimeout(()=>void invoke('companion_warm',{pack,voice}).catch(()=>{}),500);
+    return ()=>clearTimeout(timer);
+  });
   const charAvatar = $derived(resolveAvatarUrl((char as any)?.avatar));
   const visual = $derived(resolveVisualMode(char));
   const show3d = $derived(visual.kind === 'sowlive' || visual.kind === 'vrm');
@@ -130,11 +139,11 @@
     if (!c || !text.trim()) return;
     const spoken = stripSpokenActions(text);
     if (!spoken) return;
-    await companionStore.refreshSettings();
     if (companionStore.activeCharacter !== c) return;
     const sys: any = (settingsStore as any)?.system;
     try {
       const opts = {
+        trace:seq!==undefined?(companionStore.voiceTrace??new SpeechTrace()):undefined,
         voiceType: c.voice_type || c.voice,
         mode: sys?.ttsVoicingMode || 'Voice Everything',
         customRegex: sys?.ttsCustomRegex || '',
@@ -344,6 +353,9 @@
 
   function buildMenuSyncPayload() {
     return {
+      cloudVoice:companionStore.cloudVoice,quickVoice:companionStore.quickVoice,
+      desktopMode:visual.kind==="vrm"?(localStorage.getItem(modeKey)||"casual"):"",
+      pinned:localStorage.getItem(pinKey)==="1",
       motions: motionGroups,
       chatLabel: companionStore.sessionChatLabel,
       textChat,
@@ -372,6 +384,7 @@
     e.preventDefault();
     e.stopPropagation();
     hideMenuNow();
+    desktop?.pause();
     if (isTauri()) {
       try {
         const payload = buildMenuSyncPayload();
@@ -461,7 +474,11 @@
   async function refreshMotionGroups() {
     try {
       const groups = stageRef?.listMotionGroups?.() ?? [];
-      motionGroups = Array.isArray(groups) ? groups.filter((g: unknown) => typeof g === 'string').slice(0, 12) : [];
+      const clips:string[] = Array.isArray(groups) ? groups.filter((g: unknown) => typeof g === 'string') : [];
+      if(visual.kind==='vrm'){
+        const labels=toolLabels[i18n.localeCode].activities;
+        motionGroups=[...labels.map((label,i)=>'@'+actions[i]+'|'+label),...clips];
+      }else motionGroups=[...new Set<string>([...clips,...(stageRef?.listMotionClips?.()??[])])];
     } catch {
       motionGroups = [];
     }
@@ -482,6 +499,32 @@
     lastActionName = id;
     lastActionTime = now;
     switch (id) {
+      case 'speech.quick':
+        companionStore.quickVoice=!companionStore.quickVoice;
+        break;
+      case 'speech.cloud':{
+        const cloud=!companionStore.cloudVoice;
+        if(cloud&&!settingsStore.apiProviders.apiKeys['Open AI']?.trim()){
+          companionStore.speechBubbleText=t.overlay.cloudKey;
+          break;
+        }
+        if(cloud&&!window.confirm(t.overlay.cloudConfirm))break;
+        if(companionStore.voiceOn)companionStore.stopVoice();
+        companionStore.cloudVoice=cloud;
+        companionStore.speechBubbleText=t.overlay.startMicrophone;
+        break;
+      }
+      case 'desktop.sit':
+        desktop?.sit();
+        break;
+      case 'desktop.fixed':
+      case 'desktop.casual':
+      case 'desktop.free':
+      case 'desktop.pin':
+        if(id==='desktop.pin')localStorage.setItem(pinKey,localStorage.getItem(pinKey)==='1'?'0':'1');
+        else localStorage.setItem(modeKey,id.slice(8));
+        desktop?.configure();
+        break;
       case 'say':
         await companionStore.speakNow();
         break;
@@ -642,7 +685,10 @@
         companionStore.stopFocusSession();
         break;
       default:
-        if (id.startsWith('motion:')) {
+        if(id.startsWith('motion:@')&&actions.includes(id.slice(8).split('|')[0])){
+          marker=null;
+          desktop?.perform(id.slice(8).split('|')[0],12,0,0);
+        } else if (id.startsWith('motion:')) {
           await companionStore.runMotion(id.slice('motion:'.length), 0);
         } else if (id.startsWith('wake.save:')) {
 
@@ -681,7 +727,7 @@
         await emit('companion_menu_sync', buildMenuSyncPayload());
       } catch {}
     }
-    const keepOpen = id.startsWith('preset:')
+    const keepOpen = id.startsWith('motion:') || id.startsWith('preset:')
       || id.startsWith('size:')
       || id.startsWith('vision.')
       || id.startsWith('focus.')
@@ -697,13 +743,14 @@
   let stageRef: any = $state(null);
   let lastVoicedMotionSeq = 0;
   $effect(() => {
-    const seq = companionStore.voiceSeq;
+    const seq = companionStore.motionSeq;
     if (seq > lastVoicedMotionSeq && stageRef) {
       lastVoicedMotionSeq = seq;
       const emo = overlayEmotion || 'neutral';
       if (visual.kind === 'sowlive') return;
       const motion = resolveSowEmotion(emo).motion || 'nod';
-      void stageRef.playMotion(motion);
+      if(visual.kind==='vrm')stageRef.direct([{sender:'character',emotion:emo,text:companionStore.voiceLine,timestamp:Date.now()}],companionStore.motionHint);
+      else void stageRef.playMotion(motion);
     }
   });
   async function ambientTick() {
@@ -724,10 +771,73 @@
   }
   let suppressClickUntil = 0;
   let wheelSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  import {life} from '../visualization/desktop-life';
+  import { avatar } from '../visualization/desktop-avatar';
+  import { desktopMotion,modeKey,pinKey } from '../visualization/desktop-motion';
+  $effect(()=>{
+    life.processing=companionStore.thinking||companionStore.voiceState==='processing'||!!ttsStore.synthesizingMessageId;
+    if(!ttsStore.speakingMessageId)life.speaking=false;
+    avatar.listening=companionStore.userSpeaking;
+    avatar.sleeping=companionStore.isSleeping;
+    avatar.tired=companionStore.isDrowsy;
+  });
+  import {labels as toolLabels} from '../../i18n/companion-tools';
+  import {channelName} from '../../tools/companion-actions';
+  const actions=['read','tea','phone','laptop','draw','music','stretch','wave','shrug','cross_arms','stop'];
+  let marker=$state<{x:number;y:number}|null>(null);
+  let desktop:ReturnType<typeof desktopMotion>|undefined;
+  $effect(()=>{
+    if(visual.kind!=='vrm'||stageStatus!=='ready'||!isTauri())return;
+    const owner=char?.name;
+    if(!owner)return;
+    life.mount(owner,localStorage.getItem(modeKey)!=='fixed'&&localStorage.getItem(pinKey)!=='1');
+    const saveActivity=()=>life.save();
+    window.addEventListener('pagehide',saveActivity);
+    ttsStore.onSpokenPart=text=>{life.speaking=true;life.phrase(text)};
+    const controller=desktopMotion((x,y)=>queueWinPos(x,y,true),(x,y)=>companionStore.savePetPosition(x,y),
+      ()=>!!drag||menuShown||textChat||!!approvalEl||!!proposalEl);
+    desktop=controller;
+    const channel=new BroadcastChannel(channelName);
+    let timer:ReturnType<typeof setTimeout>;
+    const handled=new Map<string,string>();
+    channel.onmessage=({data})=>{
+      if(data?.toolToken){
+        life.tool(data.toolToken,data.toolName,data.outcome);
+        return;
+      }
+      if(!data?.request||(!actions.includes(data.action)&&data.action!=='point'))return;
+      if(handled.has(data.request)){
+        channel.postMessage({reply:data.request,error:handled.get(data.request)});
+        return;
+      }
+      const error=controller.perform(data.action,data.seconds,data.x,data.y,data.automatic);
+      if(!error){
+        marker=avatar.target;
+        clearTimeout(timer);
+        timer=setTimeout(()=>marker=null,data.seconds*1000);
+      }
+      if(error==='VRM_LOADING')return;
+      if(handled.size>64)handled.clear();
+      handled.set(data.request,error);
+      channel.postMessage({reply:data.request,error});
+    };
+    return ()=>{
+      window.removeEventListener('pagehide',saveActivity);
+      ttsStore.onSpokenPart=undefined;
+      life.close();
+      channel.close();clearTimeout(timer);marker=null;controller.dispose();desktop=undefined;cancelGrab()
+    };
+  });
   let inertiaRaf = 0;
   interface DragState {
     startSX: number;
     startSY: number;
+    gripX:number;
+    gripY:number;
+    lastCursorX:number;
+    lastCursorY:number;
+    localX:number;
+    localY:number;
     startWX: number;
     startWY: number;
     scale: number;
@@ -738,7 +848,7 @@
   }
   let drag: DragState | null = null;
   let winPosInFlight = false;
-  let nextWinPos: { x: number; y: number } | null = null;
+  let nextWinPos: { x: number; y: number; physical:boolean } | null = null;
 
   async function currentWin() {
     const { getCurrentWindow } = await import('@tauri-apps/api/window');
@@ -752,7 +862,7 @@
     nextWinPos = null;
     try {
       const win = await currentWin();
-      await win.setPosition(new LogicalPosition(target.x, target.y));
+      await win.setPosition(target.physical?new PhysicalPosition(target.x,target.y):new LogicalPosition(target.x, target.y));
     } catch {} finally {
       winPosInFlight = false;
       if (nextWinPos) {
@@ -761,8 +871,8 @@
     }
   }
 
-  function queueWinPos(x: number, y: number) {
-    nextWinPos = { x, y };
+  function queueWinPos(x: number, y: number,physical=false) {
+    nextWinPos = { x, y,physical };
     if (!winPosInFlight) {
       void flushWinPos();
     }
@@ -777,19 +887,55 @@
     companionPhysics.halt();
   }
 
+  let grabId=0;
+  function cancelGrab(){
+    ++grabId;
+    if(drag)nextWinPos=null;
+    window.removeEventListener('mousemove',handleDragMove);
+    window.removeEventListener('mouseup',handleDragUp);
+    drag=null;
+    avatar.anchor=null;
+    avatar.action='idle';
+    desktop?.resume();
+    companionPhysics.halt();
+  }
+  $effect(()=>{if(companionStore.clickThrough)cancelGrab()});
+  let stroke=0;
+  function petMove(e:MouseEvent){
+    if(!desktop||e.buttons||drag)return;
+    if(avatar.zoneAt(e.clientX,e.clientY)!=='head'){stroke=0;return}
+    stroke+=Math.min(15,Math.abs(e.movementX));
+    if(stroke>64){companionStore.wakeUp({silent:true});avatar.zone='head';avatar.touched=performance.now();stroke=0}
+  }
   async function handleFigureMouseDown(e: MouseEvent) {
     if (e.button !== 0) return;
     if ((e.target as HTMLElement | null)?.closest('button')) return;
     if (!isTauri()) return;
     hideMenuNow();
     stopInertia();
+    const id=++grabId;
+    if(desktop){
+      avatar.zone=avatar.zoneAt(e.clientX,e.clientY);
+      const zone=avatar.zones.find(([id])=>id===avatar.zone||id==='head'&&avatar.zone.endsWith('Cheek'));
+      if(zone){
+        const [id,a,b]=zone;
+        const dx=b.x-a.x,dy=b.y-a.y;
+        const fraction=Math.min(1,Math.max(0,((e.clientX-a.x)*dx+(e.clientY-a.y)*dy)/(dx*dx+dy*dy||1)));
+        avatar.anchor={id,x:a.x+fraction*dx,y:a.y+fraction*dy+(id==='head'?Math.abs(avatar.hip*innerHeight-a.y)*.09:0),fraction};
+      }
+    }
+    window.addEventListener('mouseup',handleDragUp,{once:true});
     try {
       const win = await currentWin();
       const [pos, scale] = await Promise.all([win.outerPosition(), win.scaleFactor()]);
       const now = performance.now();
+      if(id!==grabId)return;
       drag = {
         startSX: e.screenX,
         startSY: e.screenY,
+        gripX:(avatar.anchor?.x??e.clientX)-e.clientX,gripY:(avatar.anchor?.y??e.clientY)-e.clientY,
+        lastCursorX:e.screenX,lastCursorY:e.screenY,
+        localX:e.clientX,localY:e.clientY,
         startWX: pos.x / scale,
         startWY: pos.y / scale,
         scale,
@@ -799,19 +945,59 @@
         pendingY: pos.y / scale,
       };
       window.addEventListener('mousemove', handleDragMove);
-      window.addEventListener('mouseup', handleDragUp, { once: true });
     } catch {
-      drag = null;
+      cancelGrab();
+    }
+  }
+
+  let locating=false;
+  async function followCursor(d: DragState){
+    if(locating||d!==drag)return;
+    locating=true;
+    try{
+      const win=await currentWin();
+      const [[x,y],scale]=await Promise.all([invoke<[number,number]>('companion_get_cursor_pos'),win.scaleFactor()]);
+      if(d!==drag)return;
+      d.scale=scale;
+      const now=performance.now();
+      const elapsed=Math.max(8,Math.min(64,now-avatar.dragAt));
+      const dx=x/scale-d.lastCursorX,dy=y/scale-d.lastCursorY;
+      d.lastCursorX=x/scale;d.lastCursorY=y/scale;
+      avatar.dragSpeed+=(Math.max(-1,Math.min(1,dx/elapsed))-avatar.dragSpeed)*.38;
+      avatar.dragVertical+=(Math.max(-1,Math.min(1,dy/elapsed))-avatar.dragVertical)*.35;
+      avatar.dragAt=now;
+      d.pendingX=x/scale-d.localX;
+      d.pendingY=y/scale-d.localY;
+      const pin=avatar.anchor;
+      if(pin&&desktop){
+        const guided=desktop.drag(x,y,scale,d.localX,d.localY,elapsed,dx);
+        d.pendingX=guided.x;d.pendingY=guided.y;
+        pin.x=x/scale-d.pendingX+d.gripX;
+        pin.y=y/scale-d.pendingY+d.gripY;
+      }
+      queueWinPos(Math.round(d.pendingX*scale),Math.round(d.pendingY*scale),true);
+    }catch{
+      if(d===drag)queueWinPos(d.pendingX,d.pendingY);
+    }finally{
+      locating=false;
+      if(d===drag && d.moved)requestAnimationFrame(()=>void followCursor(d));
     }
   }
 
   function handleDragMove(e: MouseEvent) {
     const d = drag;
     if (!d) return;
-    const dx = (e.screenX - d.startSX) / d.scale;
-    const dy = (e.screenY - d.startSY) / d.scale;
+    if(!(e.buttons&1)){handleDragUp();return}
+    const dx = (e.screenX - d.startSX) / (desktop?1:d.scale);
+    const dy = (e.screenY - d.startSY) / (desktop?1:d.scale);
     if (!d.moved && Math.abs(e.screenX - d.startSX) + Math.abs(e.screenY - d.startSY) > 3) {
       d.moved = true;
+      if(desktop){
+        desktop.stop();
+        avatar.action='grab';
+        avatar.dragAt=performance.now();
+        avatar.torsoSide=avatar.zone==='body'?Math.max(-1,Math.min(1,(d.localX/innerWidth-avatar.center)*12)):0;
+      }
     }
     const now = performance.now();
     const lastTrail = d.trail[d.trail.length - 1];
@@ -822,12 +1008,22 @@
 
     d.trail.push({ t: now, x: e.screenX, y: e.screenY });
     while (d.trail.length > 2 && now - d.trail[0].t > 120) d.trail.shift();
+    if(desktop && d.moved){
+      void followCursor(d);
+      return;
+    }
+    if(!d.moved)return;
     d.pendingX = d.startWX + dx;
     d.pendingY = d.startWY + dy;
     queueWinPos(d.pendingX, d.pendingY);
   }
 
   function handleDragUp() {
+    avatar.anchor=null;
+    avatar.lowering=avatar.lead=0;
+    ++grabId;
+    desktop?.resume();
+    window.removeEventListener("mouseup",handleDragUp);
     window.removeEventListener('mousemove', handleDragMove);
     const d = drag;
     drag = null;
@@ -844,6 +1040,11 @@
     if (!Number.isFinite(vx) || !Number.isFinite(vy)) {
       persistDragEnd(d.pendingX, d.pendingY);
       companionPhysics.halt();
+      return;
+    }
+    if(desktop){
+      const k=performance.now()-last.t>100?0:d.scale;
+      desktop.release(d.pendingX,d.pendingY,d.scale,vx*k,vy*k);
       return;
     }
     const speed = Math.hypot(vx, vy);
@@ -913,6 +1114,7 @@
   function handleFigureClick(e: MouseEvent) {
     if ((e.target as HTMLElement | null)?.closest('button')) return;
     if (Date.now() < suppressClickUntil) return;
+    if(desktop){avatar.touched=performance.now();avatar.zone=avatar.zoneAt(e.clientX,e.clientY)}
     handlePet();
   }
   function handlePet() {
@@ -964,8 +1166,8 @@
 
   function interactiveHitElements() {
     return [
-      chatBarEl, hudEl, approvalEl, proposalEl, thoughtEl,
-      ...(subtitleEl?.querySelectorAll('p, button') ?? []),
+      textChat?chatBarEl:null, hudEl, approvalEl, proposalEl, thoughtEl,
+      ...(subtitleFading?[]:subtitleEl?.querySelectorAll('button') ?? []),
     ];
   }
 
@@ -973,7 +1175,8 @@
     if (!isTauri()) return;
     const winW = window.innerWidth;
     const winH = window.innerHeight;
-    const boxes = [{
+    const vrm = visual.kind === 'vrm' && stageStatus !== 'error';
+    const boxes = vrm ? [] : [{
       x: winW * 0.15,
       y: winH * 0.06,
       width: winW * 0.70,
@@ -981,7 +1184,7 @@
     }];
 
     const image = avatarImage;
-    if (image?.naturalWidth && image.naturalHeight) {
+    if (!vrm && image?.naturalWidth && image.naturalHeight) {
       const rect = image.getBoundingClientRect();
       const scale = Math.min(rect.width / image.naturalWidth, rect.height / image.naturalHeight);
       const width = image.naturalWidth * scale;
@@ -1002,13 +1205,17 @@
       }
     }
 
-    void invoke('update_companion_hitboxes', { boxes }).catch(() => {});
+    void invoke('update_companion_hitboxes', { boxes, vrm }).catch(() => {});
   }
 
   $effect(() => {
     const _w = petPrefs.width;
+    const _subtitle=displayedSubtitle;
+    const _chat=textChat;
+    const request=requestAnimationFrame(syncHitboxesWithRust);
     const _h = petPrefs.height;
     syncHitboxesWithRust();
+    return ()=>cancelAnimationFrame(request);
   });
 
   $effect(() => {
@@ -1062,6 +1269,7 @@
     }
   }
   async function centerPet() {
+    desktop?.configure();
     if (!isTauri()) return;
     try {
       const win = await currentWin();
@@ -1121,7 +1329,7 @@
   }
   function handleVisibility() {
     if (document.hidden) {
-
+      cancelGrab();
       companionStore.suspendSession('overlay hidden');
       stopLocalTimers();
     } else {
@@ -1453,6 +1661,7 @@
 
 
     companionStore.teardownSession('overlay destroyed');
+    companionStore.cloudVoice=false;
     companionStore.setMotionPlayer(null);
     try {
       docStyleEl?.remove();
@@ -1502,6 +1711,9 @@
     companionStore.voiceState = 'stopped';
   });
 </script>
+{#if marker}
+  <div aria-hidden="true" class="fixed z-50 pointer-events-none rounded-full border-[3px] border-cyan-300 animate-pulse" style="width:28px;height:28px;left:{marker.x-14}px;top:{marker.y-14}px;box-shadow:0 0 0 2px #071a33,0 0 16px #2dd4ff"></div>
+{/if}
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div
   role="region"
@@ -1516,6 +1728,10 @@
         ? 'brightness-[.8] saturate-[.85]'
         : ''} transition-[filter] duration-700"
     style="opacity: {petPrefs.opacity ?? 1}"
+    onmousemove={petMove}
+    onpointerdown={(e)=>{if(desktop && e.button===0)e.currentTarget.setPointerCapture(e.pointerId)}}
+    onlostpointercapture={(e)=>{if(drag && (e.buttons&1))cancelGrab()}}
+    onpointercancel={cancelGrab}
     onmousedown={handleFigureMouseDown}
     onclick={handleFigureClick}
     ondblclick={handleFigureDoubleClick}
@@ -1664,7 +1880,7 @@
             </span>
           </span>
         </div>
-        <p class="whitespace-pre-wrap break-words text-[12px] text-zinc-300 leading-relaxed">
+        <p class="max-h-40 overflow-auto whitespace-pre-wrap break-words text-[12px] text-zinc-300 leading-relaxed">
           {companionStore.approvalRequest.summary || t.overlay.approvalFallback}
         </p>
         <div class="flex items-center gap-2 pt-1">
@@ -1817,6 +2033,9 @@
           chatLabel={companionStore.sessionChatLabel}
           thinking={companionStore.thinking}
           voiceOn={companionStore.voiceOn}
+          cloudVoice={companionStore.cloudVoice} quickVoice={companionStore.quickVoice}
+          desktopMode={visual.kind==='vrm'?(localStorage.getItem(modeKey)||'casual'):''}
+          pinned={localStorage.getItem(pinKey)==='1'}
           textChatActive={textChat}
           isSleeping={companionStore.isSleeping}
           proactivityPreset={(petPrefs as any).proactivityPreset || 'normal'}

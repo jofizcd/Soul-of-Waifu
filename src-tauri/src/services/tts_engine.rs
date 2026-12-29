@@ -77,6 +77,19 @@ pub const TTS_PACKS: &[TtsPackDef] = &[
         ],
     },
     TtsPackDef {
+        id: "kokoro-ru-fp32",
+        kind: "component",
+        label: "Kokoro RU · FP32",
+        lang: "ru",
+        size_approx_mb: 652,
+        license: "OpenRAIL · zaakirio/kokoro-ru",
+        source: TtsPackSource::HfFiles { repo: "zaakirio/kokoro-ru" },
+        files: &[
+            TtsPackFile { name: "onnx/model.onnx", required: true },
+            TtsPackFile { name: "onnx/model_dima.onnx", required: true },
+        ],
+    },
+    TtsPackDef {
         id: "kokoro-en",
         kind: "kokoro",
         label: "Kokoro multi-lang v1.0 (EN+ZH, 53 voices)",
@@ -371,7 +384,7 @@ pub fn pack_status(pack_id: &str) -> Option<(usize, usize, u64)> {
     for f in def.files.iter().filter(|f| f.required) {
         let p = dir.join(f.name);
         if let Ok(m) = std::fs::metadata(&p) {
-            if m.is_file() && m.len() > 0 && (pack_id != "kokoro-ru" || kokoro_ru::valid(&p, f.name)) {
+            if m.is_file() && m.len() > 0 && (!matches!(pack_id,"kokoro-ru"|"kokoro-ru-fp32") || kokoro_ru::valid(&p, f.name)) {
                 have += 1;
                 bytes += m.len();
             }
@@ -641,7 +654,7 @@ fn build_engine(pack_id: &str) -> Result<sherpa_onnx::OfflineTts, String> {
 pub(crate) fn clear_cache() {
     if let Ok(mut map) = engines().lock() { map.clear(); }
 }
-fn get_engine(pack_id: &str) -> Result<std::sync::Arc<Mutex<sherpa_onnx::OfflineTts>>, String> {
+pub(crate) fn get_engine(pack_id: &str) -> Result<std::sync::Arc<Mutex<sherpa_onnx::OfflineTts>>, String> {
     let mut map = engines().lock().map_err(|e| format!("TTS_LOCK_POISONED: {}", e))?;
     if let Some(handle) = map.get(pack_id) {
         return Ok(handle.clone());
@@ -653,7 +666,7 @@ fn get_engine(pack_id: &str) -> Result<std::sync::Arc<Mutex<sherpa_onnx::Offline
     Ok(handle)
 }
 pub fn drop_engine(pack_id: &str) {
-    if pack_id == "kokoro-ru" { kokoro_ru::clear(); }
+    if matches!(pack_id,"kokoro-ru"|"kokoro-ru-fp32") { kokoro_ru::clear(); }
     if let Ok(mut map) = engines().lock() {
         map.remove(pack_id);
     }
@@ -710,9 +723,7 @@ pub fn synthesize_local(
         }
         let started = std::time::Instant::now();
         let mut count=0usize;
-        let output = if def.kind=="piper" {
-            opts.output.as_deref().map(crate::services::voice::playback::current).transpose()?
-        } else {None};
+        let output = opts.output.as_deref().map(crate::services::voice::playback::current).transpose()?;
         let rate=eng.sample_rate();
         let audio = eng
             .generate_with_config(
