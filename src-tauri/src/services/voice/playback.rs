@@ -21,6 +21,8 @@ pub struct Session {
     level:AtomicU32,
     start:Instant,
     first:AtomicUsize,
+    signal:AtomicUsize,
+    received:AtomicUsize,
     producer:Mutex<()>,
     streamed:AtomicUsize,
 }
@@ -30,7 +32,7 @@ impl Session {
         Self{id,rate,gain,ducked:AtomicBool::new(false),ring:(0..rate*3).map(|_|AtomicU32::new(0)).collect(),
             read:0.into(),write:0.into(),paused:false.into(),cancelled:false.into(),
             closing:false.into(),running:false.into(),underflows:0.into(),
-            level:0.into(),start:Instant::now(),first:0.into(),producer:Mutex::new(()),streamed:0.into()}
+            level:0.into(),start:Instant::now(),first:0.into(),signal:0.into(),received:0.into(),producer:Mutex::new(()),streamed:0.into()}
     }
 
     fn render<T:cpal::Sample + cpal::FromSample<f32>>(&self, out:&mut [T],channels:usize){
@@ -57,6 +59,9 @@ impl Session {
             frame.fill(T::from_sample(x.clamp(-1.,1.)));
             r+=1;
         }
+        if peak>0.001 && self.signal.load(Relaxed)==0 {
+            self.signal.store(self.start.elapsed().as_millis() as usize+1,Relaxed);
+        }
         if r>0 && self.first.load(Relaxed)==0 {
             self.first.store(self.start.elapsed().as_millis() as usize+1,Relaxed);
         }
@@ -71,6 +76,9 @@ impl Session {
         true
     }
     pub fn push(&self,pcm:&[f32],rate:i32)->Result<(),String>{
+        if !pcm.is_empty() && self.received.load(Relaxed)==0 {
+            self.received.store(self.start.elapsed().as_millis() as usize+1,Relaxed);
+        }
         let _guard=self.producer.lock().map_err(|e|e.to_string())?;
         let samples=resample_linear(pcm,rate,self.rate as i32);
         let mut pos=0;
@@ -107,14 +115,14 @@ impl Session {
             previous = sample;
         }
         let hz = crossings as f32 * self.rate as f32 / (2 * (r - start).max(1)) as f32;
-        Stats{played:r,voice_hz:hz,queued_ms:(w-r)*1000/self.rate as usize,level:f32::from_bits(self.level.load(Relaxed)),
+        Stats{signal_ms:self.signal.load(Relaxed).checked_sub(1),received_ms:self.received.load(Relaxed).checked_sub(1),played:r,voice_hz:hz,queued_ms:(w-r)*1000/self.rate as usize,level:f32::from_bits(self.level.load(Relaxed)),
           gaps:self.underflows.load(Relaxed),first_ms:self.first.load(Relaxed).saturating_sub(1),
           paused:self.paused.load(Relaxed),active:self.running.load(Relaxed)&&!self.paused.load(Relaxed)}
     }
 }
 
 #[derive(serde::Serialize)]
-pub struct Stats{played:usize,voice_hz:f32,queued_ms:usize,level:f32,gaps:usize,first_ms:usize,paused:bool,active:bool}
+pub struct Stats{signal_ms:Option<usize>,received_ms:Option<usize>,played:usize,voice_hz:f32,queued_ms:usize,level:f32,gaps:usize,first_ms:usize,paused:bool,active:bool}
 
 fn open(id:String,device:String,volume:f32)->Result<(Arc<Session>,cpal::Stream),String>{
     let host=cpal::default_host();

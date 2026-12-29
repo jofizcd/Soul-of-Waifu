@@ -236,7 +236,7 @@ fn build_engine(pack_id: &str) -> Result<OfflineRecognizer, String> {
 pub(crate) fn clear_cache() {
     if let Ok(mut map) = engines().lock() { map.clear(); }
 }
-fn get_engine(pack_id: &str) -> Result<Arc<OfflineRecognizer>, String> {
+pub(crate) fn get_engine(pack_id: &str) -> Result<Arc<OfflineRecognizer>, String> {
     let mut map = engines().lock().map_err(|_| "STT_LOCK_POISONED".to_string())?;
     if let Some(engine) = map.get(pack_id) {
         return Ok(Arc::clone(engine));

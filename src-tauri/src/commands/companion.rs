@@ -285,9 +285,71 @@ pub struct PetHitBox {
     pub width: f64,
     pub height: f64,
 }
+struct Silhouette {
+    width: usize,
+    height: usize,
+    bits: Vec<u8>,
+    updated: std::time::Instant,
+}
+static MASK: std::sync::RwLock<Option<Silhouette>> = std::sync::RwLock::new(None);
+static VRM_INPUT: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+pub fn companion_mask(width: usize, height: usize, bits: String) -> Result<(), String> {
+    use base64::Engine;
+    if !(1..=512).contains(&width) || !(1..=512).contains(&height) || bits.len() > 44000 {
+        return Err("Invalid mask size".into());
+    }
+    let bits = base64::engine::general_purpose::STANDARD
+        .decode(bits)
+        .map_err(|e| e.to_string())?;
+    if bits.len() != (width * height).div_ceil(8) {
+        return Err("Invalid mask".into());
+    }
+    *MASK.write().map_err(|e| e.to_string())? = Some(Silhouette {
+        width,
+        height,
+        bits,
+        updated: std::time::Instant::now(),
+    });
+    Ok(())
+}
+
+fn hit(x: f64, y: f64, w: f64, h: f64) -> bool {
+    if let Ok(boxes) = COMPANION_HITBOXES.read() {
+        if boxes
+            .iter()
+            .any(|b| x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height)
+        {
+            return true;
+        }
+        if !VRM_INPUT.load(Ordering::Acquire) {
+            return boxes.is_empty()
+                && x >= w * 0.15
+                && x <= w * 0.85
+                && y >= h * 0.05
+                && y <= h * 0.95;
+        }
+    }
+    let Ok(mask) = MASK.read() else { return false };
+    let Some(m) = mask.as_ref() else { return false };
+    if m.updated.elapsed().as_millis() > 350 {
+        return false;
+    }
+    let i = (y / h * m.height as f64) as usize * m.width + (x / w * m.width as f64) as usize;
+    m.bits
+        .get(i / 8)
+        .is_some_and(|byte| byte & (1 << (i % 8)) != 0)
+}
 static COMPANION_HITBOXES: std::sync::RwLock<Vec<PetHitBox>> = std::sync::RwLock::new(Vec::new());
 #[tauri::command]
-pub fn update_companion_hitboxes(boxes: Vec<PetHitBox>) -> Result<(), String> {
+pub fn update_companion_hitboxes(boxes: Vec<PetHitBox>, vrm: Option<bool>) -> Result<(), String> {
+    if !vrm.unwrap_or(false) {
+        if let Ok(mut mask) = MASK.write() {
+            *mask = None;
+        }
+    }
+    VRM_INPUT.store(vrm.unwrap_or(false), Ordering::Release);
     if let Ok(mut write) = COMPANION_HITBOXES.write() {
         *write = boxes;
     }
@@ -465,19 +527,7 @@ pub fn start_companion_hit_test_loop(app: AppHandle) {
             let should_ignore = if !in_window {
                 true
             } else {
-                let hitboxes = COMPANION_HITBOXES.read().ok().map(|r| r.clone()).unwrap_or_default();
-                let is_hit = if !hitboxes.is_empty() {
-                    hitboxes.iter().any(|b| {
-                        logical_x >= b.x && logical_x <= (b.x + b.width) &&
-                        logical_y >= b.y && logical_y <= (b.y + b.height)
-                    })
-                } else {
-                    let min_x = logical_w * 0.15;
-                    let max_x = logical_w * 0.85;
-                    let min_y = logical_h * 0.05;
-                    let max_y = logical_h * 0.95;
-                    logical_x >= min_x && logical_x <= max_x && logical_y >= min_y && logical_y <= max_y
-                };
+                let is_hit = hit(logical_x, logical_y, logical_w, logical_h);
                 !is_hit
             };
             let down = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } < 0;
@@ -565,19 +615,7 @@ pub fn start_companion_hit_test_loop(app: AppHandle) {
             let should_ignore = if !in_window {
                 true
             } else {
-                let hitboxes = COMPANION_HITBOXES.read().ok().map(|r| r.clone()).unwrap_or_default();
-                let is_hit = if !hitboxes.is_empty() {
-                    hitboxes.iter().any(|b| {
-                        logical_x >= b.x && logical_x <= (b.x + b.width) &&
-                        logical_y >= b.y && logical_y <= (b.y + b.height)
-                    })
-                } else {
-                    let min_x = logical_w * 0.15;
-                    let max_x = logical_w * 0.85;
-                    let min_y = logical_h * 0.05;
-                    let max_y = logical_h * 0.95;
-                    logical_x >= min_x && logical_x <= max_x && logical_y >= min_y && logical_y <= max_y
-                };
+                let is_hit = hit(logical_x, logical_y, logical_w, logical_h);
                 !is_hit
             };
             if last_ignore != Some(should_ignore) && window.set_ignore_cursor_events(should_ignore).is_ok() {
@@ -969,4 +1007,95 @@ pub async fn companion_get_system_info() -> Result<SystemMetrics, String> {
             .unwrap_or_else(|| std::env::consts::OS.to_string()),
         timestamp: vitals.timestamp,
     })
+}
+
+#[tauri::command]
+pub fn companion_ledges(app: AppHandle) -> Vec<[i64; 9]> {
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        Vec::new()
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+        use windows::Win32::Graphics::Dwm::{
+            DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            EnumWindows, GetForegroundWindow, GetWindowTextLengthW, IsIconic, IsWindowVisible, IsZoomed,
+        };
+        struct Scan {
+            skip: Vec<isize>,
+            covers: Vec<RECT>,
+            edges: Vec<[i64; 9]>,
+        }
+        unsafe extern "system" fn visit(hwnd: HWND, param: LPARAM) -> windows::core::BOOL {
+            unsafe {
+                let scan = &mut *(param.0 as *mut Scan);
+                if scan.skip.contains(&(hwnd.0 as isize))
+                    || !IsWindowVisible(hwnd).as_bool()
+                    || IsIconic(hwnd).as_bool()
+                {
+                    return true.into();
+                }
+                let mut rect = RECT::default();
+                let mut hidden = 0u32;
+                let _ =
+                    DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&mut hidden as *mut u32).cast(), 4);
+                if hidden != 0
+                    || DwmGetWindowAttribute(
+                        hwnd,
+                        DWMWA_EXTENDED_FRAME_BOUNDS,
+                        (&mut rect as *mut RECT).cast(),
+                        std::mem::size_of::<RECT>() as u32,
+                    )
+                    .is_err()
+                {
+                    return true.into();
+                }
+                if GetWindowTextLengthW(hwnd) > 0 && rect.bottom - rect.top > 75 {
+                    let mut spans = vec![(rect.left, rect.right)];
+                    for c in &scan.covers {
+                        if c.top <= rect.top && rect.top < c.bottom {
+                            spans = spans
+                                .into_iter()
+                                .flat_map(|(a, b)| [(a, b.min(c.left)), (a.max(c.right), b)])
+                                .filter(|(a, b)| b - a >= 90)
+                                .collect();
+                        }
+                    }
+                    let state = i64::from(GetForegroundWindow() == hwnd)
+                        | (i64::from(IsZoomed(hwnd).as_bool()) << 1);
+                    let depth = scan.covers.len() as i64;
+                    scan.edges.extend(spans.into_iter().filter(|(l,r)| r-l >= 90).map(|(l,r)| [
+                        l as i64, r as i64, rect.top as i64, hwnd.0 as isize as i64,
+                        rect.left as i64, rect.right as i64, rect.bottom as i64, state, depth,
+                    ]));
+                }
+                scan.covers.push(rect);
+                (scan.covers.len() < 256).into()
+            }
+        }
+        let skip = app
+            .webview_windows()
+            .values()
+            .filter_map(|w| w.hwnd().ok().map(|h| h.0 as isize))
+            .collect();
+        let mut scan = Scan {
+            skip,
+            covers: vec![],
+            edges: vec![],
+        };
+        unsafe {
+            let _ = EnumWindows(Some(visit), LPARAM(&mut scan as *mut Scan as isize));
+        }
+        scan.edges
+    }
+}
+
+#[tauri::command]
+pub fn companion_menu_visible(app: AppHandle) -> bool {
+    app.get_webview_window(COMPANION_MENU_LABEL)
+        .is_some_and(|w| w.is_visible().unwrap_or(false))
 }

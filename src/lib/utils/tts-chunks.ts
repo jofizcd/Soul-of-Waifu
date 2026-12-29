@@ -63,10 +63,11 @@ export function splitCompleteSentences(text: string): { complete: string; tail: 
   return { complete: chars.slice(0, cut).join(''), tail: chars.slice(cut).join('') };
 }
 
-export function livePhrases(text: string, final: boolean, limit = 160) {
+export function livePhrases(text: string, final: boolean, subsequent = 160, first = subsequent) {
   const ready: string[] = [];
   let tail = text.trimStart();
   while (tail) {
+    const limit = ready.length ? subsequent : first;
     const window = tail.slice(0, limit + 1);
     let cut = 0;
     for (const match of window.matchAll(/[.!?…;:\n]+["'»”)\]]*/g)) {
@@ -81,6 +82,10 @@ export function livePhrases(text: string, final: boolean, limit = 160) {
       if (match[0] === ':' && (window[end] === '/' || /\d$/.test(before))) continue;
       cut = end;
       break;
+    }
+    if (!ready.length && first < subsequent) {
+      const phrase = window.match(/^.{8,}?[,—–]\s/u);
+      if (phrase && (!cut || phrase[0].length < cut)) cut=phrase[0].length;
     }
     if (!cut && tail.length > limit) {
       const phrase = window.slice(0, limit).match(/^.{50,}[,—–]\s/u);

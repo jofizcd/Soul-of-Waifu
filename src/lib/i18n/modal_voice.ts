@@ -82,6 +82,7 @@ export interface ModalVoiceTranslations {
       sveta: string;
       masha: string;
       dima: string;
+      fpNote: string;
       ruNote: string;
       ruSample: string;
       enSample: string;
@@ -261,6 +262,7 @@ export const ruModalVoice: ModalVoiceTranslations = {
       sveta: 'Света',
       masha: 'Маша',
       dima: 'Дима',
+      fpNote: 'Дополнение к Kokoro RU. Ускоряет русские голоса, особенно на NVIDIA. Сначала установите основной пакет, для видеокарты выберите CUDA в настройках озвучки.',
       ruNote: 'Света и Маша используют общую модель, Дима — отдельную. Обе входят в пакет. Для произношения используется eSpeak NG. В Windows программа распакует его рядом с моделью. В Linux и macOS установите espeak-ng перед загрузкой.',
       ruSample: 'Привет! Это пример звучания моего голоса.',
       enSample: 'Hello! This is a preview of my voice.',
@@ -441,6 +443,7 @@ export const enModalVoice: ModalVoiceTranslations = {
       sveta: 'Sveta',
       masha: 'Masha',
       dima: 'Dima',
+      fpNote: 'Optional faster weights for Kokoro RU, especially on NVIDIA. Install the base pack first and select CUDA in speech settings for GPU playback.',
       ruNote: 'Sveta and Masha share a model. Dima uses a separate one. Both are included. On Windows eSpeak NG is extracted beside the models. On Linux and macOS install espeak-ng before downloading.',
       ruSample: 'Привет! Это пример звучания моего голоса.',
       enSample: 'Hello! This is a preview of my voice.',

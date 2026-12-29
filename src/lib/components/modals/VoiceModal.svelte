@@ -774,6 +774,8 @@
                 </div>
                 {#if pack.id==='kokoro-ru'}
                   <p class="text-white/60 text-[11px] leading-relaxed">{t.engines.kokoro.ruNote}</p>
+                {:else if pack.id==='kokoro-ru-fp32'}
+                  <p class="text-white/60 text-[11px] leading-relaxed">{t.engines.kokoro.fpNote}</p>
                 {:else if pack.id==='voice-cuda'}
                   <p class="text-white/50 text-[11px] leading-relaxed">{i18n.t.voiceTools.cudaHelp}</p>
                 {:else if pack.kind==='component'}

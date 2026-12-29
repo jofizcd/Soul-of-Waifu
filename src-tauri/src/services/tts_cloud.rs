@@ -2,13 +2,16 @@ use std::io::Cursor;
 use std::time::Duration;
 use rodio::{Decoder, Source};
 use crate::services::tts_engine;
-fn http_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(timeout_secs))
+fn http_client() -> Result<reqwest::Client, String> {
+    static HTTP: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if let Some(client) = HTTP.get() { return Ok(client.clone()); }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(120))
         .connect_timeout(Duration::from_secs(20))
         .user_agent("Soul-of-Waifu/3.1")
         .build()
-        .map_err(|e| format!("TTS_HTTP_INIT: {}", e))
+        .map_err(|e| format!("TTS_HTTP_INIT: {}", e))?;
+    Ok(HTTP.get_or_init(|| client).clone())
 }
 pub fn decode_audio_bytes(bytes: &[u8]) -> Result<(Vec<f32>, i32), String> {
     if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
@@ -96,6 +99,10 @@ fn edge_gec() -> String {
     edge_gec_with_skew(0)
 }
 async fn edge_clock_skew() -> i64 {
+    static CLOCK: std::sync::Mutex<Option<(std::time::Instant,i64)>> = std::sync::Mutex::new(None);
+    if let Some((at,skew)) = *CLOCK.lock().unwrap_or_else(|e|e.into_inner()) {
+        if at.elapsed() < Duration::from_secs(300) { return skew; }
+    }
     let client = match reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
         .build()
@@ -121,7 +128,9 @@ async fn edge_clock_skew() -> i64 {
         Err(_) => return 0,
     };
     let local = chrono::Utc::now().timestamp();
-    server - local
+    let skew = server - local;
+    *CLOCK.lock().unwrap_or_else(|e|e.into_inner()) = Some((std::time::Instant::now(),skew));
+    skew
 }
 fn edge_muid() -> String {
     uuid::Uuid::new_v4()
@@ -494,7 +503,7 @@ async fn synth_custom_single(
             body["instructions"] = serde_json::json!(instructions);
         }
     }
-    let client = http_client(120)?;
+    let client = http_client()?;
     let mut req = client
         .post(endpoint)
         .header("Content-Type", "application/json")

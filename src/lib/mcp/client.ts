@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { version as appVersion } from '../../../package.json';
 export interface McpTool {
   name: string;
@@ -7,7 +8,7 @@ export interface McpTool {
 export interface McpConnectResult {
   tools: McpTool[];
 }
-export const MCP_PROTOCOL_VERSION = '2024-11-05';
+export const MCP_PROTOCOL_VERSION = '2025-03-26';
 export const MCP_CLIENT_INFO = { name: 'soul-of-waifu', version: appVersion } as const;
 const META_VERSION = 'io.modelcontextprotocol/protocolVersion';
 const META_CLIENT_INFO = 'io.modelcontextprotocol/clientInfo';
@@ -85,8 +86,8 @@ export class McpClient {
 
   private negotiatedVersion = MCP_PROTOCOL_VERSION;
 
-  constructor(url: string) {
-    this.url = (url || '').trim().replace(/\/+$/, '');
+  constructor(url: string,private server='legacy') {
+    this.url = (url || '').trim();
   }
 
   private baseHeaders(): Record<string, string> {
@@ -108,50 +109,16 @@ export class McpClient {
       ...(name !== undefined ? { 'Mcp-Name': encodeMcpName(name) } : {}),
     };
     const body = JSON.stringify({ jsonrpc: '2.0', id, method, params: withMeta(params, this.negotiatedVersion) });
-    let res: Response;
-    try {
-      res = await fetch(this.url, {
-        method: 'POST',
-        headers,
-        body,
-        signal: AbortSignal.timeout(8000),
-      });
-    } catch (err: any) {
-      throw new Error(`MCP_UNREACHABLE: ${err?.name === 'TimeoutError' ? 'timeout' : String(err?.message || err)}`);
-    }
-    try {
-      const sid = res.headers?.get('mcp-session-id');
-      if (sid) this.sessionId = sid;
-    } catch {}
-    if (!res.ok) {
-      throw new Error(`MCP_UNREACHABLE: HTTP ${res.status}`);
-    }
-    let text = '';
-    try {
-      text = await res.text();
-    } catch {
-      throw new Error('MCP_BAD_RESPONSE: unreadable response body');
-    }
-    if (!text.trim()) return null;
-    const payload = parseRpcBody(text);
-    if (!payload || (payload as any).jsonrpc !== '2.0') {
-      throw new Error('MCP_BAD_RESPONSE: not a JSON-RPC 2.0 envelope');
-    }
-    return { payload, id };
+    const res=await invoke<{session?:string,payload:any}>('mcp_rpc',{server:this.server,url:this.url,headers,body:JSON.parse(body)});
+    const payload=res?.payload;
+    if(!payload||payload.jsonrpc!=='2.0'||payload.id!==id)throw Error('MCP_BAD_RESPONSE');
+    if(res.session)this.sessionId=res.session;
+    return {payload,id};
   }
 
-  private async postNotification(method: string, params: Record<string, any>): Promise<void> {
-    if (!this.url) return;
-    try {
-      await fetch(this.url, {
-        method: 'POST',
-        headers: this.baseHeaders(),
-        body: JSON.stringify({ jsonrpc: '2.0', method, params }),
-        signal: AbortSignal.timeout(8000),
-      });
-    } catch {}
+  private async postNotification(method:string,params:Record<string,any>){
+    await invoke('mcp_rpc',{server:this.server,url:this.url,headers:this.baseHeaders(),body:{jsonrpc:'2.0',method,params}});
   }
-
 
   async connect(): Promise<McpConnectResult> {
     const init = await this.postRpc('initialize', {
@@ -171,7 +138,10 @@ export class McpClient {
 
     const tools: McpTool[] = [];
     let cursor: string | undefined;
+    const seen=new Set<string>();
     do {
+      if(seen.has(cursor??"")||seen.size>=64)throw Error("MCP_PAGINATION");
+      seen.add(cursor??"");
       const list = await this.postRpc('tools/list', cursor ? { cursor } : {});
       const listPayload = list.payload as JsonRpcOk | JsonRpcErr;
       if ((listPayload as JsonRpcErr).error) {
@@ -215,7 +185,7 @@ export class McpClient {
         : '';
       throw new Error(`MCP_TOOL_ERROR: ${name} failed${detail ? ` — ${detail.slice(0, 300)}` : ''}`);
     }
-    return result;
+    return unpackMcp(result);
   }
 
   disconnect(): void {
@@ -227,4 +197,14 @@ export class McpClient {
   get isConnected(): boolean {
     return this.initialized;
   }
+}
+
+export function unpackMcp(value:unknown,depth=0):unknown {
+  if(depth>12)return value;
+  if(typeof value==='string' && /^[\s]*[\[{" ]/.test(value)){
+    try{return unpackMcp(JSON.parse(value),depth+1)}catch{return value}
+  }
+  if(Array.isArray(value))return value.map(v=>unpackMcp(v,depth+1));
+  if(value && typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,unpackMcp(v,depth+1)]));
+  return value;
 }

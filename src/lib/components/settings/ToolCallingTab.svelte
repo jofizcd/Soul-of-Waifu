@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import McpServers from './McpServers.svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { settingsStore } from '../../stores/settings.svelte';
   import SowSearch from '../ui/SowSearch.svelte';
@@ -57,9 +57,6 @@ import { TOOL_SPECS, isSafeTool } from '../../tools/registry';
   } from 'lucide-svelte';
   let searchQuery = $state('');
   let activeCategory = $state<'all' | 'safe' | 'web' | 'os' | 'system'>('all');
-  let isTestingMcp = $state(false);
-  let mcpStatus = $state<'idle' | 'online' | 'offline'>('idle');
-  let mcpLatency = $state<number | null>(null);
   let isTestingSearx = $state(false);
   let searxStatus = $state<'idle' | 'online' | 'offline'>('idle');
   let searxLatency = $state<number | null>(null);
@@ -282,69 +279,10 @@ import { TOOL_SPECS, isSafeTool } from '../../tools/registry';
       return title.includes(q) || desc.includes(q) || tool.id.toLowerCase().includes(q);
     })
   );
-  async function testMcpConnection() {
-    isTestingMcp = true;
-    mcpStatus = 'idle';
-    const start = performance.now();
-    try {
-      const url = settingsStore.tools.mcpServerUrl.trim();
-      if (!url) {
-        sow_toast(i18n.t.settings.tools.toastNoUrl, i18n.t.settings.tools.toastNoUrlTitle, 'warning');
-        isTestingMcp = false;
-        return;
-      }
-      const toolCount = await mcpStore.connect(url);
-      mcpLatency = Math.round(performance.now() - start);
-      mcpStatus = 'online';
-      sow_toast(
-        i18n.t.settings.tools.toastOk.replace('{count}', String(toolCount)).replace('{ms}', String(mcpLatency)),
-        i18n.t.settings.tools.toastOkTitle,
-        'success'
-      );
-    } catch (err: any) {
-      mcpLatency = Math.round(performance.now() - start);
-      mcpStatus = 'offline';
-      const detail = String(err?.message || err);
-      sow_toast(
-        i18n.t.settings.tools.toastFail.replace('{detail}', detail),
-        i18n.t.settings.tools.toastFailTitle,
-        'error'
-      );
-    } finally {
-      isTestingMcp = false;
-    }
-  }
-  async function handleMcpToggle() {
+  function handleMcpToggle(enabled:boolean) {
+    settingsStore.tools.enableMcp=enabled;
     settingsStore.saveToolCalling();
-    if (!settingsStore.tools.enableMcp) {
-      mcpStore.disconnect();
-      mcpStatus = 'idle';
-      mcpLatency = 0;
-      return;
-    }
-    if (settingsStore.tools.mcpServerUrl.trim()) await testMcpConnection();
-  }
-
-  onMount(() => {
-    if (
-      settingsStore.tools.enableMcp &&
-      settingsStore.tools.mcpServerUrl.trim() &&
-      mcpStore.status === 'idle'
-    ) {
-      void testMcpConnection();
-    }
-  });
-
-  function applyMcpPreset(url: string) {
-    if (mcpStore.status !== 'idle') mcpStore.disconnect();
-    mcpStatus = 'idle';
-    settingsStore.tools.mcpServerUrl = url;
-    settingsStore.saveToolCalling();
-    sow_toast(
-      i18n.t.settings.tools.toastPreset.replace('{url}', url),
-      i18n.t.settings.tools.toastPresetTitle,
-      'info'
-    );
+    mcpStore.sync();
   }
   function applySearxPreset(url: string) {
     settingsStore.tools.searxng_url = url;
@@ -944,108 +882,13 @@ class="text-left rounded-2xl p-4 flex flex-col gap-3 transition-all duration-200
       title={i18n.t.settings.tools.mcpTitle}
       description={i18n.t.settings.tools.mcpDesc}
     />
-    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl bg-white/[0.02] border border-white/[0.06] min-w-0">
-      <label class="flex items-center gap-3 cursor-pointer select-none min-w-0">
-        <input
-          type="checkbox"
-          bind:checked={settingsStore.tools.enableMcp}
-          onchange={handleMcpToggle}
-          class="sr-only peer"
-        />
-        <div class="w-5 h-5 rounded-[5px] bg-[rgba(0,0,0,0.3)] border border-white/20 peer-checked:bg-[rgba(25,25,35,0.9)] peer-checked:border-white/60 flex items-center justify-center transition-all shadow-inner shrink-0">
-          {#if settingsStore.tools.enableMcp}
-            <svg class="w-3.5 h-3.5 text-white stroke-[2.5]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-            </svg>
-          {/if}
-        </div>
-        <div class="flex flex-col min-w-0">
-          <span class="text-xs font-bold text-white tracking-wide">
-            {i18n.t.settings.tools.mcpEnableTitle}
-          </span>
-          <span class="text-[11px] text-white/50">
-            {i18n.t.settings.tools.mcpEnableDesc}
-          </span>
-        </div>
-      </label>
-      <span class="flex items-center gap-2 text-[11px] font-bold self-start sm:self-auto shrink-0 {settingsStore.tools.enableMcp && mcpStore.status === 'ready' ? 'text-cyan-300' : 'text-white/50'}">
-        <span class="w-2 h-2 rounded-full shrink-0 {settingsStore.tools.enableMcp && mcpStore.status === 'ready' ? 'bg-cyan-400' : 'bg-white/25'}"></span>
-        {settingsStore.tools.enableMcp && mcpStore.status === 'ready' ? i18n.t.settings.tools.mcpActive : i18n.t.settings.tools.mcpStandby}
-      </span>
+    <div class="flex items-center justify-between gap-4 p-4 rounded-xl bg-white/[0.02] border border-white/[0.06] min-w-0">
+      <div class="flex flex-col min-w-0">
+        <span class="text-xs font-bold text-white tracking-wide">{i18n.t.settings.tools.mcpEnableTitle}</span>
+        <span class="text-[11px] text-white/50">{i18n.t.settings.tools.mcpEnableDesc}</span>
+      </div>
+      <SowSwitch ariaLabel={i18n.t.settings.tools.mcpEnableTitle} checked={settingsStore.tools.enableMcp} onchange={handleMcpToggle} />
     </div>
-    <div class="flex flex-col gap-4 transition-all duration-200 min-w-0 {settingsStore.tools.enableMcp ? 'opacity-100' : 'opacity-35 pointer-events-none select-none grayscale'}">
-      <SettingsRow
-        forId="mcp-server-url-input"
-        tooltip={i18n.t.settings.tools.mcpUrlTip}
-      >
-        {#snippet label()}
-          {i18n.t.settings.tools.mcpUrlLabel}
-        {/snippet}
-        {#snippet control()}
-          <div class="flex flex-col sm:flex-row sm:items-center gap-3 min-w-0">
-            <input
-              id="mcp-server-url-input"
-              type="text"
-              bind:value={settingsStore.tools.mcpServerUrl}
-              oninput={() => settingsStore.saveToolCalling()}
-              placeholder={i18n.t.settings.tools.mcpUrlPh}
-              class="flex-1 w-full min-w-0 h-10 px-3.5 rounded-xl bg-[rgba(10,10,15,0.6)] text-[#E2E8F0] border border-white/15 outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400/30 text-xs font-mono placeholder:font-sans placeholder:text-white/25"
-            />
-            <button
-              type="button"
-              onclick={testMcpConnection}
-              disabled={isTestingMcp || !settingsStore.tools.mcpServerUrl}
-              class="w-full sm:w-auto h-10 px-4 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-300 hover:text-white border border-cyan-500/30 hover:border-cyan-500/60 text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-2 shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              <RefreshCw class="w-3.5 h-3.5 {isTestingMcp ? 'animate-spin text-cyan-400' : ''}" />
-              <span>{i18n.t.settings.tools.testPing}</span>
-            </button>
-          </div>
-        {/snippet}
-      </SettingsRow>
-      <SettingsRow
-        tooltip={i18n.t.settings.tools.presetsTip}
-      >
-        {#snippet label()}
-          {i18n.t.settings.tools.presetsLabel}
-        {/snippet}
-        {#snippet control()}
-          <div class="flex flex-wrap items-center gap-2 min-w-0">
-            <button
-              type="button"
-              onclick={() => applyMcpPreset('http://127.0.0.1:8000')}
-              class="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-white/70 hover:text-white border border-white/10 text-[11px] font-mono transition-all cursor-pointer"
-            >
-              {i18n.t.settings.tools.presetLocal}
-            </button>
-            <button
-              type="button"
-              onclick={() => applyMcpPreset('http://127.0.0.1:8888')}
-              class="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-white/70 hover:text-white border border-white/10 text-[11px] font-mono transition-all cursor-pointer"
-            >
-              {i18n.t.settings.tools.presetSearxng}
-            </button>
-            <button
-              type="button"
-              onclick={() => applyMcpPreset('http://127.0.0.1:3000')}
-              class="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-white/70 hover:text-white border border-white/10 text-[11px] font-mono transition-all cursor-pointer"
-            >
-              {i18n.t.settings.tools.presetGithub}
-            </button>
-          </div>
-        {/snippet}
-      </SettingsRow>
-      {#if mcpStatus !== 'idle'}
-        <div class="p-3 rounded-xl border flex items-center gap-3 text-xs min-w-0 {mcpStatus === 'online' ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300' : 'bg-red-500/10 border-red-500/25 text-red-300'}">
-          {#if mcpStatus === 'online'}
-            <CheckCircle2 class="w-4 h-4 text-emerald-400 shrink-0" />
-            <span class="min-w-0">{i18n.t.settings.tools.mcpOnline.replace('{ms}', String(mcpLatency))}</span>
-          {:else}
-            <AlertTriangle class="w-4 h-4 text-red-400 shrink-0" />
-            <span class="min-w-0">{i18n.t.settings.tools.mcpOffline}</span>
-          {/if}
-        </div>
-      {/if}
-    </div>
+    {#if settingsStore.tools.enableMcp}<McpServers />{/if}
   </SettingsCard>
 </div>

@@ -2970,8 +2970,11 @@ class ChatStore {
       clearPromptWait();
       const speech: string = result.text;
       let thought: string = result.thought;
+      const toolNames=new Map(getExternalTools().map(t=>[t.name,t.displayName]));
       const turnToolUses: ShardToolUse[] = (result.toolResults || []).map((r) => ({
-        name: r.name,
+        name: toolNames.get(r.name)??r.name,
+        args: JSON.stringify(r.args ?? {}, (k,v) => /authorization|token|key|password|secret|cookie|text|content|credential/i.test(k) ? '•••' : v, 2).slice(0,2000),
+        status: String((r.result as any)?.error || '').match(/^[A-Z_0-9]+/)?.[0],
         ok: !(r.result as any)?.error,
       }));
       if (!speech.trim() && !thought.trim()) {

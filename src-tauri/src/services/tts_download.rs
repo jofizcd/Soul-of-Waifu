@@ -350,6 +350,7 @@ impl TtsDownloadService {
                 if ru && tts_engine::kokoro_ru::executable().is_none() {
                     return Err("TTS_ESPEAK_MISSING: install espeak-ng".into());
                 }
+                let ru = ru || pack_id == "kokoro-ru-fp32";
                 for name in &allowed {
                     let url = crate::services::model_downloader::ModelDownloaderService::hf_download_url(repo,name);
                     let dest = dir.join(name);

@@ -241,7 +241,6 @@
     >
       <div class="flex items-center justify-between gap-3 px-3.5 py-3 border-b border-[var(--glass-border)]">
         <div class="flex items-center gap-2 min-w-0">
-          <Palette class="w-4 h-4 text-[var(--accent)] shrink-0" />
           <div class="flex flex-col min-w-0">
             <span class="theme-panel-title">{i18n.t.titlebar.themePanelTitle}</span>
             <span class="theme-panel-sub truncate">

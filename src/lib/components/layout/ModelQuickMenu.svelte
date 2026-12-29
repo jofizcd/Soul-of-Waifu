@@ -281,9 +281,6 @@
 >
   <div class="mqm-header">
     <div class="flex items-center gap-2 min-w-0">
-      <span class="mqm-header-icon flex items-center justify-center shrink-0">
-        <Cpu class="w-4 h-4" />
-      </span>
       <div class="flex flex-col min-w-0">
         <span class="mqm-title">{tMenu.title}</span>
         <span class="mqm-subtitle">{tMenu.subtitle}</span>
@@ -331,8 +328,7 @@
 
     <div class="mqm-current {isRunning ? 'running' : isStarting ? 'starting' : isError ? 'error' : ''}">
       <div class="flex items-center justify-between gap-2">
-        <span class="mqm-status {isRunning ? 'on' : isStarting ? 'starting' : isError ? 'error' : ''}">
-          <span class="mqm-status-dot"></span>
+        <span role="status" class="mqm-status {isRunning ? 'on' : isStarting ? 'starting' : isError ? 'error' : ''}">
           <span>{isRunning ? tMenu.running : isStarting ? tMenu.starting : isError ? tMenu.error : tMenu.stopped}</span>
         </span>
         {#if isRunning}
@@ -495,8 +491,7 @@
           {@const rowStarting = isRowStarting(model)}
           {@const isDefault = model.id === modelsStore.selectedModelId}
           {@const rowBusy = busyModelId === model.id}
-          <div class="mqm-row {loaded ? 'loaded' : ''}">
-            <span class="mqm-row-dot {loaded ? 'on' : rowStarting ? 'starting' : ''}"></span>
+          <div class="mqm-row" class:loaded class:starting={rowStarting}>
             <div class="flex flex-col min-w-0 flex-1">
               <div class="flex items-center gap-1.5 min-w-0">
                 <span class="mqm-row-name" title={model.fileName}>{modelLabel(model)}</span>
@@ -610,13 +605,6 @@
     border-bottom: 1px solid var(--glass-border);
     flex-shrink: 0;
   }
-  .mqm-header-icon {
-    width: 30px;
-    height: 30px;
-    border-radius: calc(var(--ui-radius-sm) + 1px);
-    background: color-mix(in srgb, var(--bg-primary) 86%, var(--accent) 14%);
-    color: var(--accent-bright);
-  }
   .mqm-title {
     font-size: 13px;
     font-weight: 600;
@@ -675,9 +663,10 @@
     border-color: color-mix(in srgb, var(--danger) 42%, var(--glass-border));
   }
   .mqm-status {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
+    padding: 3px 8px;
+    border-radius: var(--ui-radius-sm);
+    background: color-mix(in srgb, currentColor 10%, transparent);
+    white-space: nowrap;
     font-size: 11px;
     font-weight: 600;
     color: var(--text-muted);
@@ -690,26 +679,6 @@
   }
   .mqm-status.error {
     color: var(--danger);
-  }
-  .mqm-status-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 999px;
-    background: currentColor;
-    flex-shrink: 0;
-  }
-  .mqm-status.on .mqm-status-dot,
-  .mqm-status.starting .mqm-status-dot {
-    animation: mqm-pulse 1.6s ease-in-out infinite;
-  }
-  @keyframes mqm-pulse {
-    0%,
-    100% {
-      opacity: 1;
-    }
-    50% {
-      opacity: 0.4;
-    }
   }
   .mqm-current-meta {
     font-size: 10.5px;
@@ -829,19 +798,12 @@
     background: color-mix(in srgb, var(--bg-primary) 88%, var(--success) 12%);
     border-color: color-mix(in srgb, var(--success) 35%, var(--glass-border));
   }
-  .mqm-row-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 999px;
-    flex-shrink: 0;
-    background: color-mix(in srgb, var(--text-muted) 55%, transparent);
+  .mqm-row.starting {
+    background: linear-gradient(90deg, color-mix(in srgb, var(--warning) 12%, transparent), transparent);
+    border-color: color-mix(in srgb, var(--warning) 35%, var(--glass-border));
   }
-  .mqm-row-dot.on {
-    background: var(--success);
-  }
-  .mqm-row-dot.starting {
-    background: var(--warning);
-    animation: mqm-pulse 1.6s ease-in-out infinite;
+  .mqm-row.loaded .mqm-row-name {
+    font-weight: 650;
   }
   .mqm-row-name {
     font-size: 12px;

@@ -109,7 +109,6 @@ export function sanitizeScenarioProposal(raw: unknown): ScenarioProposal | null 
 export interface ScenarioRunHooks {
   signal?: AbortSignal;
   speak?: (text: string) => void;
-  approve?: (summary: string) => Promise<boolean>;
   onStep?: (info: { phase: 'attempt' | 'result'; tool: string; args: Record<string, unknown>; ok?: boolean; detail?: string }) => void;
 }
 
@@ -137,11 +136,13 @@ function stepToolCall(step: ScenarioStep): { id: string; args: Record<string, un
   }
 }
 
-async function runStep(step: ScenarioStep, hooks?: ScenarioRunHooks): Promise<{ ok: boolean; detail?: string; pending?: boolean }> {
+async function runStep(step: ScenarioStep, target: {id?:string}, hooks?: ScenarioRunHooks): Promise<{ ok: boolean; detail?: string; pending?: boolean }> {
   const okWith = (r: any): { ok: boolean; detail?: string; pending?: boolean } => {
     if (!r || r.ok === false || r.error || r.result?.ok === false || r.result?.error) {
       return {ok:false,detail:String(r?.error || r?.result?.error || 'TOOL_FAILED').slice(0,200)};
     }
+    if(step.kind==='focus_window')target.id=r.result?.window_id;
+    if(step.kind==='open_app')target.id=undefined;
     const pending = (r as any)?.result?.pending_confirmation === true;
     return pending ? { ok: true, pending: true } : { ok: true };
   };
@@ -158,9 +159,9 @@ async function runStep(step: ScenarioStep, hooks?: ScenarioRunHooks): Promise<{ 
       case 'open_url':
         return await executeTool('open_url', { url: step.value }, { approved: true }).then(okWith);
       case 'type':
-        return await executeTool('gui_action', { action: 'type', text: step.value }, { approved: true }).then(okWith);
+        return await executeTool('gui_action', { expectedWindow:target.id, action: 'type', text: step.value }, { approved: true }).then(okWith);
       case 'hotkey':
-        return await executeTool('gui_action', { action: 'press', key: step.value }, { approved: true }).then(okWith);
+        return await executeTool('gui_action', { expectedWindow:target.id, action: 'press', key: step.value }, { approved: true }).then(okWith);
       case 'media':
         return await executeTool('media_control', { action: step.value }, { approved: true }).then(okWith);
       case 'say':
@@ -270,21 +271,6 @@ export class CompanionScenarios {
   async run(entry: ScenarioEntry, hooks?: ScenarioRunHooks): Promise<ScenarioRunResult> {
     const steps = entry.steps.slice(0, MAX_STEPS);
 
-    if (hooks?.approve) {
-      const approved = await hooks.approve(
-        `Scenario "${entry.name}" (${steps.length} step${steps.length === 1 ? '' : 's'})`,
-      );
-      if (!approved) {
-        return {
-          scenario: entry,
-          stepsOk: 0,
-          stepsFailed: steps.length,
-          details: ['APPROVAL_DECLINED: scenario was not approved'],
-          pending: [],
-        };
-      }
-    }
-
     for (const step of steps) {
       const call = stepToolCall(step);
       if (!call) continue;
@@ -310,6 +296,7 @@ export class CompanionScenarios {
     }
     let ok = 0;
     let failed = 0;
+    const target:{id?:string}={};
     const details: string[] = [];
     const pending: string[] = [];
     for (const step of steps) {
@@ -325,14 +312,15 @@ export class CompanionScenarios {
         break;
       }
       if (call) hooks?.onStep?.({ phase: 'attempt', tool: call.id, args: call.args });
-      const r = await runStep(step, hooks);
+      const r = await runStep(step, target, hooks);
       if (call) hooks?.onStep?.({ phase: 'result', tool: call.id, args: call.args, ok: r.ok, detail: r.detail });
       if (r.ok) {
         ok++;
-        if (r.pending) pending.push(step.value);
+        if (r.pending) { pending.push(step.value); failed=steps.length-ok; break; }
       } else {
-        failed++;
+        failed=steps.length-ok;
         if (r.detail) details.push(r.detail);
+        break;
       }
     }
     return { scenario: entry, stepsOk: ok, stepsFailed: failed, details, pending };

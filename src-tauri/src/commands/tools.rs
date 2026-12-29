@@ -200,6 +200,8 @@ pub struct HardwareSpecs {
     pub ram_total_bytes: u64,
     pub ram_total_gib: f64,
     pub gpu: String,
+    pub vram_gb: Option<u32>,
+    pub kokoro_ru_provider: Option<String>,
     pub disks: Vec<DiskSpec>,
 }
 #[tauri::command]
@@ -257,6 +259,8 @@ pub async fn sys_hardware() -> Result<HardwareSpecs, String> {
         });
     }
     Ok(HardwareSpecs {
+        kokoro_ru_provider: crate::services::tts_engine::kokoro_ru::loaded_provider(),
+        vram_gb: crate::commands::server::detect_gpu_vram().ok().filter(|v| *v > 0),
         os_name: if os_name.is_empty() { std::env::consts::OS.to_string() } else { os_name },
         os_version,
         arch,
@@ -663,7 +667,14 @@ pub async fn sys_screenshot_region(
             m.y().unwrap_or(i32::MAX),
         )
     });
-    let idx = monitor.unwrap_or(0) as usize;
+    let idx = match monitor {
+        Some(i) => i as usize,
+        None => monitors.iter().position(|m| {
+            let dx = x as i64 - m.x().unwrap_or(0) as i64;
+            let dy = y as i64 - m.y().unwrap_or(0) as i64;
+            dx >= 0 && dy >= 0 && dx < m.width().unwrap_or(0) as i64 && dy < m.height().unwrap_or(0) as i64
+        }).ok_or("SCREENSHOT_OUT_OF_BOUNDS")?,
+    };
     let target = monitors.get(idx).ok_or_else(|| {
         format!(
             "SCREENSHOT_BAD_MONITOR: monitor {} requested but only {} available",
@@ -677,7 +688,10 @@ pub async fn sys_screenshot_region(
     let (mw, mh) = (captured.width() as i32, captured.height() as i32);
     let mx = target.x().unwrap_or(0);
     let my = target.y().unwrap_or(0);
-    let lx = (x - mx).clamp(0, mw.saturating_sub(1));
+    if x < mx || y < my || x as i64 + w as i64 > mx as i64 + mw as i64 || y as i64 + h as i64 > my as i64 + mh as i64 {
+        return Err("SCREENSHOT_OUT_OF_BOUNDS".into());
+    }
+    let lx = x - mx;
     let ly = (y - my).clamp(0, mh.saturating_sub(1));
     let rw = (w as i32).min(mw - lx).max(1) as u32;
     let rh = (h as i32).min(mh - ly).max(1) as u32;
@@ -785,7 +799,7 @@ pub async fn sys_media_control(action: String) -> Result<(), String> {
                 AppLogger::info("tools", &format!("Media key skipped: already {}", if act == "play" { "playing" } else { "paused" }));
                 return Ok(());
             }
-        }
+        } else { return Err("MEDIA_STATE_UNKNOWN".into()); }
     }
     let key = match act.as_str() {
         "play" | "pause" | "toggle" | "play_pause" => Key::MediaPlayPause,
@@ -827,6 +841,7 @@ pub async fn gui_action(
     y: Option<f64>,
     text: Option<String>,
     key: Option<String>,
+    expected_window: Option<String>,
 ) -> Result<GuiActionResult, String> {
     use enigo::{
         Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings,
@@ -837,6 +852,10 @@ pub async fn gui_action(
     }
     let mut enigo = Enigo::new(&Settings::default())
         .map_err(|e| format!("GUI_UNAVAILABLE: {e}"))?;
+    #[cfg(target_os = "windows")]
+    if let Some(expected) = expected_window {
+        if expected != foreground_id() { return Err("GUI_FOCUS_CHANGED".into()); }
+    }
     let detail = match act.as_str() {
         "click" => {
             let px = coord(x, "CLICK_X")?;
@@ -1157,7 +1176,29 @@ pub async fn file_organizer(
         truncated: false,
         matched: 0,
     };
+    static JOURNAL: std::sync::Mutex<Vec<(MovePlan, u64, std::time::SystemTime)>> = std::sync::Mutex::new(Vec::new());
+    let mut journal = JOURNAL.lock().map_err(|_| "FILE_JOURNAL_LOCK")?;
     match act.as_str() {
+        "undo" => {
+            if journal.is_empty() { return Err("FILE_NOTHING_TO_UNDO".into()); }
+            journal.retain(|(plan, size, modified)| {
+                let mut reverse = plan.clone();
+                std::mem::swap(&mut reverse.from, &mut reverse.to);
+                let undo = (|| -> std::io::Result<()> {
+                    let info = std::fs::symlink_metadata(&reverse.from)?;
+                    if !info.is_file() || info.len() != *size || info.modified()? != *modified {
+                        return Err(std::io::Error::other("FILE_CHANGED"));
+                    }
+                    std::fs::hard_link(&reverse.from, &reverse.to)?;
+                    std::fs::remove_file(&reverse.from)
+                })();
+                reverse.moved = undo.is_ok();
+                if let Err(e) = &undo { reverse.error = e.to_string(); }
+                result.moves.push(reverse);
+                undo.is_err()
+            });
+            result.matched = result.moves.len();
+        }
         "list" => {
             let dir = require_dir(path.as_deref(), "list")?;
             result.root = dir.to_string_lossy().to_string();
@@ -1293,6 +1334,12 @@ pub async fn file_organizer(
             ))
         }
     }
+    if act == "organize" && apply && result.moves.iter().any(|m| m.moved) {
+        *journal = result.moves.iter().filter(|m| m.moved).filter_map(|m| {
+            let info = std::fs::symlink_metadata(&m.to).ok()?;
+            Some((m.clone(), info.len(), info.modified().ok()?))
+        }).collect();
+    }
     Ok(result)
 }
 fn allowed_roots() -> Vec<PathBuf> {
@@ -1402,6 +1449,8 @@ pub struct AppControlResult {
     pub launched_pid: Option<u32>,
     pub detail: String,
     pub matched_windows: Vec<String>,
+    #[serde(default)]
+    pub window_id: Option<String>,
     #[serde(default)]
     pub candidates: Vec<AppCandidate>,
     #[serde(default)]
@@ -1985,6 +2034,7 @@ fn platform_unsupported_logged(feature: &str) -> String {
 fn list_from_os(act: &str, filter: &str) -> Result<AppControlResult, String> {
     let mut result = AppControlResult {
         action: act.to_string(),
+        window_id: None,
         target: filter.to_string(),
         launched_pid: None,
         detail: String::new(),
@@ -2194,6 +2244,7 @@ pub async fn app_control(
     }
     let mut result = AppControlResult {
         action: act.clone(),
+        window_id: None,
         target: tgt.clone(),
         launched_pid: None,
         detail: String::new(),
@@ -2341,6 +2392,12 @@ pub async fn app_control(
                     matched.len(),
                     top.join("; ")
                 ));
+            }
+            #[cfg(target_os = "windows")]
+            {
+                let id = matched[0].split_whitespace().next().unwrap_or_default();
+                if foreground_id() != id { return Err("APP_FOCUS_FAILED".into()); }
+                result.window_id = Some(id.to_owned());
             }
             result.matched_windows = matched;
             result.detail = format!("focused {}", result.matched_windows[0]);
@@ -2529,6 +2586,11 @@ fn sys_open_url_path(path: &Path) -> Result<(), String> {
         .map_err(|e| format!("OPEN_FILE_FAILED: {e}"))
 }
 #[cfg(target_os = "windows")]
+fn foreground_id() -> String {
+    format!("#{}", unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0 as isize)
+}
+
+#[cfg(target_os = "windows")]
 fn focus_window_by_title(needle: &str) -> Vec<String> {
     use windows::Win32::Foundation::{HWND, LPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -2558,7 +2620,7 @@ fn focus_window_by_title(needle: &str) -> Vec<String> {
                 return CONTINUE;
             }
             let title = String::from_utf16_lossy(&buf[..copied as usize]);
-            if !title.trim().is_empty() && title.to_lowercase().contains(&ctx.needle) {
+            if !title.trim().is_empty() && (if ctx.needle.starts_with('#') {ctx.needle == format!("#{}",hwnd.0 as isize)} else {title.to_lowercase().contains(&ctx.needle)}) {
                 ctx.found.push((hwnd.0 as isize, title));
             }
         }
@@ -2581,14 +2643,17 @@ fn focus_window_by_title(needle: &str) -> Vec<String> {
     if found.is_empty() {
         return Vec::new();
     }
+    if found.len() > 1 && found[0].1.to_lowercase() == needle_folded && found[1].1.to_lowercase() != needle_folded {
+        found.truncate(1);
+    }
     if found.len() == 1 {
         let (raw, title) = found[0].clone();
         unsafe {
             let _ = SetForegroundWindow(HWND(raw as *mut std::ffi::c_void));
         }
-        return vec![title];
+        return vec![format!("#{raw} {title}")];
     }
-    found.into_iter().take(10).map(|(_, t)| t).collect()
+    found.into_iter().take(10).map(|(raw, t)| format!("#{raw} {t}")).collect()
 }
 #[cfg(not(target_os = "windows"))]
 fn focus_window_by_title(needle: &str) -> Vec<String> {

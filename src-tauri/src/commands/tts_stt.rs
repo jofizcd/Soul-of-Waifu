@@ -174,7 +174,14 @@ pub async fn tts_speak_chunk(
         .map(crate::services::voice::playback::current).transpose()?;
     let before=output.as_ref().map(|s|s.streamed()).unwrap_or_default();
     let cancel_token = crate::services::tts_cancel::begin();
-    let (samples, rate) = match synthesize(&engine, &voice, clean, &extra, cancel_token).await {
+    let prepared=extra["prepared_id"].as_str().and_then(|id|{
+        let mut slot=PREPARED.lock().ok()?;
+        if slot.as_ref().is_some_and(|s|s.id==id && s.engine==engine && s.text==clean && s.voice==voice){
+            slot.take().map(|s|(s.samples,s.rate))
+        }else{None}
+    });
+    let result=if let Some(audio)=prepared {Ok(audio)} else {synthesize(&engine, &voice, clean, &extra, cancel_token).await};
+    let (samples, rate) = match result {
         Ok(v) => v,
         Err(e) => {
             AppLogger::error("tts", &format!("Synthesis failed (engine {}) ({}).", engine, e));
@@ -282,32 +289,7 @@ pub async fn tts_concat_chunks(
 pub fn write_wav_pcm16(path: &std::path::Path, samples: &[f32], sample_rate: u32) -> std::io::Result<()> {
     use std::io::Write;
     let mut file = std::fs::File::create(path)?;
-    let num_samples = samples.len() as u32;
-    let num_channels = 1u16;
-    let bits_per_sample = 16u16;
-    let byte_rate = sample_rate * u32::from(num_channels) * u32::from(bits_per_sample / 8);
-    let block_align = num_channels * (bits_per_sample / 8);
-    let subchunk2_size = num_samples * u32::from(num_channels) * u32::from(bits_per_sample / 8);
-    let chunk_size = 36 + subchunk2_size;
-    let mut buf = Vec::with_capacity(44 + (samples.len() * 2));
-    buf.extend_from_slice(b"RIFF");
-    buf.extend_from_slice(&chunk_size.to_le_bytes());
-    buf.extend_from_slice(b"WAVE");
-    buf.extend_from_slice(b"fmt ");
-    buf.extend_from_slice(&16u32.to_le_bytes());
-    buf.extend_from_slice(&1u16.to_le_bytes());
-    buf.extend_from_slice(&num_channels.to_le_bytes());
-    buf.extend_from_slice(&sample_rate.to_le_bytes());
-    buf.extend_from_slice(&byte_rate.to_le_bytes());
-    buf.extend_from_slice(&block_align.to_le_bytes());
-    buf.extend_from_slice(&bits_per_sample.to_le_bytes());
-    buf.extend_from_slice(b"data");
-    buf.extend_from_slice(&subchunk2_size.to_le_bytes());
-    for &sample in samples {
-        let clamped = sample.clamp(-1.0, 1.0);
-        let s = (clamped * 32767.0).round() as i16;
-        buf.extend_from_slice(&s.to_le_bytes());
-    }
+    let buf=pcm_wav(samples,sample_rate);
     file.write_all(&buf)?;
     file.flush()?;
     let _ = file.sync_data();
@@ -354,6 +336,7 @@ async fn synthesize(
     let chunk = tts_engine::chunk_opts_from_extra(extra);
     let chunk_ref = &chunk;
     let started = std::time::Instant::now();
+    let output=if extra["rvc_enabled"]==true {None} else {extra.get("pcm_session").and_then(|v|v.as_str()).map(str::to_string)};
     let source = match engine {
         "Fish Audio" => {
             let key = opt_str(extra, "api_key");
@@ -368,6 +351,16 @@ async fn synthesize(
                     .timeout(std::time::Duration::from_secs(90)).build().map_err(|e|e.to_string())?;
                 let _ = CLIENT.set(client);
             }
+            if extra["companion_live"]==true && extra["rvc_enabled"]!=true {
+                if let Some(id)=extra["pcm_session"].as_str(){
+                    let output=crate::services::voice::playback::current(id)?;
+                    let before=output.streamed();
+                    let live=tokio::time::timeout(std::time::Duration::from_secs(60),fish_live(&key,&model,body.clone(),id,cancel_token)).await;
+                    if let Ok(Ok(audio))=live{return Ok(audio)}
+                    if output.streamed()!=before || crate::services::tts_cancel::is_cancelled(cancel_token){return Err("Fish stream interrupted".into())}
+                    AppLogger::warn("tts","Fish live unavailable, retrying via HTTP");
+                }
+            }
             let response = CLIENT.get().unwrap().post("https://api.fish.audio/v1/tts")
                 .bearer_auth(key.trim()).header("model",if model.is_empty() {"s3-pro"} else {model.as_str()})
                 .json(&body).send().await.map_err(|e|format!("Fish Audio: {e}"))?;
@@ -376,7 +369,7 @@ async fn synthesize(
             crate::services::tts_cloud::decode_audio_bytes(&bytes)?
         }
         "Pocket TTS" => {
-            let opts = LocalSynthOpts { sid:0,speed:1.,lang:"en".into(),output:None, reference:Some(voice.to_owned()) };
+            let opts = LocalSynthOpts { sid:0,speed:1.,lang:"en".into(),output, reference:Some(voice.to_owned()) };
             let text=text.to_owned();
             tokio::task::spawn_blocking(move ||tts_engine::synthesize_local("pocket-en",&text,&opts,&chunk,cancel_token))
                 .await.map_err(|e|e.to_string())??
@@ -385,7 +378,7 @@ async fn synthesize(
             let lang = opt_str(extra, "lang");
             let lang = if lang.is_empty() { "ru".to_string() } else { lang };
             let opts = LocalSynthOpts {
-                output:None, reference:None,
+                output, reference:None,
                 sid: opt_i32(extra, "sid", 0),
                 speed: opt_f32(extra, "speed", 1.0),
                 lang,
@@ -412,7 +405,7 @@ async fn synthesize(
                 tts_engine::synthesize_local(
                     pack,
                     &text,
-                    &LocalSynthOpts { output:None, reference:None,sid, speed: 1.0, lang: "en".to_string() },
+                    &LocalSynthOpts { output, reference:None,sid, speed: 1.0, lang: "en".to_string() },
                     &chunk,
                     cancel_token,
                 )
@@ -429,7 +422,7 @@ async fn synthesize(
                     voice
                 )
             })?;
-            let output=if extra["rvc_enabled"]==true {None} else {extra.get("pcm_session").and_then(|v|v.as_str()).map(str::to_string)};
+
             let pack_id_clone = pack_id.to_string();
             let lang_string = lang.to_string();
             let text = text.to_string();
@@ -506,12 +499,16 @@ async fn synth_alltalk(text: &str, base: &str, voice: &str, lang: &str, chunk: &
     if !(base.starts_with("http://") || base.starts_with("https://")) {
         return Err("ALLTALK_URL: server URL must start with http(s)://.".to_string());
     }
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(180))
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .user_agent("Soul-of-Waifu/3.1")
-        .build()
-        .map_err(|e| format!("TTS_HTTP_INIT: {}", e))?;
+    static ALLTALK: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    let client = if let Some(client) = ALLTALK.get() { client.clone() } else {
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(180))
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .user_agent("Soul-of-Waifu/3.1")
+            .build()
+            .map_err(|e| format!("TTS_HTTP_INIT: {}", e))?;
+        ALLTALK.get_or_init(||client).clone()
+    };
     let voice = if voice.trim().is_empty() {
         "female_01.wav".to_string()
     } else {
@@ -846,4 +843,269 @@ pub async fn fish_voices(key: String, query: String, mine: bool, page: u32) -> R
     }).collect();
     let more = data["has_more"].as_bool().unwrap_or_else(|| data["total"].as_u64().unwrap_or(0) > u64::from(page)*20);
     Ok(serde_json::json!({"voices": voices, "more": more}))
+}
+
+fn pcm_wav(samples: &[f32], sample_rate: u32) -> Vec<u8> {
+    let num_samples = samples.len() as u32;
+    let num_channels = 1u16;
+    let bits_per_sample = 16u16;
+    let byte_rate = sample_rate * u32::from(num_channels) * u32::from(bits_per_sample / 8);
+    let block_align = num_channels * (bits_per_sample / 8);
+    let subchunk2_size = num_samples * u32::from(num_channels) * u32::from(bits_per_sample / 8);
+    let chunk_size = 36 + subchunk2_size;
+    let mut buf = Vec::with_capacity(44 + (samples.len() * 2));
+    buf.extend_from_slice(b"RIFF");
+    buf.extend_from_slice(&chunk_size.to_le_bytes());
+    buf.extend_from_slice(b"WAVE");
+    buf.extend_from_slice(b"fmt ");
+    buf.extend_from_slice(&16u32.to_le_bytes());
+    buf.extend_from_slice(&1u16.to_le_bytes());
+    buf.extend_from_slice(&num_channels.to_le_bytes());
+    buf.extend_from_slice(&sample_rate.to_le_bytes());
+    buf.extend_from_slice(&byte_rate.to_le_bytes());
+    buf.extend_from_slice(&block_align.to_le_bytes());
+    buf.extend_from_slice(&bits_per_sample.to_le_bytes());
+    buf.extend_from_slice(b"data");
+    buf.extend_from_slice(&subchunk2_size.to_le_bytes());
+    for &sample in samples {
+        let clamped = sample.clamp(-1.0, 1.0);
+        let s = (clamped * 32767.0).round() as i16;
+        buf.extend_from_slice(&s.to_le_bytes());
+    }
+    buf
+}
+
+#[tauri::command]
+pub async fn companion_cloud_stt(
+    samples_base64: String,
+    sample_rate: u32,
+    key: String,
+) -> Result<SttTranscribeResult, String> {
+    if key.trim().is_empty() {
+        return Err("OpenAI API key required".into());
+    }
+    if !(8000..=192000).contains(&sample_rate) || samples_base64.len() > 24_000_000 {
+        return Err("Invalid recording".into());
+    }
+    let start = std::time::Instant::now();
+    let samples = decode_pcm_f32(&samples_base64)?;
+    let audio_ms = samples.len() as u64 * 1000 / sample_rate as u64;
+    let file = reqwest::multipart::Part::bytes(pcm_wav(&samples, sample_rate))
+        .file_name("speech.wav")
+        .mime_str("audio/wav")
+        .map_err(|e| e.to_string())?;
+    let form = reqwest::multipart::Form::new()
+        .text("model", "gpt-4o-mini-transcribe")
+        .part("file", file);
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if CLIENT.get().is_none() {
+        let _ = CLIENT.set(
+            reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(std::time::Duration::from_secs(40))
+                .build()
+                .map_err(|e| e.to_string())?,
+        );
+    }
+    let response = CLIENT
+        .get()
+        .unwrap()
+        .post("https://api.openai.com/v1/audio/transcriptions")
+        .bearer_auth(key.trim())
+        .multipart(form)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("OpenAI STT: HTTP {}", response.status()));
+    }
+    let value = response
+        .json::<serde_json::Value>()
+        .await
+        .map_err(|e| e.to_string())?;
+    let text = value["text"]
+        .as_str()
+        .ok_or("Malformed transcription")?
+        .trim()
+        .to_owned();
+    Ok(SttTranscribeResult {
+        has_speech: !text.is_empty() && !TtsSttService::is_hallucination(&text),
+        text,
+        success: true,
+        engine: "openai".into(),
+        duration_ms: start.elapsed().as_millis() as u64,
+        audio_ms,
+        vad: "browser".into(),
+    })
+}
+
+struct PreparedSpeech {
+    id: String,
+    text: String,
+    engine: String,
+    voice: String,
+    samples: Vec<f32>,
+    rate: i32,
+}
+static PREPARED: std::sync::Mutex<Option<PreparedSpeech>> = std::sync::Mutex::new(None);
+
+#[tauri::command]
+pub async fn companion_prepare(
+    id: String,
+    engine: String,
+    voice: String,
+    text: String,
+    extra: serde_json::Value,
+) -> Result<(), String> {
+    if !matches!(
+        engine.as_str(),
+        "Piper" | "Supertonic" | "Kokoro" | "Pocket TTS"
+    ) || text.len() > 1500
+        || extra.get("pcm_session").is_some()
+    {
+        return Err("Unsupported preview".into());
+    }
+    let token = crate::services::tts_cancel::begin();
+    let (samples, rate) = synthesize(&engine, &voice, &text, &extra, token).await?;
+    if crate::services::tts_cancel::is_cancelled(token) || samples.is_empty() {
+        return Err("Cancelled".into());
+    }
+    *PREPARED.lock().map_err(|e| e.to_string())? = Some(PreparedSpeech {
+        id: id.clone(),
+        text,
+        engine,
+        voice,
+        samples,
+        rate,
+    });
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(45)).await;
+        companion_discard(id);
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn companion_discard(id: String) {
+    if let Ok(mut slot) = PREPARED.lock() {
+        if slot.as_ref().is_some_and(|s| s.id == id) {
+            *slot = None
+        }
+    }
+}
+
+async fn fish_live(
+    key: &str,
+    model: &str,
+    mut body: serde_json::Value,
+    id: &str,
+    token: u64,
+) -> Result<(Vec<f32>, i32), String> {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
+    #[derive(serde::Deserialize)]
+    struct Packet {
+        event: String,
+        #[serde(default)]
+        audio: serde_bytes::ByteBuf,
+        reason: Option<String>,
+    }
+    let output = crate::services::voice::playback::current(id)?;
+    let mut request = "wss://api.fish.audio/v1/tts/live"
+        .into_client_request()
+        .map_err(|e| e.to_string())?;
+    request.headers_mut().insert(
+        "authorization",
+        format!("Bearer {}", key.trim())
+            .parse()
+            .map_err(|_| "Invalid Fish key")?,
+    );
+    request.headers_mut().insert(
+        "model",
+        if model.is_empty() { "s3-pro" } else { model }
+            .parse()
+            .map_err(|_| "Invalid Fish model")?,
+    );
+    let (mut socket, _) = tokio_tungstenite::connect_async(request)
+        .await
+        .map_err(|e| e.to_string())?;
+    let text = body["text"].take();
+    body["text"] = "".into();
+    body["format"] = "pcm".into();
+    body["sample_rate"] = 44100.into();
+    body["latency"] = "balanced".into();
+    for msg in [
+        serde_json::json!({"event":"start","request":body}),
+        serde_json::json!({"event":"text","text":text}),
+        serde_json::json!({"event":"stop"}),
+    ] {
+        let bytes = rmp_serde::to_vec_named(&msg).map_err(|e| e.to_string())?;
+        socket
+            .send(Message::Binary(bytes.into()))
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    let mut samples = Vec::new();
+    let mut bytes = Vec::new();
+    loop {
+        if crate::services::tts_cancel::is_cancelled(token) {
+            return Err("TTS_CANCELLED".into());
+        }
+        let incoming = tokio::select! {
+            msg=socket.next()=>msg,
+            _=tokio::time::sleep(std::time::Duration::from_millis(100))=>continue,
+        };
+        let Some(Ok(msg)) = incoming else {
+            return Err("Fish stream ended".into());
+        };
+        if !msg.is_binary() {
+            continue;
+        }
+        let packet: Packet = rmp_serde::from_slice(&msg.into_data()).map_err(|e| e.to_string())?;
+        match packet.event.as_str() {
+            "audio" => {
+                bytes.extend_from_slice(&packet.audio);
+                let block: Vec<_> = bytes
+                    .chunks_exact(2)
+                    .map(|p| i16::from_le_bytes([p[0], p[1]]) as f32 / 32768.)
+                    .collect();
+                if block.is_empty() {
+                    continue;
+                }
+                bytes.drain(..block.len() * 2);
+                samples.extend_from_slice(&block);
+                let out = output.clone();
+                if !tokio::task::spawn_blocking(move || out.publish(&block, 44100))
+                    .await
+                    .map_err(|e| e.to_string())?
+                {
+                    return Err("PCM stopped".into());
+                }
+            }
+            "finish" if packet.reason.as_deref() == Some("stop") && !samples.is_empty() => {
+                return Ok((samples, 44100))
+            }
+            "error" | "finish" => return Err("Fish synthesis failed".into()),
+            _ => {}
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn companion_warm(pack: String, voice: Option<String>) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        if stt_engine::stt_pack_def(&pack).is_some() {
+            let id = stt_engine::resolve_pack_id(Some(&pack))?;
+            return stt_engine::get_engine(id).map(drop);
+        }
+        if !tts_engine::pack_ready(&pack) {
+            return Err("TTS_WEIGHTS_MISSING".into());
+        }
+        if pack == "kokoro-ru" {
+            return tts_engine::kokoro_ru::warm(voice.as_deref().unwrap_or_default());
+        }
+        tts_engine::get_engine(&pack).map(drop)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
