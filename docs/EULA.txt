@@ -243,4 +243,4 @@ Legal notices and questions: soulofwaifu@protonmail.com
 Issues and support: https://github.com/jofizcd/Soul-of-Waifu/issues
 Official repository: https://github.com/jofizcd/Soul-of-Waifu
 
-Copyright (c) 2024-2026 Jofi (@jofizcd). All rights reserved.
+Copyright (c) 2024-2027 Jofi (@jofizcd). All rights reserved.
