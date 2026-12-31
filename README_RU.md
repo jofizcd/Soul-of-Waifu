@@ -312,5 +312,5 @@ Soul of Waifu — независимый проект, который разра
 </p>
 
 <p align="center">
-  <sub>© 2024–2026 Jofi (@jofizcd). Все права защищены. Применяется лицензия <a href="docs/EULA.txt">SoW-SAL 1.0</a>.</sub>
+  <sub>© 2024–2027 Jofi (@jofizcd). Все права защищены. Применяется лицензия <a href="docs/EULA.txt">SoW-SAL 1.0</a>.</sub>
 </p>
