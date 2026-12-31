@@ -312,5 +312,5 @@ Soul of Waifu is independently developed and maintained by **Jofi**. If the proj
 </p>
 
 <p align="center">
-  <sub>Copyright © 2024–2026 Jofi (@jofizcd). All rights reserved. Governed by <a href="docs/EULA.txt">SoW-SAL 1.0</a>.</sub>
+  <sub>Copyright © 2024–2027 Jofi (@jofizcd). All rights reserved. Governed by <a href="docs/EULA.txt">SoW-SAL 1.0</a>.</sub>
 </p>
