@@ -14,4 +14,4 @@ redistribute builds, publish derivative products, or use the software commercial
 content, reviews, and tutorials may be published and monetized. Videos and streams that
 feature Soul of Waifu require credit as specified in EULA Section 4.
 
-Copyright (c) 2024-2026 Jofi (@jofizcd). All rights reserved.
+Copyright (c) 2024-2027 Jofi (@jofizcd). All rights reserved.
